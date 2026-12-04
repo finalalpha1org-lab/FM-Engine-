@@ -1,20 +1,16 @@
-#include <iostream>
+#include "FMEngine.h"
 
 int main() {
-    std::cout << "FM Engine starting...\n";
+    FMEngine engine;
+    engine.start();
 
-    bool isRunning = true;
-    int frameCount = 0;
+    while (engine.shouldRun()) {
+        engine.tick();
 
-    while (isRunning) {
-        frameCount++;
-        std::cout << "Frame: " << frameCount << "\n";
-
-        if (frameCount >= 5) {
-            isRunning = false;
+        if (engine.getFrameCount() >= 5) {
+            engine.stop();
         }
     }
 
-    std::cout << "FM Engine stopped.\n";
     return 0;
 }
