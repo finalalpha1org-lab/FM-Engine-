@@ -9,12 +9,12 @@
 
 ## Phase 1: Foundation & Core Architecture (C++)
 - [x] **Step 01:** Create `GOAL.md` and `ARCHITECTURE.md` with layer boundaries and agent rules.
-- [ ] **Step 02:** Add CMake build skeleton and directory structure (`engine/core`, `engine/platform`, `engine/rhi`, `engine/ecs`, `engine/physics`, `editor`, `shared`, `archive`).
-- [ ] **Step 03:** Implement `Logger` (`engine/core`) — severity levels (`Trace`, `Info`, `Warn`, `Error`, `Fatal`) and formatted console output.
-- [ ] **Step 04:** Implement `Assert` & error-handling macros (`engine/core`) integrated with `Logger`.
-- [ ] **Step 05:** Implement core `Math` types (`Vec2`, `Vec3`, `Vec4`, `Mat4`, `Quat`) in `engine/core`.
-- [ ] **Step 06:** Implement custom `Memory` allocators (e.g., Linear/Arena allocator) in `engine/core`.
-- [ ] **Step 07:** Implement fixed-timestep `EngineLoop` / `Clock` (delta time, frame counter, shutdown flag) in `engine/core`.
+- [x] **Step 02:** Add CMake build skeleton and directory structure (`engine/core`, `engine/platform`, `engine/rhi`, `engine/ecs`, `engine/physics`, `editor`, `shared`, `archive`).
+- [x] **Step 03:** Implement `Logger` (`engine/core`) — severity levels (`Trace`, `Info`, `Warn`, `Error`, `Fatal`) and formatted console output.
+- [x] **Step 04:** Implement `Assert` & error-handling macros (`engine/core`) integrated with `Logger`.
+- [x] **Step 05:** Implement core `Math` types (`Vec2`, `Vec3`, `Vec4`, `Mat4`, `Quat`) in `engine/core`.
+- [x] **Step 06:** Implement custom `Memory` allocators (e.g., Linear/Arena allocator) in `engine/core`.
+- [x] **Step 07:** Implement fixed-timestep `EngineLoop` / `Clock` (delta time, frame counter, shutdown flag) in `engine/core`.
 
 ## Phase 2: Platform & Windowing Abstraction
 - [ ] **Step 08:** Define `Window` interface and lifecycle hooks in `engine/platform`.
