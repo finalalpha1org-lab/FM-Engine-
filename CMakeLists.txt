@@ -22,6 +22,7 @@ add_library(FMEngineCore INTERFACE)
 target_include_directories(FMEngineCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/engine/core
     ${CMAKE_CURRENT_SOURCE_DIR}/engine/platform
+    ${CMAKE_CURRENT_SOURCE_DIR}/engine/ecs
 )
 
 # ---- Demo / smoke-test application --------------------------------------
