@@ -125,7 +125,7 @@ public:
 
     // Iterates over all (entity, component) pairs.
     template <typename Fn>
-    void forEach(Fn&& fn) {
+    void forEach(Fn&& fn) const {
         for (std::size_t i = 0; i < components_.size(); ++i) {
             fn(entities_[i], components_[i]);
         }
