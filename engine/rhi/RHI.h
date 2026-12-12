@@ -1,0 +1,85 @@
+#pragma once
+#include <cstddef>
+#include <cstdint>
+#include <memory>
+
+// FM Engine Render Hardware Interface (RHI).
+//
+// The engine renders only through this abstract interface. Concrete
+// backends (Vulkan, DX12, WebGPU, ...) implement it; engine code never
+// depends on any specific graphics API.
+
+namespace fm {
+
+class RHIBuffer;
+class RShader;
+class RHIPipeline;
+class RHICommandList;
+
+// The rendering device: creates and owns GPU resources.
+class RHIDevice {
+public:
+    virtual ~RHIDevice() = default;
+
+    // Creates a GPU buffer with the given byte size.
+    virtual std::unique_ptr<RHIBuffer> createBuffer(std::size_t size) = 0;
+
+    // Creates a shader from compiled source/binary.
+    virtual std::unique_ptr<RShader> createShader() = 0;
+
+    // Creates a render pipeline (vertex format, shader stages, state).
+    virtual std::unique_ptr<RHIPipeline> createPipeline() = 0;
+
+    // Creates a command list for recording draw commands.
+    virtual std::unique_ptr<RHICommandList> createCommandList() = 0;
+};
+
+// A GPU-side buffer (vertices, indices, uniforms...).
+class RHIBuffer {
+public:
+    virtual ~RHIBuffer() = default;
+
+    virtual std::size_t size() const = 0;
+
+    // Maps the buffer for CPU writes. Returns nullptr if mapping is
+    // not supported for this buffer.
+    virtual void* map() = 0;
+    virtual void unmap() = 0;
+};
+
+// A compiled shader program.
+class RShader {
+public:
+    virtual ~RShader() = default;
+
+    virtual bool isValid() const = 0;
+};
+
+// A render pipeline: vertex layout, shader stages and fixed-function state.
+class RHIPipeline {
+public:
+    virtual ~RHIPipeline() = default;
+
+    virtual bool isValid() const = 0;
+};
+
+// Records rendering commands (draw calls and resource binding).
+class RHICommandList {
+public:
+    virtual ~RHICommandList() = default;
+
+    virtual void begin() = 0;
+    virtual void end() = 0;
+
+    // Binds the pipeline used by subsequent draw calls.
+    virtual void setPipeline(RHIPipeline* pipeline) = 0;
+
+    // Binds a vertex buffer to the given input slot.
+    virtual void setVertexBuffer(RHIBuffer* buffer, std::uint32_t slot = 0) = 0;
+
+    // Records a draw call.
+    virtual void draw(std::uint32_t vertexCount,
+                      std::uint32_t instanceCount = 1) = 0;
+};
+
+} // namespace fm
