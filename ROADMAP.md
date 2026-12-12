@@ -17,9 +17,9 @@
 - [x] **Step 07:** Implement fixed-timestep `EngineLoop` / `Clock` (delta time, frame counter, shutdown flag) in `engine/core`.
 
 ## Phase 2: Platform & Windowing Abstraction
-- [ ] **Step 08:** Define `Window` interface and lifecycle hooks in `engine/platform`.
-- [ ] **Step 09:** Define `Input` state system (keyboard, mouse/touch, action mapping) in `engine/platform`.
-- [ ] **Step 10:** Implement `FileSystem` read/write/exists utilities in `engine/platform`.
+- [x] **Step 08:** Define `Window` interface and lifecycle hooks in `engine/platform`.
+- [x] **Step 09:** Define `Input` state system (keyboard, mouse/touch, action mapping) in `engine/platform`.
+- [x] **Step 10:** Implement `FileSystem` read/write/exists utilities in `engine/platform`.
 
 ## Phase 3: Data-Oriented ECS & Scene Model
 - [ ] **Step 11:** Design `Entity` ID and `Component` storage layout in `engine/ecs`.
