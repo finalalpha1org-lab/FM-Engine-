@@ -28,7 +28,7 @@
 
 ## Phase 4: Render Hardware Interface (RHI) & Rendering Pipeline
 - [x] **Step 14:** Design abstract `RHI` interface (`Device`, `Buffer`, `Shader`, `Pipeline`, `CommandList`) in `engine/rhi`.
-- [ ] **Step 15:** Choose and integrate first graphics backend (e.g., **WebGPU** for Web/cross-platform preview or **Vulkan** for Native PC).
+- [x] **Step 15:** Choose and integrate first graphics backend (e.g., **WebGPU** for Web/cross-platform preview or **Vulkan** for Native PC).
 - [ ] **Step 16:** Render a clear screen, camera matrices, and a basic 3D mesh/triangle through the `RHI`.
 - [ ] **Step 17:** Add material/shader system, directional/point lighting, and shadow mapping foundation.
 - [ ] **Step 18:** Plan AAA rendering features incrementally (PBR materials, post-processing, culling/LOD, asset streaming).

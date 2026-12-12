@@ -24,8 +24,19 @@ target_include_directories(FMEngineCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/engine/platform
     ${CMAKE_CURRENT_SOURCE_DIR}/engine/ecs
     ${CMAKE_CURRENT_SOURCE_DIR}/engine/rhi
+    ${CMAKE_CURRENT_SOURCE_DIR}/engine/rhi/webgpu
     ${CMAKE_CURRENT_SOURCE_DIR}/shared
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/webgpu-headers
 )
+
+# ---- WebGPU backend (RHI implementation) --------------------------------
+# Compiles the RHI backend against the WebGPU C headers. Link this
+# library into apps/tests that use the WebGPU backend; the abstract RHI
+# stays dependency-free on its own.
+add_library(FMEngineWebGPU STATIC
+    engine/rhi/webgpu/WebGPUBackend.cpp
+)
+target_link_libraries(FMEngineWebGPU PUBLIC FMEngineCore)
 
 # ---- Demo / smoke-test application --------------------------------------
 add_executable(fm_engine_demo main.cpp)
