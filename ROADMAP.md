@@ -22,9 +22,9 @@
 - [x] **Step 10:** Implement `FileSystem` read/write/exists utilities in `engine/platform`.
 
 ## Phase 3: Data-Oriented ECS & Scene Model
-- [ ] **Step 11:** Design `Entity` ID and `Component` storage layout in `engine/ecs`.
-- [ ] **Step 12:** Implement `TransformComponent` (`Position`, `Rotation`, `Scale`) and hierarchy/parenting support.
-- [ ] **Step 13:** Implement `Scene` container (create/destroy entities, query components, serialize/deserialize JSON in `shared/`).
+- [x] **Step 11:** Design `Entity` ID and `Component` storage layout in `engine/ecs`.
+- [x] **Step 12:** Implement `TransformComponent` (`Position`, `Rotation`, `Scale`) and hierarchy/parenting support.
+- [x] **Step 13:** Implement `Scene` container (create/destroy entities, query components, serialize/deserialize JSON in `shared/`).
 
 ## Phase 4: Render Hardware Interface (RHI) & Rendering Pipeline
 - [ ] **Step 14:** Design abstract `RHI` interface (`Device`, `Buffer`, `Shader`, `Pipeline`, `CommandList`) in `engine/rhi`.
