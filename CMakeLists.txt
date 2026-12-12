@@ -21,6 +21,7 @@ endif()
 add_library(FMEngineCore INTERFACE)
 target_include_directories(FMEngineCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/engine/core
+    ${CMAKE_CURRENT_SOURCE_DIR}/engine/platform
 )
 
 # ---- Demo / smoke-test application --------------------------------------
