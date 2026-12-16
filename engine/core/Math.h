@@ -127,6 +127,40 @@ struct Mat4 {
         return r;
     }
 
+    // Right-handed look-at view matrix. `eye` is the camera position,
+    // `target` the point it looks at, `up` the world up direction.
+    static Mat4 lookAt(const Vec3& eye, const Vec3& target, const Vec3& up) {
+        Vec3 z = (eye - target).normalized();
+        Vec3 x = up.cross(z).normalized();
+        Vec3 y = z.cross(x);
+
+        Mat4 r;
+        r.m[0][0] = x.x; r.m[1][0] = x.y; r.m[2][0] = x.z; r.m[3][0] = 0.0f;
+        r.m[0][1] = y.x; r.m[1][1] = y.y; r.m[2][1] = y.z; r.m[3][1] = 0.0f;
+        r.m[0][2] = z.x; r.m[1][2] = z.y; r.m[2][2] = z.z; r.m[3][2] = 0.0f;
+        r.m[0][3] = -x.dot(eye);
+        r.m[1][3] = -y.dot(eye);
+        r.m[2][3] = -z.dot(eye);
+        r.m[3][3] = 1.0f;
+        return r;
+    }
+
+    // Right-handed perspective projection matrix. `fovY` is the
+    // vertical field of view in radians, `aspect` width/height,
+    // `near`/`far` the clip-plane distances (far can be infinity).
+    static Mat4 perspective(float fovY, float aspect, float near, float far) {
+        float f = 1.0f / std::tan(fovY * 0.5f);
+        float nf = 1.0f / (near - far);
+
+        Mat4 r;
+        r.m[0][0] = f / aspect;
+        r.m[1][1] = f;
+        r.m[2][2] = (far + near) * nf;
+        r.m[3][2] = -1.0f;
+        r.m[2][3] = 2.0f * far * near * nf;
+        return r;
+    }
+
     static Mat4 rotation(const class Quat& q);
 
     Mat4 operator*(const Mat4& o) const {

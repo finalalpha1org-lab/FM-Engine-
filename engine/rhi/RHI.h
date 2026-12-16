@@ -1,4 +1,6 @@
 #pragma once
+#include "../core/Math.h"
+
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -61,6 +63,9 @@ public:
     virtual ~RHIPipeline() = default;
 
     virtual bool isValid() const = 0;
+
+    // Sets the view-projection matrix used by the pipeline's shader.
+    virtual void setViewProjection(const Mat4& viewProjection) = 0;
 };
 
 // Records rendering commands (draw calls and resource binding).
@@ -70,6 +75,9 @@ public:
 
     virtual void begin() = 0;
     virtual void end() = 0;
+
+    // Sets the color used to clear the render target at begin().
+    virtual void setClearColor(const Vec4& color) = 0;
 
     // Binds the pipeline used by subsequent draw calls.
     virtual void setPipeline(RHIPipeline* pipeline) = 0;

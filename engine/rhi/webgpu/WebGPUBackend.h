@@ -25,18 +25,20 @@ namespace fm {
 
 namespace webgpu {
 
-// Built-in default WGSL shader (a simple unlit triangle). Used by the
-// RHI's parameterless createShader()/createPipeline().
+// Built-in default WGSL shader (a simple unlit triangle transformed by
+// a view-projection matrix). Used by the RHI's parameterless
+// createShader()/createPipeline(). Binding 0 is a uniform mat4x4.
 inline const char* defaultShaderSource() {
     return
         "struct VertexOut {\n"
         "    @builtin(position) position: vec4f,\n"
         "    @location(0) color: vec4f,\n"
         "};\n"
+        "@group(0) @binding(0) var<uniform> vp: mat4x4<f32>;\n"
         "@vertex\n"
         "fn vs_main(@location(0) position: vec3f) -> VertexOut {\n"
         "    var out: VertexOut;\n"
-        "    out.position = vec4f(position, 1.0);\n"
+        "    out.position = vp * vec4f(position, 1.0);\n"
         "    out.color = vec4f(1.0, 0.5, 0.0, 1.0);\n"
         "    return out;\n"
         "}\n"
@@ -129,20 +131,25 @@ private:
     WGPUShaderModule module_;
 };
 
-// Render pipeline backed by a WGPURenderPipeline.
+// Render pipeline backed by a WGPURenderPipeline. Owns a uniform
+// buffer holding the view-projection matrix (binding 0).
 class WebGPUPipeline final : public RHIPipeline {
 public:
-    WebGPUPipeline(WGPUDevice device, WGPURenderPipeline pipeline)
-        : device_(device), pipeline_(pipeline) {}
+    WebGPUPipeline(WGPUDevice device, WGPURenderPipeline pipeline,
+                   WGPUBuffer uniformBuffer, WGPUBindGroup bindGroup);
     ~WebGPUPipeline() override;
 
     bool isValid() const override { return pipeline_ != nullptr; }
+    void setViewProjection(const Mat4& viewProjection) override;
 
     WGPURenderPipeline wgpuHandle() const { return pipeline_; }
+    WGPUBindGroup bindGroup() const { return bindGroup_; }
 
 private:
     WGPUDevice device_;
     WGPURenderPipeline pipeline_;
+    WGPUBuffer uniformBuffer_;
+    WGPUBindGroup bindGroup_;
 };
 
 // Command list backed by a WGPUCommandEncoder + an active render pass
@@ -155,6 +162,7 @@ public:
 
     void begin() override;
     void end() override;
+    void setClearColor(const Vec4& color) override;
     void setPipeline(RHIPipeline* pipeline) override;
     void setVertexBuffer(RHIBuffer* buffer, std::uint32_t slot = 0) override;
     void draw(std::uint32_t vertexCount, std::uint32_t instanceCount = 1) override;
@@ -164,6 +172,7 @@ private:
     WGPUCommandEncoder encoder_;
     WGPUTextureView renderTarget_;
     WGPURenderPassEncoder pass_ = nullptr;
+    Vec4 clearColor_{0.0f, 0.0f, 0.0f, 1.0f};
 };
 
 } // namespace fm
