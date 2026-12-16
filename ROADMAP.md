@@ -35,7 +35,7 @@
 
 ## Phase 5: Physics, Audio, Scripting & Editor
 - [x] **Step 19:** Integrate or build `Physics` step (`RigidBody`, `Collider`, broad/narrow collision) in `engine/physics`.
-- [x] **Step 20:** Expand physics to real-world grade — full 3D rotation + inertia, OBB/SAT collision, kinematic bodies, compound colliders, raycast/queries, CCD, sleeping, constraints/joints, character controller, soft bodies/cloth (PBD), raycast vehicle, debug viz, ECS bridge in `engine/physics`. *Hardening add-on:* collision filtering (groups+masks), warm-started accumulated-impulse solver, configurable solver iterations + substepping, AABB spatial query, and contact events/listener.
+- [x] **Step 20:** Expand physics to real-world grade — full 3D rotation + inertia, OBB/SAT collision, kinematic bodies, compound colliders, raycast/queries, CCD, sleeping, constraints/joints, character controller, soft bodies/cloth (PBD), raycast vehicle, debug viz, ECS bridge in `engine/physics`. *Hardening add-on:* collision filtering (groups+masks), warm-started accumulated-impulse solver, configurable solver iterations + substepping, AABB spatial query, and contact events/listener. *Convex-hull add-on:* `ConvexHull` collider type with GJK detection + sampled supporting-plane penetration estimation, projection-based torque-free contact points, `rayConvexHull`, and full inertia/AABB support — closes the last physics gap (arbitrary convex-polyhedron collision, built from scratch).
 - [ ] **Step 21:** Add `Audio` subsystem interface and basic playback.
 - [ ] **Step 22:** Add gameplay scripting/visual graph layer on top of C++ core & ECS.
 - [ ] **Step 23:** Build `FM Studio` Editor UI (Viewport, Hierarchy, Inspector, Asset Browser) synced with `shared/` scene format.
