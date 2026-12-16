@@ -34,7 +34,7 @@
 - [x] **Step 18:** Plan AAA rendering features incrementally (PBR materials, post-processing, culling/LOD, asset streaming).
 
 ## Phase 5: Physics, Audio, Scripting & Editor
-- [ ] **Step 19:** Integrate or build `Physics` step (`RigidBody`, `Collider`, broad/narrow collision) in `engine/physics`.
+- [x] **Step 19:** Integrate or build `Physics` step (`RigidBody`, `Collider`, broad/narrow collision) in `engine/physics`.
 - [ ] **Step 20:** Add `Audio` subsystem interface and basic playback.
 - [ ] **Step 21:** Add gameplay scripting/visual graph layer on top of C++ core & ECS.
 - [ ] **Step 22:** Build `FM Studio` Editor UI (Viewport, Hierarchy, Inspector, Asset Browser) synced with `shared/` scene format.
