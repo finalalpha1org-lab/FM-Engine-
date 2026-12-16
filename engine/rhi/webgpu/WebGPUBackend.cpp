@@ -68,7 +68,7 @@ std::unique_ptr<RShader> WebGPUBackend::createShader() {
 
 std::unique_ptr<RHIPipeline> WebGPUBackend::createPipeline() {
     // Build a simple pipeline around the default shader: float3 position
-    // at vertex slot 0, opaque color output.
+    // at vertex slot 0, opaque color output, view-projection uniform.
     std::string src = webgpu::defaultShaderSource();
 
     WGPUShaderModuleDescriptor smDesc = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
@@ -118,13 +118,54 @@ std::unique_ptr<RHIPipeline> WebGPUBackend::createPipeline() {
     fragment.targetCount = 1;
     fragment.targets = &target;
 
+    // Uniform buffer for the view-projection matrix (binding 0).
+    // mat4x4 = 64 bytes, padded to 64 (16 floats).
+    constexpr std::size_t kUniformSize = 64;
+    WGPUBufferDescriptor ubDesc = WGPU_BUFFER_DESCRIPTOR_INIT;
+    ubDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+    ubDesc.size = kUniformSize;
+    WGPUBuffer uniformBuffer = wgpuDeviceCreateBuffer(device_, &ubDesc);
+
+    // Bind group layout: one uniform buffer binding at index 0.
+    WGPUBufferBindingLayout ubLayout = WGPU_BUFFER_BINDING_LAYOUT_INIT;
+    ubLayout.type = WGPUBufferBindingType_Uniform;
+    ubLayout.hasDynamicOffset = WGPU_FALSE;
+
+    WGPUBindGroupLayoutEntry layoutEntry = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
+    layoutEntry.binding = 0;
+    layoutEntry.visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
+    layoutEntry.buffer = ubLayout;
+
+    WGPUBindGroupLayoutDescriptor bgLayoutDesc = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
+    bgLayoutDesc.entryCount = 1;
+    bgLayoutDesc.entries = &layoutEntry;
+    WGPUBindGroupLayout bgLayout = wgpuDeviceCreateBindGroupLayout(device_, &bgLayoutDesc);
+
+    WGPUPipelineLayoutDescriptor plDesc = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
+    plDesc.bindGroupLayoutCount = 1;
+    plDesc.bindGroupLayouts = &bgLayout;
+    WGPUPipelineLayout pipelineLayout = wgpuDeviceCreatePipelineLayout(device_, &plDesc);
+
+    WGPUBindGroupEntry bgEntry = WGPU_BIND_GROUP_ENTRY_INIT;
+    bgEntry.binding = 0;
+    bgEntry.buffer = uniformBuffer;
+    bgEntry.offset = 0;
+    bgEntry.size = kUniformSize;
+
+    WGPUBindGroupDescriptor bgDesc = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
+    bgDesc.layout = bgLayout;
+    bgDesc.entryCount = 1;
+    bgDesc.entries = &bgEntry;
+    WGPUBindGroup bindGroup = wgpuDeviceCreateBindGroup(device_, &bgDesc);
+
     WGPURenderPipelineDescriptor pipelineDesc = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
+    pipelineDesc.layout = pipelineLayout;
     pipelineDesc.vertex = vertex;
     pipelineDesc.primitive = primitive;
     pipelineDesc.fragment = &fragment;
 
     WGPURenderPipeline pipeline = wgpuDeviceCreateRenderPipeline(device_, &pipelineDesc);
-    return std::make_unique<WebGPUPipeline>(device_, pipeline);
+    return std::make_unique<WebGPUPipeline>(device_, pipeline, uniformBuffer, bindGroup);
 }
 
 std::unique_ptr<RHICommandList> WebGPUBackend::createCommandList() {
@@ -230,9 +271,30 @@ WebGPUShader::~WebGPUShader() {
 // WebGPUPipeline
 // ---------------------------------------------------------------------------
 
+WebGPUPipeline::WebGPUPipeline(WGPUDevice device, WGPURenderPipeline pipeline,
+                               WGPUBuffer uniformBuffer, WGPUBindGroup bindGroup)
+    : device_(device), pipeline_(pipeline), uniformBuffer_(uniformBuffer),
+      bindGroup_(bindGroup) {}
+
 WebGPUPipeline::~WebGPUPipeline() {
+    if (bindGroup_)
+        wgpuBindGroupRelease(bindGroup_);
+    if (uniformBuffer_)
+        wgpuBufferRelease(uniformBuffer_);
     if (pipeline_)
         wgpuRenderPipelineRelease(pipeline_);
+}
+
+void WebGPUPipeline::setViewProjection(const Mat4& viewProjection) {
+    if (!uniformBuffer_)
+        return;
+    // Upload the column-major matrix as 16 floats.
+    float data[16];
+    for (int col = 0; col < 4; ++col)
+        for (int row = 0; row < 4; ++row)
+            data[col * 4 + row] = viewProjection.m[col][row];
+    WGPUQueue queue = wgpuDeviceGetQueue(device_);
+    wgpuQueueWriteBuffer(queue, uniformBuffer_, 0, data, sizeof(data));
 }
 
 // ---------------------------------------------------------------------------
@@ -250,6 +312,10 @@ WebGPUCommandList::~WebGPUCommandList() {
         wgpuCommandEncoderRelease(encoder_);
 }
 
+void WebGPUCommandList::setClearColor(const Vec4& color) {
+    clearColor_ = color;
+}
+
 void WebGPUCommandList::begin() {
     if (!encoder_ || !renderTarget_)
         return;
@@ -260,10 +326,10 @@ void WebGPUCommandList::begin() {
     color.storeOp = WGPUStoreOp_Store;
     {
         WGPUColor clear{};
-        clear.r = 0.0;
-        clear.g = 0.0;
-        clear.b = 0.0;
-        clear.a = 1.0;
+        clear.r = clearColor_.x;
+        clear.g = clearColor_.y;
+        clear.b = clearColor_.z;
+        clear.a = clearColor_.w;
         color.clearValue = clear;
     }
 
@@ -286,8 +352,11 @@ void WebGPUCommandList::setPipeline(RHIPipeline* pipeline) {
     if (!pass_ || !pipeline)
         return;
     auto* wpipe = dynamic_cast<WebGPUPipeline*>(pipeline);
-    if (wpipe)
-        wgpuRenderPassEncoderSetPipeline(pass_, wpipe->wgpuHandle());
+    if (!wpipe)
+        return;
+    wgpuRenderPassEncoderSetPipeline(pass_, wpipe->wgpuHandle());
+    // Bind the pipeline's uniform (view-projection) group.
+    wgpuRenderPassEncoderSetBindGroup(pass_, 0, wpipe->bindGroup(), 0, nullptr);
 }
 
 void WebGPUCommandList::setVertexBuffer(RHIBuffer* buffer, std::uint32_t slot) {
