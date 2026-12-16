@@ -25,26 +25,63 @@ namespace fm {
 
 namespace webgpu {
 
-// Built-in default WGSL shader (a simple unlit triangle transformed by
-// a view-projection matrix). Used by the RHI's parameterless
-// createShader()/createPipeline(). Binding 0 is a uniform mat4x4.
+// Built-in default WGSL shader: a lit triangle transformed by a
+// view-projection matrix. Computes ambient + directional + point
+// lighting modulated by the material base color, and applies a basic
+// shadow-map test. Binding 0 is a uniform Globals block, binding 1 is
+// the shadow-map depth texture, binding 2 is a sampler.
 inline const char* defaultShaderSource() {
     return
+        "struct Globals {\n"
+        "    vp: mat4x4<f32>,\n"
+        "    shadowMat: mat4x4<f32>,\n"
+        "    baseColor: vec4<f32>,\n"
+        "    ambient: vec4<f32>,\n"
+        "    dirDir: vec4<f32>,\n"
+        "    dirColor: vec4<f32>,\n"
+        "    pointPos: vec4<f32>,\n"
+        "    pointColor: vec4<f32>,\n"
+        "    pointParams: vec4<f32>,\n"
+        "};\n"
         "struct VertexOut {\n"
         "    @builtin(position) position: vec4f,\n"
         "    @location(0) color: vec4f,\n"
+        "    @location(1) worldPos: vec3f,\n"
+        "    @location(2) shadowPos: vec4f,\n"
         "};\n"
-        "@group(0) @binding(0) var<uniform> vp: mat4x4<f32>;\n"
+        "@group(0) @binding(0) var<uniform> g: Globals;\n"
+        "@group(0) @binding(1) var shadowTex: texture_2d<f32>;\n"
+        "@group(0) @binding(2) var samp: sampler;\n"
         "@vertex\n"
         "fn vs_main(@location(0) position: vec3f) -> VertexOut {\n"
         "    var out: VertexOut;\n"
-        "    out.position = vp * vec4f(position, 1.0);\n"
-        "    out.color = vec4f(1.0, 0.5, 0.0, 1.0);\n"
+        "    out.position = g.vp * vec4f(position, 1.0);\n"
+        "    out.worldPos = position;\n"
+        "    out.shadowPos = g.shadowMat * vec4f(position, 1.0);\n"
+        "    out.color = g.baseColor;\n"
         "    return out;\n"
         "}\n"
         "@fragment\n"
         "fn fs_main(in: VertexOut) -> @location(0) vec4f {\n"
-        "    return in.color;\n"
+        "    var normal = normalize(vec3f(0.0, 0.0, 1.0));\n"
+        "    // Directional light.\n"
+        "    var dir = normalize(-g.dirDir.xyz);\n"
+        "    var ndl = max(dot(normal, dir), 0.0);\n"
+        "    var lighting = g.ambient + g.dirColor * ndl;\n"
+        "    // Point light with distance falloff.\n"
+        "    var toPoint = in.worldPos - g.pointPos.xyz;\n"
+        "    var dist = length(toPoint);\n"
+        "    var range = g.pointParams.x;\n"
+        "    if (range > 0.0 && dist < range) {\n"
+        "        var factor = clamp(1.0 - pow(dist / range, g.pointParams.y + 1.0), 0.0, 1.0);\n"
+        "        var pldir = normalize(-toPoint);\n"
+        "        lighting = lighting + g.pointColor * max(dot(normal, pldir), 0.0) * factor;\n"
+        "    }\n"
+        "    // Shadow test against the shadow map.\n"
+        "    var shadowCoord = in.shadowPos.xy / in.shadowPos.w * 0.5 + 0.5;\n"
+        "    var shadowDepth = textureSample(shadowTex, samp, shadowCoord.xy).r;\n"
+        "    var shadow = in.shadowPos.z / in.shadowPos.w <= shadowDepth + 0.001 ? 1.0 : 0.25;\n"
+        "    return in.color * lighting * shadow;\n"
         "}\n";
 }
 
@@ -132,24 +169,49 @@ private:
 };
 
 // Render pipeline backed by a WGPURenderPipeline. Owns a uniform
-// buffer holding the view-projection matrix (binding 0).
+// buffer (view-projection, material, lighting, shadow matrix), the
+// shadow-map depth texture + view, and a sampler.
 class WebGPUPipeline final : public RHIPipeline {
 public:
     WebGPUPipeline(WGPUDevice device, WGPURenderPipeline pipeline,
-                   WGPUBuffer uniformBuffer, WGPUBindGroup bindGroup);
+                   WGPURenderPipeline shadowPipeline,
+                   WGPUBuffer uniformBuffer, WGPUBindGroup bindGroup,
+                   WGPUTexture shadowTexture, WGPUTextureView shadowView,
+                   WGPUSampler sampler);
     ~WebGPUPipeline() override;
 
     bool isValid() const override { return pipeline_ != nullptr; }
     void setViewProjection(const Mat4& viewProjection) override;
+    void setMaterial(const Material& material) override;
+    void setLighting(const SceneLights& lights) override;
+
+    // Sets the shadow matrix (light view-projection) used by the shader.
+    void setShadowMatrix(const Mat4& shadowMatrix);
+
+    // Renders the geometry's depth into the shadow map from the light's
+    // perspective. Call before the main render pass.
+    void renderShadowMap(RHIBuffer* geometry, std::uint32_t vertexCount);
 
     WGPURenderPipeline wgpuHandle() const { return pipeline_; }
     WGPUBindGroup bindGroup() const { return bindGroup_; }
 
 private:
+    void writeUniforms();
+
     WGPUDevice device_;
     WGPURenderPipeline pipeline_;
+    WGPURenderPipeline shadowPipeline_ = nullptr;
     WGPUBuffer uniformBuffer_;
     WGPUBindGroup bindGroup_;
+    WGPUTexture shadowTexture_;
+    WGPUTextureView shadowView_;
+    WGPUSampler sampler_;
+
+    // Cached uniform values (written to the GPU in writeUniforms()).
+    Mat4 viewProjection_;
+    Material material_;
+    SceneLights lights_;
+    Mat4 shadowMatrix_;
 };
 
 // Command list backed by a WGPUCommandEncoder + an active render pass

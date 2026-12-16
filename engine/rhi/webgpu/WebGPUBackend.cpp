@@ -67,8 +67,10 @@ std::unique_ptr<RShader> WebGPUBackend::createShader() {
 }
 
 std::unique_ptr<RHIPipeline> WebGPUBackend::createPipeline() {
-    // Build a simple pipeline around the default shader: float3 position
-    // at vertex slot 0, opaque color output, view-projection uniform.
+    // Build a lit pipeline around the default shader: float3 position at
+    // vertex slot 0, RGBA8Unorm color target, view-projection + lighting
+    // + shadow-map uniforms. Bindings: 0 = uniforms, 1 = shadow texture,
+    // 2 = sampler.
     std::string src = webgpu::defaultShaderSource();
 
     WGPUShaderModuleDescriptor smDesc = WGPU_SHADER_MODULE_DESCRIPTOR_INIT;
@@ -103,6 +105,94 @@ std::unique_ptr<RHIPipeline> WebGPUBackend::createPipeline() {
     WGPUPrimitiveState primitive = WGPU_PRIMITIVE_STATE_INIT;
     primitive.topology = WGPUPrimitiveTopology_TriangleList;
 
+    // Uniform buffer: 2 mat4x4 (vp + shadowMat) + 7 vec4 (baseColor,
+    // ambient, dirDir, dirColor, pointPos, pointColor, pointParams).
+    // = 32 + 28 = 60 floats = 240 bytes.
+    constexpr std::size_t kUniformSize = 240;
+    WGPUBufferDescriptor ubDesc = WGPU_BUFFER_DESCRIPTOR_INIT;
+    ubDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+    ubDesc.size = kUniformSize;
+    WGPUBuffer uniformBuffer = wgpuDeviceCreateBuffer(device_, &ubDesc);
+
+    // Shadow-map depth texture.
+    WGPUTextureDescriptor shadowTexDesc = WGPU_TEXTURE_DESCRIPTOR_INIT;
+    shadowTexDesc.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc;
+    shadowTexDesc.dimension = WGPUTextureDimension_2D;
+    shadowTexDesc.size.width = 512;
+    shadowTexDesc.size.height = 512;
+    shadowTexDesc.size.depthOrArrayLayers = 1;
+    shadowTexDesc.format = WGPUTextureFormat_Depth24Plus;
+    shadowTexDesc.sampleCount = 1;
+    shadowTexDesc.mipLevelCount = 1;
+    WGPUTexture shadowTexture = wgpuDeviceCreateTexture(device_, &shadowTexDesc);
+    WGPUTextureView shadowView = wgpuTextureCreateView(shadowTexture, nullptr);
+
+    // Sampler for shadow-map sampling.
+    WGPUSamplerDescriptor samplerDesc = WGPU_SAMPLER_DESCRIPTOR_INIT;
+    samplerDesc.addressModeU = WGPUAddressMode_ClampToEdge;
+    samplerDesc.addressModeV = WGPUAddressMode_ClampToEdge;
+    samplerDesc.magFilter = WGPUFilterMode_Linear;
+    samplerDesc.minFilter = WGPUFilterMode_Linear;
+    WGPUSampler sampler = wgpuDeviceCreateSampler(device_, &samplerDesc);
+
+    // Bind group layout: 3 entries (uniform buffer, depth texture, sampler).
+    WGPUBufferBindingLayout ubLayout = WGPU_BUFFER_BINDING_LAYOUT_INIT;
+    ubLayout.type = WGPUBufferBindingType_Uniform;
+    ubLayout.hasDynamicOffset = WGPU_FALSE;
+
+    WGPUTextureBindingLayout texLayout = WGPU_TEXTURE_BINDING_LAYOUT_INIT;
+    texLayout.sampleType = WGPUTextureSampleType_Float;
+    texLayout.viewDimension = WGPUTextureViewDimension_2D;
+    texLayout.multisampled = WGPU_FALSE;
+
+    WGPUSamplerBindingLayout samplerLayout = WGPU_SAMPLER_BINDING_LAYOUT_INIT;
+    samplerLayout.type = WGPUSamplerBindingType_Filtering;
+
+    WGPUBindGroupLayoutEntry entries[3] = {
+        WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT,
+        WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT,
+        WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT,
+    };
+    entries[0].binding = 0;
+    entries[0].visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
+    entries[0].buffer = ubLayout;
+    entries[1].binding = 1;
+    entries[1].visibility = WGPUShaderStage_Fragment;
+    entries[1].texture = texLayout;
+    entries[2].binding = 2;
+    entries[2].visibility = WGPUShaderStage_Fragment;
+    entries[2].sampler = samplerLayout;
+
+    WGPUBindGroupLayoutDescriptor bgLayoutDesc = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
+    bgLayoutDesc.entryCount = 3;
+    bgLayoutDesc.entries = entries;
+    WGPUBindGroupLayout bgLayout = wgpuDeviceCreateBindGroupLayout(device_, &bgLayoutDesc);
+
+    WGPUPipelineLayoutDescriptor plDesc = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
+    plDesc.bindGroupLayoutCount = 1;
+    plDesc.bindGroupLayouts = &bgLayout;
+    WGPUPipelineLayout pipelineLayout = wgpuDeviceCreatePipelineLayout(device_, &plDesc);
+
+    WGPUBindGroupEntry bgEntries[3] = {
+        WGPU_BIND_GROUP_ENTRY_INIT,
+        WGPU_BIND_GROUP_ENTRY_INIT,
+        WGPU_BIND_GROUP_ENTRY_INIT,
+    };
+    bgEntries[0].binding = 0;
+    bgEntries[0].buffer = uniformBuffer;
+    bgEntries[0].offset = 0;
+    bgEntries[0].size = kUniformSize;
+    bgEntries[1].binding = 1;
+    bgEntries[1].textureView = shadowView;
+    bgEntries[2].binding = 2;
+    bgEntries[2].sampler = sampler;
+
+    WGPUBindGroupDescriptor bgDesc = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
+    bgDesc.layout = bgLayout;
+    bgDesc.entryCount = 3;
+    bgDesc.entries = bgEntries;
+    WGPUBindGroup bindGroup = wgpuDeviceCreateBindGroup(device_, &bgDesc);
+
     WGPUColorTargetState target = WGPU_COLOR_TARGET_STATE_INIT;
     target.format = WGPUTextureFormat_RGBA8Unorm;
     target.writeMask = WGPUColorWriteMask_All;
@@ -118,54 +208,32 @@ std::unique_ptr<RHIPipeline> WebGPUBackend::createPipeline() {
     fragment.targetCount = 1;
     fragment.targets = &target;
 
-    // Uniform buffer for the view-projection matrix (binding 0).
-    // mat4x4 = 64 bytes, padded to 64 (16 floats).
-    constexpr std::size_t kUniformSize = 64;
-    WGPUBufferDescriptor ubDesc = WGPU_BUFFER_DESCRIPTOR_INIT;
-    ubDesc.usage = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
-    ubDesc.size = kUniformSize;
-    WGPUBuffer uniformBuffer = wgpuDeviceCreateBuffer(device_, &ubDesc);
-
-    // Bind group layout: one uniform buffer binding at index 0.
-    WGPUBufferBindingLayout ubLayout = WGPU_BUFFER_BINDING_LAYOUT_INIT;
-    ubLayout.type = WGPUBufferBindingType_Uniform;
-    ubLayout.hasDynamicOffset = WGPU_FALSE;
-
-    WGPUBindGroupLayoutEntry layoutEntry = WGPU_BIND_GROUP_LAYOUT_ENTRY_INIT;
-    layoutEntry.binding = 0;
-    layoutEntry.visibility = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
-    layoutEntry.buffer = ubLayout;
-
-    WGPUBindGroupLayoutDescriptor bgLayoutDesc = WGPU_BIND_GROUP_LAYOUT_DESCRIPTOR_INIT;
-    bgLayoutDesc.entryCount = 1;
-    bgLayoutDesc.entries = &layoutEntry;
-    WGPUBindGroupLayout bgLayout = wgpuDeviceCreateBindGroupLayout(device_, &bgLayoutDesc);
-
-    WGPUPipelineLayoutDescriptor plDesc = WGPU_PIPELINE_LAYOUT_DESCRIPTOR_INIT;
-    plDesc.bindGroupLayoutCount = 1;
-    plDesc.bindGroupLayouts = &bgLayout;
-    WGPUPipelineLayout pipelineLayout = wgpuDeviceCreatePipelineLayout(device_, &plDesc);
-
-    WGPUBindGroupEntry bgEntry = WGPU_BIND_GROUP_ENTRY_INIT;
-    bgEntry.binding = 0;
-    bgEntry.buffer = uniformBuffer;
-    bgEntry.offset = 0;
-    bgEntry.size = kUniformSize;
-
-    WGPUBindGroupDescriptor bgDesc = WGPU_BIND_GROUP_DESCRIPTOR_INIT;
-    bgDesc.layout = bgLayout;
-    bgDesc.entryCount = 1;
-    bgDesc.entries = &bgEntry;
-    WGPUBindGroup bindGroup = wgpuDeviceCreateBindGroup(device_, &bgDesc);
-
+    // Main (lit, color-output) pipeline.
     WGPURenderPipelineDescriptor pipelineDesc = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
     pipelineDesc.layout = pipelineLayout;
     pipelineDesc.vertex = vertex;
     pipelineDesc.primitive = primitive;
     pipelineDesc.fragment = &fragment;
-
     WGPURenderPipeline pipeline = wgpuDeviceCreateRenderPipeline(device_, &pipelineDesc);
-    return std::make_unique<WebGPUPipeline>(device_, pipeline, uniformBuffer, bindGroup);
+
+    // Depth-only pipeline for the shadow pass (no color target, depth
+    // write enabled). Uses the same vertex shader; the fragment stage is
+    // skipped because there are no color targets.
+    WGPUDepthStencilState depthState = WGPU_DEPTH_STENCIL_STATE_INIT;
+    depthState.format = WGPUTextureFormat_Depth24Plus;
+    depthState.depthWriteEnabled = WGPUOptionalBool_True;
+    depthState.depthCompare = WGPUCompareFunction_LessEqual;
+
+    WGPURenderPipelineDescriptor shadowPipelineDesc = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
+    shadowPipelineDesc.layout = pipelineLayout;
+    shadowPipelineDesc.vertex = vertex;
+    shadowPipelineDesc.primitive = primitive;
+    shadowPipelineDesc.depthStencil = &depthState;
+    WGPURenderPipeline shadowPipeline = wgpuDeviceCreateRenderPipeline(device_, &shadowPipelineDesc);
+
+    return std::make_unique<WebGPUPipeline>(device_, pipeline, shadowPipeline,
+                                             uniformBuffer, bindGroup,
+                                             shadowTexture, shadowView, sampler);
 }
 
 std::unique_ptr<RHICommandList> WebGPUBackend::createCommandList() {
@@ -272,29 +340,131 @@ WebGPUShader::~WebGPUShader() {
 // ---------------------------------------------------------------------------
 
 WebGPUPipeline::WebGPUPipeline(WGPUDevice device, WGPURenderPipeline pipeline,
-                               WGPUBuffer uniformBuffer, WGPUBindGroup bindGroup)
-    : device_(device), pipeline_(pipeline), uniformBuffer_(uniformBuffer),
-      bindGroup_(bindGroup) {}
+                               WGPURenderPipeline shadowPipeline,
+                               WGPUBuffer uniformBuffer, WGPUBindGroup bindGroup,
+                               WGPUTexture shadowTexture, WGPUTextureView shadowView,
+                               WGPUSampler sampler)
+    : device_(device), pipeline_(pipeline), shadowPipeline_(shadowPipeline),
+      uniformBuffer_(uniformBuffer), bindGroup_(bindGroup),
+      shadowTexture_(shadowTexture), shadowView_(shadowView), sampler_(sampler) {}
 
 WebGPUPipeline::~WebGPUPipeline() {
+    if (sampler_)
+        wgpuSamplerRelease(sampler_);
+    if (shadowView_)
+        wgpuTextureViewRelease(shadowView_);
+    if (shadowTexture_)
+        wgpuTextureRelease(shadowTexture_);
     if (bindGroup_)
         wgpuBindGroupRelease(bindGroup_);
     if (uniformBuffer_)
         wgpuBufferRelease(uniformBuffer_);
+    if (shadowPipeline_)
+        wgpuRenderPipelineRelease(shadowPipeline_);
     if (pipeline_)
         wgpuRenderPipelineRelease(pipeline_);
 }
 
 void WebGPUPipeline::setViewProjection(const Mat4& viewProjection) {
+    viewProjection_ = viewProjection;
+    writeUniforms();
+}
+
+void WebGPUPipeline::setMaterial(const Material& material) {
+    material_ = material;
+    writeUniforms();
+}
+
+void WebGPUPipeline::setLighting(const SceneLights& lights) {
+    lights_ = lights;
+    writeUniforms();
+}
+
+void WebGPUPipeline::setShadowMatrix(const Mat4& shadowMatrix) {
+    shadowMatrix_ = shadowMatrix;
+    writeUniforms();
+}
+
+void WebGPUPipeline::writeUniforms() {
     if (!uniformBuffer_)
         return;
-    // Upload the column-major matrix as 16 floats.
-    float data[16];
-    for (int col = 0; col < 4; ++col)
-        for (int row = 0; row < 4; ++row)
-            data[col * 4 + row] = viewProjection.m[col][row];
+    // Pack the uniform block to match the WGSL Globals struct:
+    //   [0..63]   vp (mat4x4, column-major)
+    //   [64..127] shadowMat (mat4x4, column-major)
+    //   [128..143] baseColor (vec4)
+    //   [144..159] ambient (vec4)
+    //   [160..175] dirDir (vec4)
+    //   [176..191] dirColor (vec4)
+    //   [192..207] pointPos (vec4)
+    //   [208..223] pointColor (vec4)
+    //   [224..239] pointParams (vec4)
+    float data[60] = {};
+    int idx = 0;
+    auto putMat = [&](const Mat4& m) {
+        for (int col = 0; col < 4; ++col)
+            for (int row = 0; row < 4; ++row)
+                data[idx++] = m.m[col][row];
+    };
+    auto putVec = [&](const Vec4& v) {
+        data[idx++] = v.x; data[idx++] = v.y; data[idx++] = v.z; data[idx++] = v.w;
+    };
+
+    putMat(viewProjection_);
+    putMat(shadowMatrix_);
+    putVec(material_.baseColor);
+    putVec(lights_.ambient);
+    putVec(Vec4(lights_.directional.direction.x,
+                lights_.directional.direction.y,
+                lights_.directional.direction.z, 0.0f));
+    putVec(lights_.directional.color);
+    putVec(Vec4(lights_.point.position.x,
+                lights_.point.position.y,
+                lights_.point.position.z, 0.0f));
+    putVec(lights_.point.color);
+    putVec(Vec4(lights_.point.range, lights_.point.attenuation, 0.0f, 0.0f));
+
     WGPUQueue queue = wgpuDeviceGetQueue(device_);
     wgpuQueueWriteBuffer(queue, uniformBuffer_, 0, data, sizeof(data));
+}
+
+void WebGPUPipeline::renderShadowMap(RHIBuffer* geometry, std::uint32_t vertexCount) {
+    if (!device_ || !shadowPipeline_ || !shadowView_ || !geometry)
+        return;
+
+    // Render geometry depth into the shadow map using the shadow matrix
+    // as the view-projection (so fragments land in light space).
+    Mat4 savedVP = viewProjection_;
+    viewProjection_ = shadowMatrix_;
+    writeUniforms();
+
+    WGPUCommandEncoderDescriptor encDesc = WGPU_COMMAND_ENCODER_DESCRIPTOR_INIT;
+    WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(device_, &encDesc);
+
+    WGPURenderPassDepthStencilAttachment depthAtt =
+        WGPU_RENDER_PASS_DEPTH_STENCIL_ATTACHMENT_INIT;
+    depthAtt.view = shadowView_;
+    depthAtt.depthLoadOp = WGPULoadOp_Clear;
+    depthAtt.depthStoreOp = WGPUStoreOp_Store;
+    depthAtt.depthClearValue = 1.0f;
+
+    WGPURenderPassDescriptor passDesc = WGPU_RENDER_PASS_DESCRIPTOR_INIT;
+    passDesc.depthStencilAttachment = &depthAtt;
+
+    WGPURenderPassEncoder pass =
+        wgpuCommandEncoderBeginRenderPass(encoder, &passDesc);
+    wgpuRenderPassEncoderSetPipeline(pass, shadowPipeline_);
+    wgpuRenderPassEncoderSetBindGroup(pass, 0, bindGroup_, 0, nullptr);
+
+    auto* wbuf = dynamic_cast<WebGPUBuffer*>(geometry);
+    if (wbuf)
+        wgpuRenderPassEncoderSetVertexBuffer(pass, 0, wbuf->wgpuHandle(), 0, wbuf->size());
+    wgpuRenderPassEncoderDraw(pass, vertexCount, 1, 0, 0);
+    wgpuRenderPassEncoderEnd(pass);
+    wgpuRenderPassEncoderRelease(pass);
+    wgpuCommandEncoderRelease(encoder);
+
+    viewProjection_ = savedVP;
+    writeUniforms();
 }
 
 // ---------------------------------------------------------------------------
