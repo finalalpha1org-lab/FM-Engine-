@@ -1,8 +1,11 @@
 #pragma once
 #include "EngineLoop.h"
 #include "Logger.h"
+#include <audio/Audio.h>
+
 #include <functional>
 #include <iomanip>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -16,6 +19,12 @@ class FMEngine {
 public:
     void start() {
         loop.start();
+        // Default to a headless null audio device so the engine is fully
+        // functional (and testable) without any audio hardware. A real
+        // backend (WebAudio for the Web workflow, platform audio for
+        // native) can be injected via setAudioDevice().
+        if (!audio_) audio_ = fm::createNullAudioDevice();
+        audio_->open();
         log("FM Engine body initialized and started.");
     }
 
@@ -23,8 +32,20 @@ public:
         return loop.shouldRun();
     }
 
+    // Audio subsystem (Step 21). Owns the audio device; expose it so
+    // gameplay/UI can create sources and play clips. The device is driven
+    // once per tick from the loop's delta time.
+    fm::AudioDevice* audio() { return audio_.get(); }
+    const fm::AudioDevice* audio() const { return audio_.get(); }
+
+    // Replace the default null (headless) audio device with a custom one.
+    void setAudioDevice(std::unique_ptr<fm::AudioDevice> device) {
+        audio_ = std::move(device);
+    }
+
     void tick() {
         loop.tick();
+        if (audio_) audio_->update(static_cast<float>(loop.getDeltaTime()));
         log("Engine tick -> Frame " + std::to_string(loop.getFrameCount()) +
             " | Delta: " + formatSeconds(loop.getDeltaTime()) + "s" +
             " | Total: " + formatSeconds(loop.getElapsedTime()) + "s" +
@@ -82,6 +103,7 @@ public:
 private:
     fm::EngineLoop loop;
     Logger logger;
+    std::unique_ptr<fm::AudioDevice> audio_;
 
     void log(const std::string& message) const {
         logger.log(LogLevel::Info, "[FM Engine] " + message);

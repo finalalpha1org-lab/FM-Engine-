@@ -20,10 +20,12 @@ endif()
 # Later modules (platform, ecs, physics, rhi) plug in here as real libraries.
 add_library(FMEngineCore INTERFACE)
 target_include_directories(FMEngineCore INTERFACE
+    ${CMAKE_CURRENT_SOURCE_DIR}/engine
     ${CMAKE_CURRENT_SOURCE_DIR}/engine/core
     ${CMAKE_CURRENT_SOURCE_DIR}/engine/platform
     ${CMAKE_CURRENT_SOURCE_DIR}/engine/ecs
     ${CMAKE_CURRENT_SOURCE_DIR}/engine/physics
+    ${CMAKE_CURRENT_SOURCE_DIR}/engine/audio
     ${CMAKE_CURRENT_SOURCE_DIR}/engine/rhi
     ${CMAKE_CURRENT_SOURCE_DIR}/engine/rhi/webgpu
     ${CMAKE_CURRENT_SOURCE_DIR}/shared
