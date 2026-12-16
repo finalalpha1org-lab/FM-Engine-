@@ -1,5 +1,7 @@
 #pragma once
 #include "../core/Math.h"
+#include "Material.h"
+#include "Lighting.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -66,6 +68,12 @@ public:
 
     // Sets the view-projection matrix used by the pipeline's shader.
     virtual void setViewProjection(const Mat4& viewProjection) = 0;
+
+    // Sets the material (base color) used by the pipeline's shader.
+    virtual void setMaterial(const Material& material) = 0;
+
+    // Sets the scene lighting used by the pipeline's shader.
+    virtual void setLighting(const SceneLights& lights) = 0;
 };
 
 // Records rendering commands (draw calls and resource binding).
