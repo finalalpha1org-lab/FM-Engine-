@@ -12,13 +12,17 @@
 //   * Narrowphase via separating-axis theorem (SAT): sphere-sphere,
 //     sphere-OBB, OBB-OBB, capsule-sphere, capsule-capsule, capsule-OBB —
 //     all orientation-aware.
-//   * Resolution: impulse-based with angular response, restitution, Coulomb
-//     friction, split positional correction; two passes for stacking.
+//   * Resolution: warm-started accumulated impulses with angular response,
+//     restitution, Coulomb friction, split positional correction, and a
+//     configurable velocity-solver iteration count for stack stability.
+//   * Collision filtering: per-body collision groups + masks, two-way.
 //   * Kinematic bodies (user-driven, push dynamic bodies).
 //   * Continuous Collision Detection (swept sphere / swept AABB) — no
 //     tunneling at high speed.
+//   * Substepping: split each step into N sub-steps for stiff systems.
 //   * Body sleeping for large-scene performance.
-//   * Queries: raycast, sphereCast, AABB overlap / containment.
+//   * Contact events: a listener fired on body contact (gameplay hooks).
+//   * Queries: raycast, sphereCast, AABB spatial query.
 //   * Optimization: local diagonal inertia + quaternion rotate trick — the
 //     world inertia matrix is never built per step.
 //
@@ -33,6 +37,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <functional>
+#include <unordered_map>
 #include <vector>
 
 namespace fm {
@@ -178,6 +184,12 @@ struct RigidBody {
     float restitution = 0.3f;
     float friction = 0.5f;
 
+    // Collision filtering: a body only collides with another when the
+    // other's group bit is set in this body's mask AND this body's group
+    // bit is set in the other's mask. 0xFFFFFFFF = collide with everything.
+    uint32_t collisionGroup = 0xFFFFFFFF;
+    uint32_t collisionMask = 0xFFFFFFFF;
+
     // Sleeping
     bool sleeping = false;
     int sleepTimer = 0;
@@ -186,6 +198,12 @@ struct RigidBody {
     bool isKinematic() const { return mode == Mode::Kinematic; }
     bool isDynamic() const { return mode == Mode::Dynamic; }
     bool hasMass() const { return invMass > 0.0f; }
+
+    // Collision filtering: can this body collide with `other`?
+    bool canCollideWith(const RigidBody& other) const {
+        return (other.collisionGroup & collisionMask) != 0 &&
+               (collisionGroup & other.collisionMask) != 0;
+    }
 
     void setMass(float m) {
         mass = m > 0.0f ? m : 1.0f;
@@ -282,6 +300,17 @@ struct Contact {
     fm::Vec3 normal;   // unit, A -> B
     float depth = 0.0f;
     fm::Vec3 point{0.0f, 0.0f, 0.0f};
+};
+
+// A contact manifold with accumulated impulses (for warm starting). Warm
+// starting seeds the solver with last frame's impulse, so stacks and
+// resting contacts converge faster and stay stable without extra iterations.
+struct Manifold {
+    fm::Vec3 normal;         // unit, A -> B
+    fm::Vec3 point;          // contact point (world)
+    float normalImpulse = 0.0f;   // accumulated normal impulse (>= 0)
+    fm::Vec3 frictionImpulse{0, 0, 0}; // accumulated friction impulse (world)
+    uint32_t aId = 0, bId = 0;
 };
 
 namespace phys {
@@ -629,11 +658,36 @@ inline void applyImpulseAtPoint(RigidBody& body, const fm::Vec3& r,
     body.angularVelocity += body.orientation.rotate(local);
 }
 
-inline void resolveContact(RigidBody& a, RigidBody& b, const Contact& c) {
+// Warm-started impulse resolution. `m` carries accumulated impulses from
+// previous frames/passes; `warmStart` applies them once at the start of a
+// step (pass 0) so resting contacts and stacks converge in fewer iterations
+// and stay rock-steady. New impulses are accumulated back into `m`. Normal
+// points A -> B. `unloadThreshold` is the separating velocity above which the
+// accumulated normal impulse is allowed to unload (a hard landing); below it
+// the accumulated impulse is maintained so loaded stacks keep their support.
+inline void resolveContact(RigidBody& a, RigidBody& b, const Contact& c,
+                           Manifold& m, bool warmStart,
+                           float unloadThreshold = 0.5f) {
     float invMassSum = a.invMass + b.invMass;
 
     fm::Vec3 rA = c.point - a.position;
     fm::Vec3 rB = c.point - b.position;
+
+    // Update manifold geometry for this frame.
+    m.normal = c.normal;
+    m.point = c.point;
+    m.aId = a.id;
+    m.bId = b.id;
+
+    // Warm start: apply accumulated impulses ONCE at the start of a step.
+    if (warmStart && (m.normalImpulse > 0.0f ||
+                      m.frictionImpulse.lengthSq() > 1e-18f)) {
+        applyImpulseAtPoint(a, rA, -m.normal * m.normalImpulse);
+        applyImpulseAtPoint(b, rB, m.normal * m.normalImpulse);
+        applyImpulseAtPoint(a, rA, -m.frictionImpulse);
+        applyImpulseAtPoint(b, rB, m.frictionImpulse);
+    }
+
     fm::Vec3 rAxN = rA.cross(c.normal);
     fm::Vec3 rBxN = rB.cross(c.normal);
     float angA = invInertiaAlong(a, rAxN);
@@ -649,15 +703,34 @@ inline void resolveContact(RigidBody& a, RigidBody& b, const Contact& c) {
     };
     fm::Vec3 rv = relVel(a, b, rA, rB);
     float vn = rv.dot(c.normal);
-    if (vn > 0.0f) return; // separating
 
+    // Normal impulse (accumulated formulation, with controlled unloading).
+    // After warm start, vn is the residual velocity. When clearly separating
+    // (vn > threshold, e.g. a hard landing) the accumulated impulse unloads
+    // excess; when approaching or near-rest it only grows, so a loaded stack
+    // keeps the impulse that counteracts gravity and stays supported.
     float e = std::min(a.restitution, b.restitution);
     float jn = -(1.0f + e) * vn / invSum;
-    fm::Vec3 J = c.normal * jn;
-    applyImpulseAtPoint(a, rA, -J);
-    applyImpulseAtPoint(b, rB, J);
+    if (vn > unloadThreshold) {
+        // Clearly separating: unload accumulated impulse (clamp >= 0).
+        float accumBefore = m.normalImpulse;
+        m.normalImpulse += jn;
+        if (m.normalImpulse < 0.0f) {
+            jn = -accumBefore;
+            m.normalImpulse = 0.0f;
+        }
+    } else {
+        // Approaching / near-rest: only push, never unload.
+        if (jn < 0.0f) jn = 0.0f;
+        m.normalImpulse += jn;
+    }
+    if (jn != 0.0f) {
+        fm::Vec3 J = c.normal * jn;
+        applyImpulseAtPoint(a, rA, -J);
+        applyImpulseAtPoint(b, rB, J);
+    }
 
-    // Friction (Coulomb clamp) along the tangent.
+    // Friction (Coulomb clamp) along the tangent, accumulated.
     rv = relVel(a, b, rA, rB);
     fm::Vec3 tangent = rv - c.normal * rv.dot(c.normal);
     float tlen = tangent.length();
@@ -669,11 +742,20 @@ inline void resolveContact(RigidBody& a, RigidBody& b, const Contact& c) {
                         invInertiaAlong(b, rBxT);
         if (invSumT > 0.0f) {
             float jt = -rv.dot(t) / invSumT;
-            float maxF = std::min(a.friction, b.friction) * std::abs(jn);
-            jt = std::clamp(jt, -maxF, maxF);
-            fm::Vec3 Jt = t * jt;
-            applyImpulseAtPoint(a, rA, -Jt);
-            applyImpulseAtPoint(b, rB, Jt);
+            float maxF = std::min(a.friction, b.friction) * m.normalImpulse;
+            // Add this pass's friction to the accumulated vector, then clamp
+            // its magnitude to the Coulomb limit.
+            fm::Vec3 acc = m.frictionImpulse + t * jt;
+            float accLen = acc.length();
+            if (accLen > maxF && accLen > 1e-12f) {
+                acc = acc * (maxF / accLen);
+            }
+            fm::Vec3 dF = acc - m.frictionImpulse;
+            m.frictionImpulse = acc;
+            if (dF.lengthSq() > 1e-18f) {
+                applyImpulseAtPoint(a, rA, -dF);
+                applyImpulseAtPoint(b, rB, dF);
+            }
         }
     }
 
@@ -712,6 +794,27 @@ public:
 
     void setCCD(bool on) { ccd_ = on; }
     void setSleepEnabled(bool on) { sleepEnabled_ = on; }
+
+    // Substepping: split each step into N sub-steps for stiff systems
+    // (stiff springs, dense stacks, fast collisions). 1 = no substepping.
+    void setSubsteps(int n) { substeps_ = n < 1 ? 1 : n; }
+    int substeps() const { return substeps_; }
+
+    // Accumulated-normal-impulse unload threshold: separating velocities
+    // above this unload excess accumulated impulse (hard landings); below it
+    // the accumulated impulse is maintained so loaded stacks stay supported.
+    void setUnloadThreshold(float v) { unloadThreshold_ = v; }
+    float unloadThreshold() const { return unloadThreshold_; }
+
+    // Velocity-solver iteration count per step. More iterations = taller,
+    // stiffer stacks and resting contacts; costs more CPU. Default 8.
+    void setSolverIterations(int n) { solverIterations_ = n < 1 ? 1 : n; }
+    int solverIterations() const { return solverIterations_; }
+
+    // Contact event listener — fired when two bodies touch. Use for gameplay
+    // hooks (footsteps, weapon impacts, triggers). `a`/`b` are the bodies,
+    // `c` the contact. May be called multiple times per pair per step.
+    std::function<void(RigidBody&, RigidBody&, const Contact&)> onContact;
 
     // Create a body from a single collider (backward-compatible convenience).
     uint32_t createBody(const Collider& collider, const fm::Vec3& position,
@@ -767,38 +870,58 @@ public:
     size_t bodyCount() const { return bodies_.size(); }
     const std::vector<RigidBody>& bodies() const { return bodies_; }
 
-    // One simulation step.
+    // One simulation step. Runs `substeps_` sub-steps for stiff-system
+    // stability; each sub-step integrates, broadphases, narrowphases with
+    // warm-started manifolds, and resolves.
     void step(float dt) {
-        integrate(dt);
+        float subDt = dt / static_cast<float>(substeps_);
+        for (int sub = 0; sub < substeps_; ++sub) {
+            integrate(subDt);
 
-        // Broadphase over world AABBs.
-        auto pairs = broadphase(bodies_);
+            // Broadphase over world AABBs.
+            auto pairs = broadphase(bodies_);
 
-        // Narrowphase + resolution (two passes for stacking stability).
-        for (int pass = 0; pass < 2; ++pass) {
-            for (const auto& [ia, ib] : pairs) {
-                RigidBody& a = bodies_[ia];
-                RigidBody& b = bodies_[ib];
-                if (a.sleeping && b.sleeping) continue;
-                if (!bodyAABBOverlaps(a, b)) continue;
-                // Wake a sleeping body only if the other body is moving
-                // (a resting body in continuous contact must not keep
-                // resetting its own sleep timer).
-                float speedA = a.velocity.length() + a.angularVelocity.length();
-                float speedB = b.velocity.length() + b.angularVelocity.length();
-                if (a.sleeping) {
-                    if (speedB < 0.1f) continue;
-                    a.wake();
-                }
-                if (b.sleeping) {
-                    if (speedA < 0.1f) continue;
-                    b.wake();
-                }
-                Contact contact;
-                if (phys::detect(a, b, contact)) {
-                    phys::resolveContact(a, b, contact);
-                    refreshAABBs(a);
-                    refreshAABBs(b);
+            // Narrowphase + resolution. The velocity solver runs
+            // `solverIterations_` passes (warm start on the first) for stack
+            // and resting-contact stability; tune up for tall stacks.
+            for (int pass = 0; pass < solverIterations_; ++pass) {
+                for (const auto& [ia, ib] : pairs) {
+                    RigidBody& a = bodies_[ia];
+                    RigidBody& b = bodies_[ib];
+                    if (a.sleeping && b.sleeping) continue;
+                    if (!bodyAABBOverlaps(a, b)) continue;
+                    // Collision filtering.
+                    if (!a.canCollideWith(b)) continue;
+                    // Wake a sleeping body only if the other body is moving
+                    // (a resting body in continuous contact must not keep
+                    // resetting its own sleep timer).
+                    float speedA = a.velocity.length() + a.angularVelocity.length();
+                    float speedB = b.velocity.length() + b.angularVelocity.length();
+                    if (a.sleeping) {
+                        if (speedB < 0.1f) continue;
+                        a.wake();
+                    }
+                    if (b.sleeping) {
+                        if (speedA < 0.1f) continue;
+                        b.wake();
+                    }
+                    Contact contact;
+                    if (phys::detect(a, b, contact)) {
+                        // Reuse the cached manifold for this pair (warm start
+                        // applied only on the first pass).
+                        uint64_t key = pairKey(a.id, b.id);
+                        Manifold& m = manifolds_[key];
+                        phys::resolveContact(a, b, contact, m, pass == 0,
+                                             unloadThreshold_);
+                        // Fire contact event once per pair per substep (pass 0).
+                        if (pass == 0 && onContact) onContact(a, b, contact);
+                        refreshAABBs(a);
+                        refreshAABBs(b);
+                    } else {
+                        // No contact this frame: drop the cached manifold.
+                        uint64_t key = pairKey(a.id, b.id);
+                        manifolds_.erase(key);
+                    }
                 }
             }
         }
@@ -924,6 +1047,19 @@ public:
         return best;
     }
 
+    // AABB spatial query: return all bodies whose combined AABB overlaps the
+    // given world-space box. Cheap broadphase filter for gameplay queries.
+    std::vector<uint32_t> queryAABB(const fm::Vec3& min, const fm::Vec3& max) const {
+        std::vector<uint32_t> result;
+        for (const auto& b : bodies_) {
+            fm::Vec3 mn = bodyAABBMin(b), mx = bodyAABBMax(b);
+            if (mn.x <= max.x && mx.x >= min.x && mn.y <= max.y &&
+                mx.y >= min.y && mn.z <= max.z && mx.z >= min.z)
+                result.push_back(b.id);
+        }
+        return result;
+    }
+
 private:
     // Refresh a body's shape AABBs (stored on the first shape for broadphase
     // uses a combined bounds). We keep per-shape AABBs on each shape.
@@ -962,6 +1098,13 @@ private:
         fm::Vec3 bmn = bodyAABBMin(b), bmx = bodyAABBMax(b);
         return amn.x <= bmx.x && amx.x >= bmn.x && amn.y <= bmx.y &&
                amx.y >= bmn.y && amn.z <= bmx.z && amx.z >= bmn.z;
+    }
+
+    // Stable 64-bit key for a body pair (id ordering normalized).
+    static uint64_t pairKey(uint32_t idA, uint32_t idB) {
+        uint32_t lo = idA < idB ? idA : idB;
+        uint32_t hi = idA < idB ? idB : idA;
+        return (static_cast<uint64_t>(lo) << 32) | hi;
     }
 
     // Integration: linear + angular, gravity, kinematic motion.
@@ -1208,7 +1351,13 @@ private:
     fm::Vec3 gravity_;
     bool ccd_ = false;
     bool sleepEnabled_ = true;
+    int substeps_ = 1;
+    int solverIterations_ = 8;
+    float unloadThreshold_ = 0.5f;
     float accumulator_ = 0.0f;
+
+    // Warm-start manifold cache, keyed by normalized body-pair id.
+    std::unordered_map<uint64_t, Manifold> manifolds_;
 };
 
 } // namespace fm
