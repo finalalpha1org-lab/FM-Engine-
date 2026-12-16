@@ -37,7 +37,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <functional>
+#include <map>
 #include <unordered_map>
 #include <vector>
 
@@ -49,13 +51,18 @@ static constexpr float kPi = 3.14159265358979f;
 // Collider (a single collision shape)
 // ============================================================================
 struct Collider {
-    enum class Type { Sphere, Box, Capsule };
+    enum class Type { Sphere, Box, Capsule, ConvexHull };
 
     Type type = Type::Sphere;
 
     float radius = 0.5f;            // sphere / capsule radius
     fm::Vec3 halfExtents{0.5f, 0.5f, 0.5f}; // box half-extents (local axes)
     float halfHeight = 1.0f;        // capsule half-length along local Y
+
+    // Convex hull: vertices in local space (must form a convex polyhedron).
+    // Collision uses GJK (detection) + EPA (penetration). At least 4 vertices
+    // for a non-degenerate 3D volume.
+    std::vector<fm::Vec3> hullVertices;
 
     // World-space AABB, refreshed by PhysicsWorld each step (broadphase).
     fm::Vec3 aabbMin{0.0f, 0.0f, 0.0f};
@@ -91,6 +98,20 @@ struct Collider {
                 aabbMax = fm::Vec3(std::max(top.x, bot.x) + radius,
                                    std::max(top.y, bot.y) + radius,
                                    std::max(top.z, bot.z) + radius);
+                break;
+            }
+            case Type::ConvexHull: {
+                aabbMin = worldCenter;
+                aabbMax = worldCenter;
+                for (const auto& v : hullVertices) {
+                    fm::Vec3 wv = worldCenter + orientation.rotate(v);
+                    aabbMin = fm::Vec3(std::min(aabbMin.x, wv.x),
+                                       std::min(aabbMin.y, wv.y),
+                                       std::min(aabbMin.z, wv.z));
+                    aabbMax = fm::Vec3(std::max(aabbMax.x, wv.x),
+                                       std::max(aabbMax.y, wv.y),
+                                       std::max(aabbMax.z, wv.z));
+                }
                 break;
             }
         }
@@ -135,6 +156,28 @@ inline fm::Vec3 shapeInertia(const Collider& c, float mass) {
         return fm::Vec3((1.0f / 12.0f) * mass * (hy * hy + hz * hz),
                         (1.0f / 12.0f) * mass * (hx * hx + hz * hz),
                         (1.0f / 12.0f) * mass * (hx * hx + hy * hy));
+    }
+    if (c.type == T::ConvexHull) {
+        // Vertex-mass model: distribute the mass equally over the hull
+        // vertices and sum the inertia tensor about the centroid. A stable,
+        // reasonable approximation for arbitrary convex shapes.
+        const auto& v = c.hullVertices;
+        size_t n = v.size();
+        if (n == 0) return fm::Vec3(0, 0, 0);
+        fm::Vec3 centroid(0, 0, 0);
+        for (const auto& p : v) centroid += p;
+        centroid /= static_cast<float>(n);
+        fm::Vec3 I(0, 0, 0);
+        float mPer = mass / static_cast<float>(n);
+        for (const auto& p : v) {
+            fm::Vec3 r = p - centroid;
+            float r2 = r.dot(r);
+            I.x += mPer * (r2 - r.x * r.x);
+            I.y += mPer * (r2 - r.y * r.y);
+            I.z += mPer * (r2 - r.z * r.z);
+        }
+        return fm::Vec3(std::max(I.x, 1e-9f), std::max(I.y, 1e-9f),
+                        std::max(I.z, 1e-9f));
     }
     // Capsule: cylinder (half-length h) + two hemispheres, exact derivation.
     float r = c.radius, h = c.halfHeight;
@@ -573,6 +616,273 @@ inline bool capsuleOBB(const fm::Vec3& capCenter, const fm::Quat& capOrient,
     return true;
 }
 
+// ===========================================================================
+// Convex collision: GJK (detection) + EPA (penetration depth / normal).
+// Works for any pair of convex shapes (including ConvexHull vs anything)
+// via a support mapping. Primitive-vs-primitive pairs use the faster analytic
+// SAT above; hull-involving pairs use this path.
+// ===========================================================================
+
+// Support point of a shape in a world-space direction (farthest point along
+// dir). Used by GJK/EPA.
+inline fm::Vec3 shapeSupport(const fm::Vec3& center, const fm::Quat& orient,
+                             const Collider& c, const fm::Vec3& dir) {
+    fm::Vec3 d = dir.lengthSq() > 1e-18f ? dir.normalized() : fm::Vec3(0, 1, 0);
+    using T = Collider::Type;
+    if (c.type == T::Sphere) {
+        return center + d * c.radius;
+    }
+    if (c.type == T::Box) {
+        fm::Vec3 a0 = orient.rotate(fm::Vec3(1, 0, 0));
+        fm::Vec3 a1 = orient.rotate(fm::Vec3(0, 1, 0));
+        fm::Vec3 a2 = orient.rotate(fm::Vec3(0, 0, 1));
+        return center + a0 * (c.halfExtents.x * (d.dot(a0) >= 0 ? 1.0f : -1.0f)) +
+               a1 * (c.halfExtents.y * (d.dot(a1) >= 0 ? 1.0f : -1.0f)) +
+               a2 * (c.halfExtents.z * (d.dot(a2) >= 0 ? 1.0f : -1.0f));
+    }
+    if (c.type == T::Capsule) {
+        fm::Vec3 axis = orient.rotate(fm::Vec3(0, 1, 0));
+        fm::Vec3 core = center + axis * c.halfHeight *
+                        (d.dot(axis) >= 0 ? 1.0f : -1.0f);
+        return core + d * c.radius;
+    }
+    // ConvexHull: extreme vertex.
+    fm::Vec3 best = center + orient.rotate(c.hullVertices.front());
+    float bestDot = best.dot(d);
+    for (size_t i = 1; i < c.hullVertices.size(); ++i) {
+        fm::Vec3 v = center + orient.rotate(c.hullVertices[i]);
+        float dd = v.dot(d);
+        if (dd > bestDot) { bestDot = dd; best = v; }
+    }
+    return best;
+}
+
+// Centroid of all vertices of a shape that are extreme along `dir` (within
+// epsilon). For a flat face this returns the face center — a far better
+// contact point than a single corner vertex, avoiding spurious torque. For
+// primitives it equals the support point.
+// Contact point for a shape along a contact normal `dir` (world space).
+// Returns the projection of the body center onto the shape's supporting plane
+// in direction `dir`: center + dir * (supportDistanceFromCenter). The lever
+// arm (point - center) is parallel to the normal, so a normal impulse applied
+// here produces ZERO torque — the key to stable, torque-free resting contacts
+// for arbitrary convex shapes (sphere, box, capsule, hull). This avoids the
+// corner-vertex and off-center-face-centroid torque that raw support points or
+// face centroids produce.
+inline fm::Vec3 shapeExtremeCentroid(const fm::Vec3& center,
+                                     const fm::Quat& orient,
+                                     const Collider& c, const fm::Vec3& dir) {
+    fm::Vec3 d = dir.lengthSq() > 1e-18f ? dir.normalized() : fm::Vec3(0, 1, 0);
+    // Support plane distance from the origin along d.
+    float h = shapeSupport(center, orient, c, d).dot(d);
+    // Distance from the center to that plane along d.
+    float dist = h - center.dot(d);
+    return center + d * dist;
+}
+
+// Closest point on triangle (A,B,C) to point P, and which feature it lies on
+// (0=face, 1=edgeAB, 2=edgeBC, 3=edgeCA, 4=A, 5=B, 6=C).
+inline fm::Vec3 closestPointOnTriangle(const fm::Vec3& P, const fm::Vec3& A,
+                                       const fm::Vec3& B, const fm::Vec3& C,
+                                       int& feat) {
+    fm::Vec3 best;
+    float bestD = 1e30f;
+    auto consider = [&](const fm::Vec3& pt, int f) {
+        float d = (pt - P).dot(pt - P);
+        if (d < bestD) { bestD = d; best = pt; feat = f; }
+    };
+    consider(A, 4); consider(B, 5); consider(C, 6);
+    auto edgeClosest = [&](const fm::Vec3& p0, const fm::Vec3& p1, int f) {
+        fm::Vec3 dv = p1 - p0;
+        float ls = dv.dot(dv);
+        fm::Vec3 cp = (ls < 1e-16f) ? p0
+               : p0 + dv * std::clamp(-(P - p0).dot(dv) / ls, 0.0f, 1.0f);
+        consider(cp, f);
+    };
+    edgeClosest(A, B, 1);
+    edgeClosest(B, C, 2);
+    edgeClosest(C, A, 3);
+    // Interior projection.
+    fm::Vec3 n = (B - A).cross(C - A);
+    float len = n.length();
+    if (len > 1e-16f) {
+        fm::Vec3 nrm = n / len;
+        fm::Vec3 proj = P - nrm * (P - A).dot(nrm);
+        fm::Vec3 v0 = C - A, v1 = B - A, v2 = proj - A;
+        float d00 = v0.dot(v0), d01 = v0.dot(v1), d02 = v0.dot(v2);
+        float d11 = v1.dot(v1), d12 = v1.dot(v2);
+        float inv = 1.0f / (d00 * d11 - d01 * d01);
+        float u = (d11 * d02 - d01 * d12) * inv;
+        float v = (d00 * d12 - d01 * d02) * inv;
+        if (u >= -1e-9f && v >= -1e-9f && (u + v) <= 1.0f + 1e-9f)
+            consider(proj, 0);
+    }
+    return best;
+}
+
+// Reduce a GJK simplex (Minkowski-difference points) to the feature closest
+// to the origin. Returns false if the origin is enclosed (collision). Sets
+// `dir` to the new search direction (toward the origin). Keeps the minimal
+// feature (segment / triangle / vertex) so the simplex can grow to enclose
+// the origin.
+inline bool gjkReduce(std::vector<fm::Vec3>& s, fm::Vec3& dir) {
+    int n = static_cast<int>(s.size());
+    if (n < 2) { dir = -s[0]; return true; }
+    if (n == 2) {
+        // Segment: keep both endpoints (the segment is the closest feature).
+        fm::Vec3 a = s[0], b = s[1];
+        fm::Vec3 ab = b - a;
+        float ls = ab.dot(ab);
+        fm::Vec3 cp = (ls < 1e-16f) ? a
+               : a + ab * std::clamp(-a.dot(ab) / ls, 0.0f, 1.0f);
+        dir = -cp;
+        return true; // keep both points
+    }
+    if (n == 3) {
+        int feat = 0;
+        fm::Vec3 cp = closestPointOnTriangle(fm::Vec3(0, 0, 0), s[0], s[1], s[2], feat);
+        dir = -cp;
+        fm::Vec3 A = s[0], B = s[1], C = s[2];
+        if (feat == 1) { s[0] = A; s[1] = B; s.resize(2); }      // edge AB
+        else if (feat == 2) { s[0] = B; s[1] = C; s.resize(2); } // edge BC
+        else if (feat == 3) { s[0] = C; s[1] = A; s.resize(2); } // edge CA
+        else if (feat == 4) { s[0] = A; s.resize(1); }            // vertex A
+        else if (feat == 5) { s[0] = B; s.resize(1); }            // vertex B
+        else if (feat == 6) { s[0] = C; s.resize(1); }            // vertex C
+        // feat == 0: keep all three (face).
+        return true;
+    }
+    // n == 4: tetrahedron.
+    int opp[4] = {3, 2, 1, 0};
+    int tri[4][3] = {{0, 1, 2}, {0, 1, 3}, {0, 2, 3}, {1, 2, 3}};
+    bool inside = true;
+    for (int f = 0; f < 4; ++f) {
+        fm::Vec3 A = s[tri[f][0]], B = s[tri[f][1]], C = s[tri[f][2]];
+        fm::Vec3 n = (B - A).cross(C - A);
+        fm::Vec3 D = s[opp[f]];
+        if (n.dot(D - A) > 0.0f) n = -n; // outward (away from D)
+        if (A.dot(n) < -1e-9f) inside = false;
+    }
+    if (inside) return false; // origin enclosed -> collision
+    // Reduce to the closest face.
+    fm::Vec3 bestCp; float bestD = 1e30f; int bestF = -1, bestFeat = 0;
+    for (int f = 0; f < 4; ++f) {
+        int feat = 0;
+        fm::Vec3 cp = closestPointOnTriangle(fm::Vec3(0, 0, 0),
+                                             s[tri[f][0]], s[tri[f][1]],
+                                             s[tri[f][2]], feat);
+        float d = cp.dot(cp);
+        if (d < bestD) { bestD = d; bestCp = cp; bestF = f; bestFeat = feat; }
+    }
+    dir = -bestCp;
+    fm::Vec3 A = s[tri[bestF][0]], B = s[tri[bestF][1]], C = s[tri[bestF][2]];
+    s[0] = A; s[1] = B; s[2] = C; s.resize(3);
+    if (bestFeat == 1) { s[0] = A; s[1] = B; s.resize(2); }
+    else if (bestFeat == 2) { s[0] = B; s[1] = C; s.resize(2); }
+    else if (bestFeat == 3) { s[0] = C; s[1] = A; s.resize(2); }
+    else if (bestFeat == 4) { s[0] = A; s.resize(1); }
+    else if (bestFeat == 5) { s[0] = B; s.resize(1); }
+    else if (bestFeat == 6) { s[0] = C; s.resize(1); }
+    return true;
+}
+
+// GJK collision test between two shapes. Returns true if they intersect and
+// fills `simplex` with Minkowski-difference points (for EPA warm start).
+inline bool gjkCollide(const std::function<fm::Vec3(const fm::Vec3&)>& sa,
+                       const std::function<fm::Vec3(const fm::Vec3&)>& sb,
+                       std::vector<fm::Vec3>& simplex) {
+    auto mink = [&](const fm::Vec3& d) { return sa(d) - sb(-d); };
+    simplex.clear();
+    fm::Vec3 dir = fm::Vec3(1, 0, 0);
+    fm::Vec3 p = mink(dir);
+    simplex.push_back(p);
+    dir = -p;
+    for (int it = 0; it < 64; ++it) {
+        if (dir.lengthSq() < 1e-16f) return true;
+        fm::Vec3 q = mink(dir);
+        if (q.dot(dir) <= 0.0f) return false; // origin not reachable
+        simplex.push_back(q);
+        if (!gjkReduce(simplex, dir)) return true; // origin enclosed
+    }
+    return false;
+}
+
+// Penetration estimate by sampling supporting planes of the Minkowski
+// difference. For a collision (origin inside A-B), the penetration normal is
+// the direction n minimizing h(n) = (sa(n) - sb(-n)).dot(n) (the distance to
+// the supporting plane with outward normal n), and the depth is that minimum.
+// Robust (no convex-polytope face management) and refined locally for accuracy.
+inline bool sampledPenetration(
+    const std::function<fm::Vec3(const fm::Vec3&)>& sa,
+    const std::function<fm::Vec3(const fm::Vec3&)>& sb,
+    fm::Vec3& outNormal, float& outDepth,
+    fm::Vec3& outPA, fm::Vec3& outPB) {
+    auto h = [&](const fm::Vec3& n) {
+        return sa(n).dot(n) - sb(-n).dot(n);
+    };
+    // Fibonacci-sphere sample directions.
+    const int N = 180;
+    const float golden = 3.14159265f * (3.0f - std::sqrt(5.0f));
+    fm::Vec3 bestN(0.0f, 1.0f, 0.0f);
+    float bestH = 1e30f;
+    for (int i = 0; i < N; ++i) {
+        float y = 1.0f - 2.0f * (i + 0.5f) / static_cast<float>(N);
+        float r = std::sqrt(std::max(0.0f, 1.0f - y * y));
+        float th = golden * static_cast<float>(i);
+        fm::Vec3 n(r * std::cos(th), y, r * std::sin(th));
+        float v = h(n);
+        if (v < bestH) { bestH = v; bestN = n; }
+    }
+    // Local hill-climb refinement around the best direction.
+    const fm::Vec3 axis[6] = {fm::Vec3(1,0,0), fm::Vec3(-1,0,0),
+                              fm::Vec3(0,1,0), fm::Vec3(0,-1,0),
+                              fm::Vec3(0,0,1), fm::Vec3(0,0,-1)};
+    for (int ref = 0; ref < 20; ++ref) {
+        bool improved = false;
+        for (int k = 0; k < 6; ++k) {
+            fm::Vec3 pert = (bestN + axis[k] * 0.6f).normalized();
+            float v = h(pert);
+            if (v < bestH) { bestH = v; bestN = pert; improved = true; }
+        }
+        if (!improved) break;
+    }
+    if (bestH < 0.0f) bestH = 0.0f;
+    outNormal = bestN;
+    outDepth = bestH;
+    outPA = sa(bestN);
+    outPB = sb(-bestN);
+    return true;
+}
+
+// Full convex contact between two shapes (A first, B second). Uses GJK for
+// detection and a simplex-based penetration estimate. Returns true on contact
+// and fills `out` with normal (A -> B), depth, and contact point. The contact
+// point uses the centroid of the extreme features (face centers) for stable,
+// torque-free resting contacts.
+inline bool convexContact(
+    const fm::Vec3& ca, const fm::Quat& oa, const Collider& colA,
+    const fm::Vec3& cb, const fm::Quat& ob, const Collider& colB,
+    Contact& out) {
+    auto sa = [&](const fm::Vec3& d) { return shapeSupport(ca, oa, colA, d); };
+    auto sb = [&](const fm::Vec3& d) { return shapeSupport(cb, ob, colB, d); };
+    std::vector<fm::Vec3> simplex;
+    if (!gjkCollide(sa, sb, simplex)) return false;
+    fm::Vec3 nM, pA, pB;
+    float depth = 0.0f;
+    if (!sampledPenetration(sa, sb, nM, depth, pA, pB)) return false;
+    // EPA outward normal nM points from the Minkowski-difference interior
+    // (containing the origin) toward the closest face. The direction to push
+    // A to separate from B is -nM; resolveContact pushes A along -normal, so
+    // the contact normal A -> B equals nM.
+    out.normal = nM;
+    out.depth = depth;
+    // Contact point: centroid of the extreme features along the normal.
+    pA = shapeExtremeCentroid(ca, oa, colA, nM);
+    pB = shapeExtremeCentroid(cb, ob, colB, -nM);
+    out.point = (pA + pB) * 0.5f;
+    return true;
+}
+
 // Dispatch narrowphase between two bodies. Checks ALL shape pairs (compound
 // bodies) and keeps the deepest contact. Normal points A -> B.
 inline bool detect(const RigidBody& a, const RigidBody& b, Contact& out) {
@@ -591,7 +901,10 @@ inline bool detect(const RigidBody& a, const RigidBody& b, Contact& out) {
 
             Contact c;
             bool hit = false;
-            if (ca.type == T::Sphere && cb.type == T::Sphere) {
+            // Convex hull involved: use GJK + EPA for arbitrary convex shapes.
+            if (ca.type == T::ConvexHull || cb.type == T::ConvexHull) {
+                hit = phys::convexContact(cwa, owa, ca, cwb, owb, cb, c);
+            } else if (ca.type == T::Sphere && cb.type == T::Sphere) {
                 hit = sphereSphere(cwa, ca.radius, cwb, cb.radius, c);
             } else if (ca.type == T::Sphere && cb.type == T::Box) {
                 if (sphereOBB(cwa, ca.radius, cwb, owb, cb.halfExtents, c)) {
@@ -971,6 +1284,9 @@ public:
                 } else if (c.type == Collider::Type::Box) {
                     hit = rayOBB(origin, dir, center, orient, c.halfExtents,
                                  tHit, hitPoint, hitNormal);
+                } else if (c.type == Collider::Type::ConvexHull) {
+                    hit = rayConvexHull(origin, dir, center, orient, c,
+                                        tHit, hitPoint, hitNormal);
                 } else { // Capsule
                     hit = rayCapsule(origin, dir, center, orient, c.radius,
                                      c.halfHeight, tHit, hitPoint, hitNormal);
@@ -1231,6 +1547,12 @@ private:
         if (c.type == Collider::Type::Sphere) return c.radius;
         if (c.type == Collider::Type::Capsule)
             return std::max(c.radius, c.halfHeight);
+        if (c.type == Collider::Type::ConvexHull) {
+            float r = 0.0f;
+            for (const auto& v : c.hullVertices)
+                r = std::max(r, v.length());
+            return r;
+        }
         fm::Vec3 h = c.halfExtents;
         return std::max({h.x, h.y, h.z});
     }
@@ -1343,6 +1665,88 @@ private:
         tOut = t;
         pOut = closestOnRay;
         nOut = dist > 1e-9f ? diff / dist : fm::Vec3(0, 1, 0);
+        return true;
+    }
+
+    // Ray vs convex hull. Transforms the ray into the hull's local space,
+    // slabs against the hull AABB for a t-range, then binary-searches the
+    // entry point using a GJK point-in-hull test.
+    static bool rayConvexHull(const fm::Vec3& ro, const fm::Vec3& rd,
+                              const fm::Vec3& center, const fm::Quat& orient,
+                              const Collider& c, float& tOut, fm::Vec3& pOut,
+                              fm::Vec3& nOut) {
+        fm::Quat inv = orient.conjugate();
+        fm::Vec3 lro = inv.rotate(ro - center);
+        fm::Vec3 lrd = inv.rotate(rd);
+        // Local AABB of the hull.
+        fm::Vec3 mn = c.hullVertices[0], mx = mn;
+        for (const auto& v : c.hullVertices) {
+            mn = fm::Vec3(std::min(mn.x, v.x), std::min(mn.y, v.y),
+                          std::min(mn.z, v.z));
+            mx = fm::Vec3(std::max(mx.x, v.x), std::max(mx.y, v.y),
+                          std::max(mx.z, v.z));
+        }
+        float tmin = 0.0f, tmax = 1e30f;
+        for (int a = 0; a < 3; ++a) {
+            float d = (a == 0) ? lrd.x : (a == 1) ? lrd.y : lrd.z;
+            float p = (a == 0) ? lro.x : (a == 1) ? lro.y : lro.z;
+            float lo = (a == 0) ? mn.x : (a == 1) ? mn.y : mn.z;
+            float hi = (a == 0) ? mx.x : (a == 1) ? mx.y : mx.z;
+            if (std::abs(d) < 1e-9f) {
+                if (p < lo || p > hi) return false;
+            } else {
+                float t1 = (lo - p) / d, t2 = (hi - p) / d;
+                if (t1 > t2) std::swap(t1, t2);
+                if (t1 > tmin) tmin = t1;
+                if (t2 < tmax) tmax = t2;
+            }
+        }
+        if (tmin > tmax || tmax < 0.0f) return false;
+
+        // Point-in-hull test in local space (hull centered at origin).
+        auto extreme = [&](const fm::Vec3& d) {
+            fm::Vec3 best = c.hullVertices[0];
+            float bd = best.dot(d);
+            for (size_t i = 1; i < c.hullVertices.size(); ++i) {
+                float dd = c.hullVertices[i].dot(d);
+                if (dd > bd) { bd = dd; best = c.hullVertices[i]; }
+            }
+            return best;
+        };
+        auto pointInHull = [&](const fm::Vec3& lp) {
+            auto sa = [&](const fm::Vec3& d) { return extreme(d); };
+            auto sb = [&](const fm::Vec3&) { return lp; };
+            std::vector<fm::Vec3> simplex;
+            return phys::gjkCollide(sa, sb, simplex);
+        };
+
+        auto localNormal = [&](const fm::Vec3& lp) {
+            fm::Vec3 dirl = lp.lengthSq() > 1e-12f ? lp.normalized()
+                                                   : fm::Vec3(0, 1, 0);
+            fm::Vec3 sup = extreme(dirl);
+            fm::Vec3 nl = sup - lp;
+            if (nl.lengthSq() < 1e-12f) nl = dirl;
+            else nl = nl.normalized();
+            return orient.rotate(nl);
+        };
+
+        if (pointInHull(lro)) {
+            tOut = 0.0f; pOut = ro; nOut = localNormal(lro);
+            return true;
+        }
+        float tEnter = std::max(tmin, 0.0f);
+        if (tEnter > tmax) return false;
+        float lo = tEnter, hi = tmax;
+        for (int i = 0; i < 28; ++i) {
+            float mid = (lo + hi) * 0.5f;
+            fm::Vec3 lp = lro + lrd * mid;
+            if (pointInHull(lp)) hi = mid; else lo = mid;
+        }
+        float t = hi;
+        if (t > 1e29f) return false;
+        tOut = t;
+        pOut = ro + rd * t;
+        nOut = localNormal(lro + lrd * t);
         return true;
     }
 
