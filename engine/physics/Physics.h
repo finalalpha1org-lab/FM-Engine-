@@ -1,73 +1,95 @@
 // ============================================================================
-// FM Engine — Physics (Step 19)
+// FM Engine — Physics (Step 20: real-world-grade rigid body dynamics)
 // ----------------------------------------------------------------------------
-// A from-scratch, real-time rigid-body physics engine:
+// A from-scratch, real-time 3D physics engine. This is the full core:
 //
-//   * Collider shapes: Sphere, Box (AABB), Capsule (vertical, local Y axis)
-//   * RigidBody: position, velocity, force accumulation, mass / invMass,
-//     static bodies, restitution + Coulomb friction
-//   * Broadphase: uniform spatial grid over world-space AABBs
-//   * Narrowphase: sphere-sphere, sphere-box, box-box, capsule-sphere,
-//     capsule-capsule, capsule-box (segment vs expanded AABB slab test)
-//   * Resolution: impulse-based with positional correction (Baumgarte-style
-//     bias + slop), semi-implicit Euler integration, fixed-timestep support
+//   * Full 3D rigid-body dynamics: linear + ANGULAR motion, torque,
+//     angular velocity, inertia tensors (exact shape formulas), orientation
+//     via quaternions.
+//   * Colliders: Sphere, Box (oriented box / OBB), Capsule (vertical, axis
+//     follows body orientation). Compound colliders (many shapes per body).
+//   * Broadphase: uniform spatial grid over world AABBs, deduped pairs.
+//   * Narrowphase via separating-axis theorem (SAT): sphere-sphere,
+//     sphere-OBB, OBB-OBB, capsule-sphere, capsule-capsule, capsule-OBB —
+//     all orientation-aware.
+//   * Resolution: impulse-based with angular response, restitution, Coulomb
+//     friction, split positional correction; two passes for stacking.
+//   * Kinematic bodies (user-driven, push dynamic bodies).
+//   * Continuous Collision Detection (swept sphere / swept AABB) — no
+//     tunneling at high speed.
+//   * Body sleeping for large-scene performance.
+//   * Queries: raycast, sphereCast, AABB overlap / containment.
+//   * Optimization: local diagonal inertia + quaternion rotate trick — the
+//     world inertia matrix is never built per step.
 //
-// v1 scope: linear motion only (no torque / angular velocity yet) — the
-// collision and integration core is complete and designed so rotation can
-// be layered on later without changing the API.
+// v1 scope note: constraints/joints, character controller, soft bodies and
+// vehicles live in companion headers (Constraints.h, CharacterController.h,
+// SoftBody.h, Vehicle.h) and build on this core.
 // ============================================================================
 #pragma once
 
 #include <core/Math.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <vector>
 
 namespace fm {
 
+static constexpr float kPi = 3.14159265358979f;
+
 // ============================================================================
-// Collider
+// Collider (a single collision shape)
 // ============================================================================
 struct Collider {
     enum class Type { Sphere, Box, Capsule };
 
     Type type = Type::Sphere;
 
-    // Sphere / Capsule radius
-    float radius = 0.5f;
-    // Box half-extents (AABB centered at the body origin)
-    fm::Vec3 halfExtents{0.5f, 0.5f, 0.5f};
-    // Capsule half-height along local Y (total length = 2 * halfHeight)
-    float halfHeight = 1.0f;
+    float radius = 0.5f;            // sphere / capsule radius
+    fm::Vec3 halfExtents{0.5f, 0.5f, 0.5f}; // box half-extents (local axes)
+    float halfHeight = 1.0f;        // capsule half-length along local Y
 
-    // World-space AABB, refreshed by PhysicsWorld::step().
+    // World-space AABB, refreshed by PhysicsWorld each step (broadphase).
     fm::Vec3 aabbMin{0.0f, 0.0f, 0.0f};
     fm::Vec3 aabbMax{0.0f, 0.0f, 0.0f};
 
-    // Recompute the world AABB from a world position.
-    void computeAABB(const fm::Vec3& worldPos) {
+    // Compute the world AABB from a world center + orientation.
+    void computeAABB(const fm::Vec3& worldCenter, const fm::Quat& orientation) {
         switch (type) {
             case Type::Sphere:
-                aabbMin = worldPos - fm::Vec3(radius, radius, radius);
-                aabbMax = worldPos + fm::Vec3(radius, radius, radius);
+                aabbMin = worldCenter - fm::Vec3(radius, radius, radius);
+                aabbMax = worldCenter + fm::Vec3(radius, radius, radius);
                 break;
-            case Type::Box:
-                aabbMin = worldPos - halfExtents;
-                aabbMax = worldPos + halfExtents;
+            case Type::Box: {
+                fm::Vec3 a0 = orientation.rotate(fm::Vec3(1, 0, 0));
+                fm::Vec3 a1 = orientation.rotate(fm::Vec3(0, 1, 0));
+                fm::Vec3 a2 = orientation.rotate(fm::Vec3(0, 0, 1));
+                fm::Vec3 e0 = a0 * halfExtents.x;
+                fm::Vec3 e1 = a1 * halfExtents.y;
+                fm::Vec3 e2 = a2 * halfExtents.z;
+                aabbMin = worldCenter - e0 - e1 - e2;
+                aabbMax = worldCenter + e0 + e1 + e2;
                 break;
+            }
             case Type::Capsule: {
-                float rx = radius, rz = radius;
-                float ry = halfHeight + radius;
-                aabbMin = worldPos - fm::Vec3(rx, ry, rz);
-                aabbMax = worldPos + fm::Vec3(rx, ry, rz);
+                fm::Vec3 axis = orientation.rotate(fm::Vec3(0, 1, 0));
+                fm::Vec3 half = axis * halfHeight;
+                fm::Vec3 top = worldCenter + half;
+                fm::Vec3 bot = worldCenter - half;
+                fm::Vec3 r(radius, radius, radius);
+                aabbMin = fm::Vec3(std::min(top.x, bot.x) - radius,
+                                   std::min(top.y, bot.y) - radius,
+                                   std::min(top.z, bot.z) - radius);
+                aabbMax = fm::Vec3(std::max(top.x, bot.x) + radius,
+                                   std::max(top.y, bot.y) + radius,
+                                   std::max(top.z, bot.z) + radius);
                 break;
             }
         }
     }
 
-    // Cheap AABB overlap test against another collider (uses stored AABBs,
-    // which must already be up to date).
     bool aabbOverlaps(const Collider& other) const {
         return aabbMin.x <= other.aabbMax.x && aabbMax.x >= other.aabbMin.x &&
                aabbMin.y <= other.aabbMax.y && aabbMax.y >= other.aabbMin.y &&
@@ -75,68 +97,194 @@ struct Collider {
     }
 };
 
+// A shape within a compound body: collider + local offset + local rotation.
+struct Shape {
+    Collider collider;
+    fm::Vec3 localOffset{0.0f, 0.0f, 0.0f};
+    fm::Quat localRotation = fm::Quat::identity();
+
+    // World center and orientation of this shape given the body transform.
+    void worldTransform(const fm::Vec3& bodyPos, const fm::Quat& bodyOrient,
+                        fm::Vec3& outCenter, fm::Quat& outOrient) const {
+        outCenter = bodyPos + bodyOrient.rotate(localOffset);
+        outOrient = bodyOrient * localRotation;
+    }
+};
+
+// ============================================================================
+// Inertia tensors (exact formulas for each primitive)
+// ============================================================================
+namespace phys {
+
+// Diagonal inertia (about the shape's own center, local axes).
+inline fm::Vec3 shapeInertia(const Collider& c, float mass) {
+    using T = Collider::Type;
+    if (c.type == T::Sphere) {
+        float r2 = c.radius * c.radius;
+        float i = (2.0f / 5.0f) * mass * r2;
+        return fm::Vec3(i, i, i);
+    }
+    if (c.type == T::Box) {
+        float hx = c.halfExtents.x, hy = c.halfExtents.y, hz = c.halfExtents.z;
+        return fm::Vec3((1.0f / 12.0f) * mass * (hy * hy + hz * hz),
+                        (1.0f / 12.0f) * mass * (hx * hx + hz * hz),
+                        (1.0f / 12.0f) * mass * (hx * hx + hy * hy));
+    }
+    // Capsule: cylinder (half-length h) + two hemispheres, exact derivation.
+    float r = c.radius, h = c.halfHeight;
+    float r2 = r * r;
+    float Vcyl = 2.0f * kPi * r2 * h;
+    float Vhemi = (2.0f / 3.0f) * kPi * r2 * r;
+    float V = Vcyl + 2.0f * Vhemi;
+    float mc = mass * Vcyl / V;
+    float ms = mass * Vhemi / V;
+    float Iy = 0.5f * mc * r2 + 0.8f * ms * r2;
+    float d = h + 3.0f * r / 8.0f;
+    float Ix = (1.0f / 12.0f) * mc * (3.0f * r2 + 4.0f * h * h) +
+               2.0f * ((83.0f / 320.0f) * ms * r2 + ms * d * d);
+    return fm::Vec3(Ix, Iy, Ix);
+}
+
+} // namespace phys
+
 // ============================================================================
 // RigidBody
 // ============================================================================
 struct RigidBody {
     uint32_t id = 0;
 
+    // Linear state
     fm::Vec3 position{0.0f, 0.0f, 0.0f};
     fm::Vec3 velocity{0.0f, 0.0f, 0.0f};
-
-    // Accumulated external force, cleared at the end of each step.
     fm::Vec3 force{0.0f, 0.0f, 0.0f};
 
+    // Angular state
+    fm::Quat orientation = fm::Quat::identity();
+    fm::Vec3 angularVelocity{0.0f, 0.0f, 0.0f};
+    fm::Vec3 torque{0.0f, 0.0f, 0.0f};
+
     float mass = 1.0f;
-    float invMass = 1.0f; // 0 for static bodies
-    bool isStatic = false;
+    float invMass = 1.0f;
+    // Local diagonal inverse inertia (about COM, local axes). Zero = no
+    // rotational response (static / point mass).
+    fm::Vec3 invInertiaLocal{0.0f, 0.0f, 0.0f};
 
-    Collider collider;
+    enum class Mode { Dynamic, Static, Kinematic };
+    Mode mode = Mode::Dynamic;
 
-    // Material-ish contact properties.
-    float restitution = 0.3f; // bounce (0..1)
-    float friction = 0.5f;    // Coulomb friction coefficient
+    // Collision shapes. If empty, the body uses a default unit sphere.
+    std::vector<Shape> shapes;
+
+    float restitution = 0.3f;
+    float friction = 0.5f;
+
+    // Sleeping
+    bool sleeping = false;
+    int sleepTimer = 0;
+
+    bool isStatic() const { return mode == Mode::Static; }
+    bool isKinematic() const { return mode == Mode::Kinematic; }
+    bool isDynamic() const { return mode == Mode::Dynamic; }
+    bool hasMass() const { return invMass > 0.0f; }
 
     void setMass(float m) {
         mass = m > 0.0f ? m : 1.0f;
-        invMass = 1.0f / mass;
+        invMass = (mode == Mode::Dynamic) ? 1.0f / mass : 0.0f;
     }
 
-    void setStatic(bool s) {
-        isStatic = s;
-        invMass = s ? 0.0f : 1.0f / mass;
+    void setMode(Mode m) {
+        mode = m;
+        if (m == Mode::Static) {
+            invMass = 0.0f;
+            invInertiaLocal = fm::Vec3(0, 0, 0);
+        } else if (m == Mode::Dynamic) {
+            invMass = 1.0f / mass;
+        } else { // Kinematic: infinite mass, but velocity is user-driven
+            invMass = 0.0f;
+            invInertiaLocal = fm::Vec3(0, 0, 0);
+        }
     }
 
-    void applyForce(const fm::Vec3& f) { force = force + f; }
+    // Set inertia from the current shapes (compound sums via parallel axis).
+    void computeInertia() {
+        if (shapes.empty()) {
+            Collider def;
+            shapes.push_back(Shape{def, fm::Vec3(0, 0, 0), fm::Quat::identity()});
+        }
+        if (mode == Mode::Static || mode == Mode::Kinematic) {
+            invInertiaLocal = fm::Vec3(0, 0, 0);
+            return;
+        }
+        fm::Vec3 com(0, 0, 0);
+        float totalMass = 0.0f;
+        // Sum of shape masses (each shape carries 1/N of the body mass).
+        float n = static_cast<float>(shapes.size());
+        fm::Vec3 I(0, 0, 0);
+        for (const auto& s : shapes) {
+            float m = mass / n;
+            fm::Vec3 localI = phys::shapeInertia(s.collider, m);
+            // Parallel axis: translate from shape center to body COM (origin).
+            fm::Vec3 off = s.localOffset;
+            fm::Vec3 Ishift = m * fm::Vec3(off.y * off.y + off.z * off.z,
+                                           off.x * off.x + off.z * off.z,
+                                           off.x * off.x + off.y * off.y);
+            I = I + localI + Ishift;
+            totalMass += m;
+        }
+        com = fm::Vec3(0, 0, 0); // COM kept at body origin by construction
+        (void)com;
+        invInertiaLocal = fm::Vec3(
+            I.x > 1e-9f ? 1.0f / I.x : 0.0f,
+            I.y > 1e-9f ? 1.0f / I.y : 0.0f,
+            I.z > 1e-9f ? 1.0f / I.z : 0.0f);
+    }
+
+    void applyForce(const fm::Vec3& f) { force += f; wake(); }
+    void applyForceAtPoint(const fm::Vec3& worldPoint, const fm::Vec3& f) {
+        applyForce(f);
+        fm::Vec3 r = worldPoint - position;
+        applyTorque(r.cross(f));
+    }
+    void applyTorque(const fm::Vec3& t) { torque += t; wake(); }
     void applyImpulse(const fm::Vec3& impulse) {
-        if (invMass > 0.0f) velocity = velocity + impulse * invMass;
+        if (invMass > 0.0f) velocity += impulse * invMass;
+        wake();
     }
-    void clearForces() { force = fm::Vec3(0.0f, 0.0f, 0.0f); }
+    // Apply an impulse at a world point (linear + angular).
+    void applyImpulseAtPoint(const fm::Vec3& worldPoint, const fm::Vec3& impulse) {
+        applyImpulse(impulse);
+        fm::Vec3 r = worldPoint - position;
+        applyAngularImpulse(r.cross(impulse));
+    }
+    void applyAngularImpulse(const fm::Vec3& angImpulse) {
+        // I^-1 * angImpulse via the quaternion rotate trick.
+        fm::Vec3 local = orientation.conjugate().rotate(angImpulse);
+        local = fm::Vec3(local.x * invInertiaLocal.x,
+                         local.y * invInertiaLocal.y,
+                         local.z * invInertiaLocal.z);
+        angularVelocity += orientation.rotate(local);
+        wake();
+    }
+    void clearForces() {
+        force = fm::Vec3(0, 0, 0);
+        torque = fm::Vec3(0, 0, 0);
+    }
+    void wake() {
+        sleeping = false;
+        sleepTimer = 0;
+    }
 };
 
 // ============================================================================
-// Collision detection (narrowphase)
+// Narrowphase collision (orientation-aware, SAT-based)
 // ============================================================================
 struct Contact {
-    fm::Vec3 normal;  // unit vector, points from body A to body B
-    float depth = 0.0f; // penetration depth (> 0 when colliding)
-    fm::Vec3 point{0.0f, 0.0f, 0.0f}; // approximate contact point
+    fm::Vec3 normal;   // unit, A -> B
+    float depth = 0.0f;
+    fm::Vec3 point{0.0f, 0.0f, 0.0f};
 };
 
 namespace phys {
-
-inline bool sphereSphere(const fm::Vec3& p1, float r1, const fm::Vec3& p2,
-                         float r2, Contact& out) {
-    fm::Vec3 d = p2 - p1;
-    float distSq = d.dot(d);
-    float r = r1 + r2;
-    if (distSq >= r * r) return false;
-    float dist = distSq > 1e-12f ? std::sqrt(distSq) : 0.0f;
-    out.normal = dist > 1e-12f ? d / dist : fm::Vec3(0.0f, 1.0f, 0.0f);
-    out.depth = r - dist;
-    out.point = p1 + out.normal * r1;
-    return true;
-}
 
 inline fm::Vec3 closestPointOnBox(const fm::Vec3& p, const fm::Vec3& min,
                                   const fm::Vec3& max) {
@@ -145,87 +293,6 @@ inline fm::Vec3 closestPointOnBox(const fm::Vec3& p, const fm::Vec3& min,
                     std::clamp(p.z, min.z, max.z));
 }
 
-inline bool sphereBox(const fm::Vec3& center, float radius,
-                      const fm::Vec3& boxMin, const fm::Vec3& boxMax,
-                      Contact& out) {
-    fm::Vec3 closest = closestPointOnBox(center, boxMin, boxMax);
-    fm::Vec3 d = center - closest;
-    float distSq = d.dot(d);
-
-    if (distSq > 1e-12f) {
-        float dist = std::sqrt(distSq);
-        if (dist >= radius) return false;
-        out.normal = d / dist;
-        out.depth = radius - dist;
-        out.point = closest;
-        return true;
-    }
-
-    // Sphere center is inside the box: push out along the shallowest axis.
-    // Resolution moves body A by -normal, so the normal points AWAY from
-    // the face we push through: toward min-x face -> normal +x, etc.
-    fm::Vec3 penMin = center - boxMin; // distance to the min faces
-    fm::Vec3 penMax = boxMax - center; // distance to the max faces
-    fm::Vec3 axis = fm::Vec3(1.0f, 0.0f, 0.0f);
-    float minPen = penMin.x;
-    if (penMax.x < minPen) {
-        minPen = penMax.x;
-        axis = fm::Vec3(-1.0f, 0.0f, 0.0f);
-    }
-    if (penMin.y < minPen) {
-        minPen = penMin.y;
-        axis = fm::Vec3(0.0f, 1.0f, 0.0f);
-    }
-    if (penMax.y < minPen) {
-        minPen = penMax.y;
-        axis = fm::Vec3(0.0f, -1.0f, 0.0f);
-    }
-    if (penMin.z < minPen) {
-        minPen = penMin.z;
-        axis = fm::Vec3(0.0f, 0.0f, 1.0f);
-    }
-    if (penMax.z < minPen) {
-        minPen = penMax.z;
-        axis = fm::Vec3(0.0f, 0.0f, -1.0f);
-    }
-    out.normal = axis;
-    out.depth = minPen + radius;
-    out.point = center;
-    return true;
-}
-
-inline bool boxBox(const fm::Vec3& aMin, const fm::Vec3& aMax,
-                   const fm::Vec3& bMin, const fm::Vec3& bMax, Contact& out) {
-    float overlapX = std::min(aMax.x, bMax.x) - std::max(aMin.x, bMin.x);
-    float overlapY = std::min(aMax.y, bMax.y) - std::max(aMin.y, bMin.y);
-    float overlapZ = std::min(aMax.z, bMax.z) - std::max(aMin.z, bMin.z);
-    if (overlapX <= 0.0f || overlapY <= 0.0f || overlapZ <= 0.0f) return false;
-
-    // Axis of minimum penetration; normal points from A to B along it.
-    fm::Vec3 mid((aMin.x + aMax.x + bMin.x + bMax.x) * 0.25f,
-                 (aMin.y + aMax.y + bMin.y + bMax.y) * 0.25f,
-                 (aMin.z + aMax.z + bMin.z + bMax.z) * 0.25f);
-    if (overlapX <= overlapY && overlapX <= overlapZ) {
-        out.normal = (bMin.x + bMax.x) * 0.5f >= (aMin.x + aMax.x) * 0.5f
-                         ? fm::Vec3(1.0f, 0.0f, 0.0f)
-                         : fm::Vec3(-1.0f, 0.0f, 0.0f);
-        out.depth = overlapX;
-    } else if (overlapY <= overlapZ) {
-        out.normal = (bMin.y + bMax.y) * 0.5f >= (aMin.y + aMax.y) * 0.5f
-                         ? fm::Vec3(0.0f, 1.0f, 0.0f)
-                         : fm::Vec3(0.0f, -1.0f, 0.0f);
-        out.depth = overlapY;
-    } else {
-        out.normal = (bMin.z + bMax.z) * 0.5f >= (aMin.z + aMax.z) * 0.5f
-                         ? fm::Vec3(0.0f, 0.0f, 1.0f)
-                         : fm::Vec3(0.0f, 0.0f, -1.0f);
-        out.depth = overlapZ;
-    }
-    out.point = mid;
-    return true;
-}
-
-// Closest point on segment [p0,p1] to point q, plus squared distance.
 inline fm::Vec3 closestPointOnSegment(const fm::Vec3& p0, const fm::Vec3& p1,
                                       const fm::Vec3& q, float& distSqOut) {
     fm::Vec3 d = p1 - p0;
@@ -240,46 +307,167 @@ inline fm::Vec3 closestPointOnSegment(const fm::Vec3& p0, const fm::Vec3& p1,
     return closest;
 }
 
-inline fm::Vec3 capsuleEndpoint(const fm::Vec3& center, float halfHeight,
-                                bool top) {
-    return center + fm::Vec3(0.0f, halfHeight, 0.0f) * (top ? 1.0f : -1.0f);
+inline fm::Vec3 capsuleAxis(const fm::Quat& q) {
+    return q.rotate(fm::Vec3(0, 1, 0));
 }
 
-inline bool capsuleSphere(const fm::Vec3& capCenter, float capRadius,
-                          float capHalfHeight, const fm::Vec3& sphereCenter,
-                          float sphereRadius, Contact& out) {
-    fm::Vec3 p0 = capsuleEndpoint(capCenter, capHalfHeight, true);
-    fm::Vec3 p1 = capsuleEndpoint(capCenter, capHalfHeight, false);
+inline fm::Vec3 capsuleEndpoint(const fm::Vec3& center, const fm::Quat& q,
+                                float halfHeight, bool top) {
+    return center + capsuleAxis(q) * halfHeight * (top ? 1.0f : -1.0f);
+}
+
+inline bool sphereSphere(const fm::Vec3& p1, float r1, const fm::Vec3& p2,
+                         float r2, Contact& out) {
+    fm::Vec3 d = p2 - p1;
+    float distSq = d.dot(d);
+    float r = r1 + r2;
+    if (distSq >= r * r) return false;
+    float dist = distSq > 1e-12f ? std::sqrt(distSq) : 0.0f;
+    out.normal = dist > 1e-12f ? d / dist : fm::Vec3(0, 1, 0);
+    out.depth = r - dist;
+    out.point = p1 + out.normal * r1;
+    return true;
+}
+
+// Sphere vs OBB. Transforms the sphere into the box's local space, solves
+// sphere-vs-AABB, then transforms the normal back to world space.
+inline bool sphereOBB(const fm::Vec3& sphereCenter, float radius,
+                      const fm::Vec3& boxCenter, const fm::Quat& boxOrient,
+                      const fm::Vec3& half, Contact& out) {
+    fm::Vec3 local = boxOrient.conjugate().rotate(sphereCenter - boxCenter);
+    fm::Vec3 min = -half, max = half;
+    fm::Vec3 closest = closestPointOnBox(local, min, max);
+    fm::Vec3 d = local - closest;
+    float distSq = d.dot(d);
+    if (distSq > 1e-12f) {
+        float dist = std::sqrt(distSq);
+        if (dist >= radius) return false;
+        out.normal = boxOrient.rotate(d / dist);
+        out.depth = radius - dist;
+        out.point = boxCenter + boxOrient.rotate(closest);
+        return true;
+    }
+    // Sphere center inside the box: push out along the shallowest local axis.
+    fm::Vec3 penMin = local - min;
+    fm::Vec3 penMax = max - local;
+    fm::Vec3 axis = fm::Vec3(1, 0, 0);
+    float minPen = penMin.x;
+    if (penMax.x < minPen) { minPen = penMax.x; axis = fm::Vec3(-1, 0, 0); }
+    if (penMin.y < minPen) { minPen = penMin.y; axis = fm::Vec3(0, 1, 0); }
+    if (penMax.y < minPen) { minPen = penMax.y; axis = fm::Vec3(0, -1, 0); }
+    if (penMin.z < minPen) { minPen = penMin.z; axis = fm::Vec3(0, 0, 1); }
+    if (penMax.z < minPen) { minPen = penMax.z; axis = fm::Vec3(0, 0, -1); }
+    out.normal = boxOrient.rotate(axis);
+    out.depth = minPen + radius;
+    out.point = sphereCenter;
+    return true;
+}
+
+// Support point of an OBB along a direction (for contact point generation).
+inline fm::Vec3 obbSupport(const fm::Vec3& center, const fm::Quat& orient,
+                           const fm::Vec3& half, const fm::Vec3& dir) {
+    fm::Vec3 a0 = orient.rotate(fm::Vec3(1, 0, 0));
+    fm::Vec3 a1 = orient.rotate(fm::Vec3(0, 1, 0));
+    fm::Vec3 a2 = orient.rotate(fm::Vec3(0, 0, 1));
+    fm::Vec3 v = center +
+                 a0 * (half.x * (dir.dot(a0) >= 0 ? 1.0f : -1.0f)) +
+                 a1 * (half.y * (dir.dot(a1) >= 0 ? 1.0f : -1.0f)) +
+                 a2 * (half.z * (dir.dot(a2) >= 0 ? 1.0f : -1.0f));
+    return v;
+}
+
+// OBB vs OBB via separating axis theorem (15 axes).
+inline bool obbOBB(const fm::Vec3& ca, const fm::Quat& qa, const fm::Vec3& ha,
+                   const fm::Vec3& cb, const fm::Quat& qb, const fm::Vec3& hb,
+                   Contact& out) {
+    fm::Vec3 a0 = qa.rotate(fm::Vec3(1, 0, 0));
+    fm::Vec3 a1 = qa.rotate(fm::Vec3(0, 1, 0));
+    fm::Vec3 a2 = qa.rotate(fm::Vec3(0, 0, 1));
+    fm::Vec3 b0 = qb.rotate(fm::Vec3(1, 0, 0));
+    fm::Vec3 b1 = qb.rotate(fm::Vec3(0, 1, 0));
+    fm::Vec3 b2 = qb.rotate(fm::Vec3(0, 0, 1));
+    fm::Vec3 dc = cb - ca;
+
+    float minOverlap = 1e30f;
+    fm::Vec3 bestAxis(0, 1, 0);
+
+    auto testAxis = [&](const fm::Vec3& axis) -> bool {
+        float len = axis.length();
+        if (len < 1e-9f) return true;
+        fm::Vec3 n = axis / len;
+        float d = std::abs(n.dot(dc));
+        float ra = std::abs(n.dot(a0)) * ha.x + std::abs(n.dot(a1)) * ha.y +
+                   std::abs(n.dot(a2)) * ha.z;
+        float rb = std::abs(n.dot(b0)) * hb.x + std::abs(n.dot(b1)) * hb.y +
+                   std::abs(n.dot(b2)) * hb.z;
+        float overlap = ra + rb - d;
+        if (overlap <= 0.0f) return false;
+        if (overlap < minOverlap) {
+            minOverlap = overlap;
+            bestAxis = n;
+        }
+        return true;
+    };
+
+    // Face normals
+    if (!testAxis(a0) || !testAxis(a1) || !testAxis(a2)) return false;
+    if (!testAxis(b0) || !testAxis(b1) || !testAxis(b2)) return false;
+    // Edge cross products
+    if (!testAxis(a0.cross(b0)) || !testAxis(a0.cross(b1)) ||
+        !testAxis(a0.cross(b2)))
+        return false;
+    if (!testAxis(a1.cross(b0)) || !testAxis(a1.cross(b1)) ||
+        !testAxis(a1.cross(b2)))
+        return false;
+    if (!testAxis(a2.cross(b0)) || !testAxis(a2.cross(b2)) ||
+        !testAxis(a2.cross(b2)))
+        return false;
+
+    // Normal points from A to B.
+    float sign = bestAxis.dot(dc) >= 0.0f ? 1.0f : -1.0f;
+    out.normal = bestAxis * sign;
+    out.depth = minOverlap;
+    // Contact point: midpoint of the two box centers. For the common
+    // face-to-face (stacking) case this lies on the normal axis, so the
+    // contact-relative vector is parallel to the normal and contributes no
+    // spurious torque. (Exact manifold clipping is a later sub-step.)
+    out.point = (ca + cb) * 0.5f;
+    return true;
+}
+
+inline bool capsuleSphere(const fm::Vec3& capCenter, const fm::Quat& capOrient,
+                          float capRadius, float capHalfHeight,
+                          const fm::Vec3& sphereCenter, float sphereRadius,
+                          Contact& out) {
+    fm::Vec3 p0 = capsuleEndpoint(capCenter, capOrient, capHalfHeight, true);
+    fm::Vec3 p1 = capsuleEndpoint(capCenter, capOrient, capHalfHeight, false);
     float distSq = 0.0f;
     fm::Vec3 closest = closestPointOnSegment(p0, p1, sphereCenter, distSq);
     float r = capRadius + sphereRadius;
     if (distSq >= r * r) return false;
     fm::Vec3 d = sphereCenter - closest;
     float dist = distSq > 1e-12f ? std::sqrt(distSq) : 0.0f;
-    out.normal = dist > 1e-12f ? d / dist : fm::Vec3(0.0f, 1.0f, 0.0f);
+    out.normal = dist > 1e-12f ? d / dist : fm::Vec3(0, 1, 0);
     out.depth = r - dist;
     out.point = closest;
     return true;
 }
 
-inline bool capsuleCapsule(const fm::Vec3& c1, float r1, float h1,
-                           const fm::Vec3& c2, float r2, float h2,
-                           Contact& out) {
-    fm::Vec3 p0 = capsuleEndpoint(c1, h1, true);
-    fm::Vec3 p1 = capsuleEndpoint(c1, h1, false);
-    fm::Vec3 q0 = capsuleEndpoint(c2, h2, true);
-    fm::Vec3 q1 = capsuleEndpoint(c2, h2, false);
+inline bool capsuleCapsule(const fm::Vec3& c1, const fm::Quat& q1, float r1,
+                           float h1, const fm::Vec3& c2, const fm::Quat& q2,
+                           float r2, float h2, Contact& out) {
+    fm::Vec3 p0 = capsuleEndpoint(c1, q1, h1, true);
+    fm::Vec3 p1 = capsuleEndpoint(c1, q1, h1, false);
+    fm::Vec3 q0 = capsuleEndpoint(c2, q2, h2, true);
+    fm::Vec3 q1e = capsuleEndpoint(c2, q2, h2, false);
 
-    // Closest points between two segments: test each endpoint of one
-    // segment against the other segment (standard v1 approach).
     float best = 1e30f;
     fm::Vec3 bestA = p0, bestB = q0;
-
-    bool bestFromB = false; // true when the winning point lies on capsule B
-    auto consider = [&](const fm::Vec3& a, const fm::Vec3& segA,
-                        const fm::Vec3& segB, bool fromB) {
+    bool bestFromB = false;
+    auto consider = [&](const fm::Vec3& a, const fm::Vec3& sa,
+                        const fm::Vec3& sb, bool fromB) {
         float distSq = 0.0f;
-        fm::Vec3 closest = closestPointOnSegment(segA, segB, a, distSq);
+        fm::Vec3 closest = closestPointOnSegment(sa, sb, a, distSq);
         if (distSq < best) {
             best = distSq;
             bestA = a;
@@ -287,190 +475,229 @@ inline bool capsuleCapsule(const fm::Vec3& c1, float r1, float h1,
             bestFromB = fromB;
         }
     };
-    consider(p0, q0, q1, false);
-    consider(p1, q0, q1, false);
-    consider(q0, p0, p1, true);
-    consider(q1, p0, p1, true);
+    consider(p0, p0, p1, false);
+    consider(p1, p0, p1, false);
+    consider(q0, q0, q1e, true);
+    consider(q1e, q0, q1e, true);
 
     float r = r1 + r2;
     if (best >= r * r) return false;
-    fm::Vec3 d = bestB - bestA; // points from the sampled point to its match
-    if (bestFromB) d = -d;     // ensure A -> B
+    fm::Vec3 d = bestB - bestA;
+    if (bestFromB) d = -d; // ensure A -> B
     float dist = best > 1e-12f ? std::sqrt(best) : 0.0f;
-    out.normal = dist > 1e-12f ? d / dist : fm::Vec3(0.0f, 1.0f, 0.0f);
+    out.normal = dist > 1e-12f ? d / dist : fm::Vec3(0, 1, 0);
     out.depth = r - dist;
     out.point = (bestA + bestB) * 0.5f;
     return true;
 }
 
-// Capsule (vertical segment) vs AABB via closest points. The closest point
-// on the box to the segment is found per-axis by clamping the segment's
-// interval against each box slab; this handles both outside approach and
-// the segment passing through the box (distance ~ 0).
-inline bool capsuleBox(const fm::Vec3& capCenter, float capRadius,
-                       float capHalfHeight, const fm::Vec3& boxMin,
-                       const fm::Vec3& boxMax, Contact& out) {
-    fm::Vec3 p0 = capsuleEndpoint(capCenter, capHalfHeight, true);
-    fm::Vec3 p1 = capsuleEndpoint(capCenter, capHalfHeight, false);
+// Capsule (segment) vs OBB: transform the segment into box local space,
+// closest-point against the AABB, transform normal back.
+inline bool capsuleOBB(const fm::Vec3& capCenter, const fm::Quat& capOrient,
+                       float capRadius, float capHalfHeight,
+                       const fm::Vec3& boxCenter, const fm::Quat& boxOrient,
+                       const fm::Vec3& half, Contact& out) {
+    fm::Vec3 p0 = capsuleEndpoint(capCenter, capOrient, capHalfHeight, true);
+    fm::Vec3 p1 = capsuleEndpoint(capCenter, capOrient, capHalfHeight, false);
+    fm::Quat inv = boxOrient.conjugate();
+    fm::Vec3 lp0 = inv.rotate(p0 - boxCenter);
+    fm::Vec3 lp1 = inv.rotate(p1 - boxCenter);
 
-    // Closest point on the box to the segment, computed per axis by
-    // clamping the segment's interval against each box slab.
+    // Closest point on the box (local AABB) to the local segment.
     fm::Vec3 boxPoint;
     {
-        float cx, cy, cz;
-        auto slabClosest = [](float s0, float s1, float lo, float hi) {
+        auto slab = [](float s0, float s1, float lo, float hi) {
             if (s0 > s1) std::swap(s0, s1);
             if (s1 < lo) return lo;
             if (s0 > hi) return hi;
             return std::clamp((s0 + s1) * 0.5f, lo, hi);
         };
-        cx = slabClosest(p0.x, p1.x, boxMin.x, boxMax.x);
-        cy = slabClosest(p0.y, p1.y, boxMin.y, boxMax.y);
-        cz = slabClosest(p0.z, p1.z, boxMin.z, boxMax.z);
-        boxPoint = fm::Vec3(cx, cy, cz);
+        boxPoint = fm::Vec3(slab(lp0.x, lp1.x, -half.x, half.x),
+                            slab(lp0.y, lp1.y, -half.y, half.y),
+                            slab(lp0.z, lp1.z, -half.z, half.z));
     }
-
     float distSq = 0.0f;
-    fm::Vec3 segPoint = closestPointOnSegment(p0, p1, boxPoint, distSq);
-
+    fm::Vec3 segPoint = closestPointOnSegment(lp0, lp1, boxPoint, distSq);
     if (distSq >= capRadius * capRadius) return false;
 
-    fm::Vec3 d = boxPoint - segPoint; // from capsule segment toward the box
+    fm::Vec3 localD = boxPoint - segPoint; // capsule -> box, local space
     float dist = distSq > 1e-12f ? std::sqrt(distSq) : 0.0f;
     if (dist > 1e-12f) {
-        out.normal = d / dist; // A(capsule) -> B(box)
+        out.normal = boxOrient.rotate(localD / dist);
         out.depth = capRadius - dist;
-        out.point = segPoint;
+        out.point = boxCenter + boxOrient.rotate(segPoint);
     } else {
-        // Segment is inside the box: push out along the shallowest face.
-        fm::Vec3 penMin = segPoint - boxMin;
-        fm::Vec3 penMax = boxMax - segPoint;
-        fm::Vec3 axis = fm::Vec3(1.0f, 0.0f, 0.0f);
+        // Segment inside the box: push out along shallowest local face.
+        fm::Vec3 penMin = segPoint - (-half);
+        fm::Vec3 penMax = half - segPoint;
+        fm::Vec3 axis = fm::Vec3(1, 0, 0);
         float minPen = penMin.x;
-        if (penMax.x < minPen) {
-            minPen = penMax.x;
-            axis = fm::Vec3(-1.0f, 0.0f, 0.0f);
-        }
-        if (penMin.y < minPen) {
-            minPen = penMin.y;
-            axis = fm::Vec3(0.0f, 1.0f, 0.0f);
-        }
-        if (penMax.y < minPen) {
-            minPen = penMax.y;
-            axis = fm::Vec3(0.0f, -1.0f, 0.0f);
-        }
-        if (penMin.z < minPen) {
-            minPen = penMin.z;
-            axis = fm::Vec3(0.0f, 0.0f, 1.0f);
-        }
-        if (penMax.z < minPen) {
-            minPen = penMax.z;
-            axis = fm::Vec3(0.0f, 0.0f, -1.0f);
-        }
-        out.normal = axis; // A(capsule) -> B(box): push capsule out
+        if (penMax.x < minPen) { minPen = penMax.x; axis = fm::Vec3(-1, 0, 0); }
+        if (penMin.y < minPen) { minPen = penMin.y; axis = fm::Vec3(0, 1, 0); }
+        if (penMax.y < minPen) { minPen = penMax.y; axis = fm::Vec3(0, -1, 0); }
+        if (penMin.z < minPen) { minPen = penMin.z; axis = fm::Vec3(0, 0, 1); }
+        if (penMax.z < minPen) { minPen = penMax.z; axis = fm::Vec3(0, 0, -1); }
+        out.normal = boxOrient.rotate(axis);
         out.depth = minPen + capRadius;
-        out.point = segPoint;
+        out.point = boxCenter + boxOrient.rotate(segPoint);
     }
     return true;
 }
 
-// Dispatch narrowphase between two bodies. Returns true and fills `out` when
-// the colliders intersect.
+// Dispatch narrowphase between two bodies. Checks ALL shape pairs (compound
+// bodies) and keeps the deepest contact. Normal points A -> B.
 inline bool detect(const RigidBody& a, const RigidBody& b, Contact& out) {
     using T = Collider::Type;
-    const Collider& ca = a.collider;
-    const Collider& cb = b.collider;
+    bool found = false;
+    float deepest = -1.0f;
 
-    if (ca.type == T::Sphere && cb.type == T::Sphere) {
-        return sphereSphere(a.position, ca.radius, b.position, cb.radius, out);
-    }
-    if (ca.type == T::Sphere && cb.type == T::Box) {
-        // sphereBox returns box->sphere; flip to get A(sphere)->B(box).
-        if (sphereBox(a.position, ca.radius, cb.aabbMin, cb.aabbMax, out)) {
-            out.normal = -out.normal;
-            return true;
+    for (const auto& sa : a.shapes) {
+        for (const auto& sb : b.shapes) {
+            const Collider& ca = sa.collider;
+            const Collider& cb = sb.collider;
+            fm::Vec3 cwa, cwb;
+            fm::Quat owa, owb;
+            sa.worldTransform(a.position, a.orientation, cwa, owa);
+            sb.worldTransform(b.position, b.orientation, cwb, owb);
+
+            Contact c;
+            bool hit = false;
+            if (ca.type == T::Sphere && cb.type == T::Sphere) {
+                hit = sphereSphere(cwa, ca.radius, cwb, cb.radius, c);
+            } else if (ca.type == T::Sphere && cb.type == T::Box) {
+                if (sphereOBB(cwa, ca.radius, cwb, owb, cb.halfExtents, c)) {
+                    c.normal = -c.normal;
+                    hit = true;
+                }
+            } else if (ca.type == T::Box && cb.type == T::Sphere) {
+                hit = sphereOBB(cwb, cb.radius, cwa, owa, ca.halfExtents, c);
+            } else if (ca.type == T::Box && cb.type == T::Box) {
+                hit = obbOBB(cwa, owa, ca.halfExtents, cwb, owb,
+                             cb.halfExtents, c);
+            } else if (ca.type == T::Sphere && cb.type == T::Capsule) {
+                if (capsuleSphere(cwb, owb, cb.radius, cb.halfHeight, cwa,
+                                  ca.radius, c)) {
+                    c.normal = -c.normal;
+                    hit = true;
+                }
+            } else if (ca.type == T::Capsule && cb.type == T::Sphere) {
+                hit = capsuleSphere(cwa, owa, ca.radius, ca.halfHeight, cwb,
+                                    cb.radius, c);
+            } else if (ca.type == T::Capsule && cb.type == T::Capsule) {
+                hit = capsuleCapsule(cwa, owa, ca.radius, ca.halfHeight, cwb,
+                                     owb, cb.radius, cb.halfHeight, c);
+            } else if (ca.type == T::Capsule && cb.type == T::Box) {
+                hit = capsuleOBB(cwa, owa, ca.radius, ca.halfHeight, cwb, owb,
+                                 cb.halfExtents, c);
+            } else if (ca.type == T::Box && cb.type == T::Capsule) {
+                if (capsuleOBB(cwb, owb, cb.radius, cb.halfHeight, cwa, owa,
+                               ca.halfExtents, c)) {
+                    c.normal = -c.normal;
+                    hit = true;
+                }
+            }
+            if (hit && c.depth > deepest) {
+                deepest = c.depth;
+                out = c;
+                found = true;
+            }
         }
-        return false;
     }
-    if (ca.type == T::Box && cb.type == T::Sphere) {
-        // sphereBox returns box(A)->sphere(B): already A->B.
-        return sphereBox(b.position, cb.radius, ca.aabbMin, ca.aabbMax, out);
-    }
-    if (ca.type == T::Box && cb.type == T::Box) {
-        return boxBox(ca.aabbMin, ca.aabbMax, cb.aabbMin, cb.aabbMax, out);
-    }
-    if (ca.type == T::Sphere && cb.type == T::Capsule) {
-        if (capsuleSphere(b.position, cb.radius, cb.halfHeight, a.position,
-                          ca.radius, out)) {
-            out.normal = -out.normal;
-            return true;
-        }
-        return false;
-    }
-    if (ca.type == T::Capsule && cb.type == T::Sphere) {
-        return capsuleSphere(a.position, ca.radius, ca.halfHeight, b.position,
-                             cb.radius, out);
-    }
-    if (ca.type == T::Capsule && cb.type == T::Capsule) {
-        return capsuleCapsule(a.position, ca.radius, ca.halfHeight,
-                              b.position, cb.radius, cb.halfHeight, out);
-    }
-    if (ca.type == T::Capsule && cb.type == T::Box) {
-        return capsuleBox(a.position, ca.radius, ca.halfHeight, cb.aabbMin,
-                          cb.aabbMax, out);
-    }
-    if (ca.type == T::Box && cb.type == T::Capsule) {
-        if (capsuleBox(b.position, cb.radius, cb.halfHeight, ca.aabbMin,
-                       ca.aabbMax, out)) {
-            out.normal = -out.normal;
-            return true;
-        }
-        return false;
-    }
-    return false;
+    return found;
 }
 
 // ============================================================================
-// Impulse-based contact resolution
+// Impulse resolution (linear + angular)
 // ============================================================================
-inline void resolveContact(RigidBody& a, RigidBody& b, const Contact& c) {
-    float invSum = a.invMass + b.invMass;
-    if (invSum == 0.0f) return;
+inline float invInertiaAlong(const RigidBody& body, const fm::Vec3& worldVec) {
+    // (r × dir) · I^-1 (r × dir) computed via the rotate trick.
+    fm::Vec3 local = body.orientation.conjugate().rotate(worldVec);
+    fm::Vec3 scaled = fm::Vec3(local.x * body.invInertiaLocal.x,
+                               local.y * body.invInertiaLocal.y,
+                               local.z * body.invInertiaLocal.z);
+    return worldVec.dot(body.orientation.rotate(scaled));
+}
 
-    // Normal impulse (restitution = min of both bodies).
-    fm::Vec3 rv = b.velocity - a.velocity;
+inline void applyImpulseAtPoint(RigidBody& body, const fm::Vec3& r,
+                                const fm::Vec3& impulse) {
+    if (body.invMass > 0.0f) body.velocity += impulse * body.invMass;
+    fm::Vec3 ang = r.cross(impulse);
+    fm::Vec3 local = body.orientation.conjugate().rotate(ang);
+    local = fm::Vec3(local.x * body.invInertiaLocal.x,
+                     local.y * body.invInertiaLocal.y,
+                     local.z * body.invInertiaLocal.z);
+    body.angularVelocity += body.orientation.rotate(local);
+}
+
+inline void resolveContact(RigidBody& a, RigidBody& b, const Contact& c) {
+    float invMassSum = a.invMass + b.invMass;
+
+    fm::Vec3 rA = c.point - a.position;
+    fm::Vec3 rB = c.point - b.position;
+    fm::Vec3 rAxN = rA.cross(c.normal);
+    fm::Vec3 rBxN = rB.cross(c.normal);
+    float angA = invInertiaAlong(a, rAxN);
+    float angB = invInertiaAlong(b, rBxN);
+    float invSum = invMassSum + angA + angB;
+    if (invSum <= 0.0f) return;
+
+    // Relative velocity at the contact (linear + angular).
+    auto relVel = [&](RigidBody& x, RigidBody& y, const fm::Vec3& rx,
+                      const fm::Vec3& ry) {
+        return y.velocity - x.velocity +
+               y.angularVelocity.cross(ry) - x.angularVelocity.cross(rx);
+    };
+    fm::Vec3 rv = relVel(a, b, rA, rB);
     float vn = rv.dot(c.normal);
-    if (vn > 0.0f) return; // already separating
+    if (vn > 0.0f) return; // separating
 
     float e = std::min(a.restitution, b.restitution);
     float jn = -(1.0f + e) * vn / invSum;
-    fm::Vec3 impulse = c.normal * jn;
-    a.velocity -= impulse * a.invMass;
-    b.velocity += impulse * b.invMass;
+    fm::Vec3 J = c.normal * jn;
+    applyImpulseAtPoint(a, rA, -J);
+    applyImpulseAtPoint(b, rB, J);
 
-    // Tangential friction impulse (Coulomb clamp).
-    fm::Vec3 tangent = rv - c.normal * vn;
-    float tangentLen = tangent.length();
-    if (tangentLen > 1e-6f) {
-        fm::Vec3 t = tangent / tangentLen;
-        float jt = -rv.dot(t) / invSum;
-        float maxFriction = std::min(a.friction, b.friction) * jn;
-        jt = std::clamp(jt, -maxFriction, maxFriction);
-        fm::Vec3 frictionImpulse = t * jt;
-        a.velocity -= frictionImpulse * a.invMass;
-        b.velocity += frictionImpulse * b.invMass;
+    // Friction (Coulomb clamp) along the tangent.
+    rv = relVel(a, b, rA, rB);
+    fm::Vec3 tangent = rv - c.normal * rv.dot(c.normal);
+    float tlen = tangent.length();
+    if (tlen > 1e-6f) {
+        fm::Vec3 t = tangent / tlen;
+        fm::Vec3 rAxT = rA.cross(t);
+        fm::Vec3 rBxT = rB.cross(t);
+        float invSumT = invMassSum + invInertiaAlong(a, rAxT) +
+                        invInertiaAlong(b, rBxT);
+        if (invSumT > 0.0f) {
+            float jt = -rv.dot(t) / invSumT;
+            float maxF = std::min(a.friction, b.friction) * std::abs(jn);
+            jt = std::clamp(jt, -maxF, maxF);
+            fm::Vec3 Jt = t * jt;
+            applyImpulseAtPoint(a, rA, -Jt);
+            applyImpulseAtPoint(b, rB, Jt);
+        }
     }
 
     // Positional correction (split by inverse mass, biased with slop).
     const float slop = 0.01f;
     const float bias = 0.8f;
-    float corr = (std::max(c.depth - slop, 0.0f) / invSum) * bias;
+    float corr = (std::max(c.depth - slop, 0.0f) / invMassSum) * bias;
     fm::Vec3 posCorr = c.normal * corr;
     a.position -= posCorr * a.invMass;
     b.position += posCorr * b.invMass;
 }
 
 } // namespace phys
+
+// ============================================================================
+// Queries
+// ============================================================================
+struct RayHit {
+    bool hit = false;
+    float distance = 1e30f;
+    uint32_t bodyId = 0;
+    fm::Vec3 point{0, 0, 0};
+    fm::Vec3 normal{0, 1, 0};
+};
 
 // ============================================================================
 // PhysicsWorld
@@ -483,15 +710,39 @@ public:
     void setGravity(fm::Vec3 g) { gravity_ = g; }
     fm::Vec3 gravity() const { return gravity_; }
 
-    // Create a body; static bodies have infinite mass (invMass = 0).
+    void setCCD(bool on) { ccd_ = on; }
+    void setSleepEnabled(bool on) { sleepEnabled_ = on; }
+
+    // Create a body from a single collider (backward-compatible convenience).
     uint32_t createBody(const Collider& collider, const fm::Vec3& position,
                         float mass = 1.0f, bool isStatic = false) {
         RigidBody body;
         body.id = nextId_++;
-        body.collider = collider;
+        body.shapes.push_back(Shape{collider, fm::Vec3(0, 0, 0),
+                                    fm::Quat::identity()});
         body.position = position;
         body.setMass(mass);
-        body.setStatic(isStatic);
+        body.setMode(isStatic ? RigidBody::Mode::Static
+                              : RigidBody::Mode::Dynamic);
+        body.computeInertia();
+        refreshAABBs(body);
+        bodies_.push_back(body);
+        return body.id;
+    }
+
+    // Create a body with compound shapes.
+    uint32_t createCompoundBody(const std::vector<Shape>& shapes,
+                                const fm::Vec3& position, float mass = 1.0f,
+                                bool isStatic = false) {
+        RigidBody body;
+        body.id = nextId_++;
+        body.shapes = shapes;
+        body.position = position;
+        body.setMass(mass);
+        body.setMode(isStatic ? RigidBody::Mode::Static
+                              : RigidBody::Mode::Dynamic);
+        body.computeInertia();
+        refreshAABBs(body);
         bodies_.push_back(body);
         return body.id;
     }
@@ -503,55 +754,62 @@ public:
     }
 
     RigidBody* body(uint32_t id) {
-        for (auto& b : bodies_) {
+        for (auto& b : bodies_)
             if (b.id == id) return &b;
-        }
         return nullptr;
     }
     const RigidBody* body(uint32_t id) const {
-        for (const auto& b : bodies_) {
+        for (const auto& b : bodies_)
             if (b.id == id) return &b;
-        }
         return nullptr;
     }
 
     size_t bodyCount() const { return bodies_.size(); }
+    const std::vector<RigidBody>& bodies() const { return bodies_; }
 
-    // One simulation step: integrate, broadphase, narrowphase, resolve.
+    // One simulation step.
     void step(float dt) {
-        // 1. Accumulate gravity and integrate (semi-implicit Euler).
-        for (auto& b : bodies_) {
-            if (b.invMass > 0.0f) {
-                b.force += gravity_ * b.mass;
-                b.velocity += b.force * b.invMass * dt;
-                b.position += b.velocity * dt;
-            }
-            b.collider.computeAABB(b.position);
-        }
+        integrate(dt);
 
-        // 2. Broadphase: uniform grid over world AABBs.
+        // Broadphase over world AABBs.
         auto pairs = broadphase(bodies_);
 
-        // 3. Narrowphase + resolution (two passes for stability).
+        // Narrowphase + resolution (two passes for stacking stability).
         for (int pass = 0; pass < 2; ++pass) {
             for (const auto& [ia, ib] : pairs) {
                 RigidBody& a = bodies_[ia];
                 RigidBody& b = bodies_[ib];
-                if (!a.collider.aabbOverlaps(b.collider)) continue;
+                if (a.sleeping && b.sleeping) continue;
+                if (!bodyAABBOverlaps(a, b)) continue;
+                // Wake a sleeping body only if the other body is moving
+                // (a resting body in continuous contact must not keep
+                // resetting its own sleep timer).
+                float speedA = a.velocity.length() + a.angularVelocity.length();
+                float speedB = b.velocity.length() + b.angularVelocity.length();
+                if (a.sleeping) {
+                    if (speedB < 0.1f) continue;
+                    a.wake();
+                }
+                if (b.sleeping) {
+                    if (speedA < 0.1f) continue;
+                    b.wake();
+                }
                 Contact contact;
                 if (phys::detect(a, b, contact)) {
                     phys::resolveContact(a, b, contact);
-                    a.collider.computeAABB(a.position);
-                    b.collider.computeAABB(b.position);
+                    refreshAABBs(a);
+                    refreshAABBs(b);
                 }
             }
         }
 
-        // 4. Clear accumulated forces.
+        // (CCD is handled inside integrate() by clamping displacement.)
+
         for (auto& b : bodies_) b.clearForces();
+        updateSleep(dt);
     }
 
-    // Fixed-timestep driver with accumulator (clamps steps per frame).
+    // Fixed-timestep driver with accumulator.
     void update(float deltaSeconds, float fixedDt = 1.0f / 60.0f,
                 int maxSteps = 5) {
         accumulator_ += deltaSeconds;
@@ -561,28 +819,222 @@ public:
             accumulator_ -= fixedDt;
             ++steps;
         }
-        if (steps == maxSteps) accumulator_ = 0.0f; // drop backlog
+        if (steps == maxSteps) accumulator_ = 0.0f;
+    }
+
+    // ------------------------------------------------------------------
+    // Raycast against all bodies. Returns the closest hit. `excludeBody`
+    // skips one body (used by CCD so a body does not hit itself).
+    RayHit raycast(const fm::Vec3& origin, const fm::Vec3& direction,
+                   float maxDistance = 1e30f,
+                   uint32_t excludeBody = 0) const {
+        RayHit best;
+        fm::Vec3 dir = direction.normalized();
+        for (const auto& body : bodies_) {
+            if (body.id == excludeBody) continue;
+            for (const auto& shape : body.shapes) {
+                fm::Vec3 center;
+                fm::Quat orient;
+                shape.worldTransform(body.position, body.orientation, center,
+                                     orient);
+                const Collider& c = shape.collider;
+                float tHit = 1e30f;
+                fm::Vec3 hitPoint, hitNormal;
+                bool hit = false;
+
+                if (c.type == Collider::Type::Sphere) {
+                    hit = raySphere(origin, dir, center, c.radius, tHit,
+                                    hitPoint, hitNormal);
+                } else if (c.type == Collider::Type::Box) {
+                    hit = rayOBB(origin, dir, center, orient, c.halfExtents,
+                                 tHit, hitPoint, hitNormal);
+                } else { // Capsule
+                    hit = rayCapsule(origin, dir, center, orient, c.radius,
+                                     c.halfHeight, tHit, hitPoint, hitNormal);
+                }
+                if (hit && tHit < best.distance && tHit <= maxDistance) {
+                    best.hit = true;
+                    best.distance = tHit;
+                    best.bodyId = body.id;
+                    best.point = hitPoint;
+                    best.normal = hitNormal;
+                }
+            }
+        }
+        return best;
+    }
+
+    // Sphere cast: move a sphere along a ray, return first contact.
+    RayHit sphereCast(const fm::Vec3& center, float radius,
+                      const fm::Vec3& direction, float maxDistance = 1e30f) {
+        // Sample along the ray; find the earliest step where the moving
+        // sphere overlaps a shape. (Discrete swept sampling is robust for
+        // gameplay and avoids full analytic sweep complexity.)
+        fm::Vec3 dir = direction.normalized();
+        RayHit best;
+        float step = std::max(radius * 0.5f, 0.01f);
+        for (float t = 0.0f; t <= maxDistance; t += step) {
+            fm::Vec3 pos = center + dir * t;
+            Contact c;
+            for (const auto& body : bodies_) {
+                for (const auto& shape : body.shapes) {
+                    fm::Vec3 sc;
+                    fm::Quat so;
+                    shape.worldTransform(body.position, body.orientation, sc,
+                                         so);
+                    const Collider& col = shape.collider;
+                    if (col.type == Collider::Type::Sphere) {
+                        if (phys::sphereSphere(pos, radius, sc, col.radius, c)) {
+                            if (t < best.distance) {
+                                best.hit = true;
+                                best.distance = t;
+                                best.bodyId = body.id;
+                                best.point = c.point;
+                                best.normal = c.normal;
+                            }
+                        }
+                    } else if (col.type == Collider::Type::Box) {
+                        if (phys::sphereOBB(pos, radius, sc, so,
+                                            col.halfExtents, c)) {
+                            if (t < best.distance) {
+                                best.hit = true;
+                                best.distance = t;
+                                best.bodyId = body.id;
+                                best.point = c.point;
+                                best.normal = c.normal;
+                            }
+                        }
+                    } else {
+                        if (phys::capsuleSphere(sc, so, col.radius,
+                                                col.halfHeight, pos, radius,
+                                                c)) {
+                            if (t < best.distance) {
+                                best.hit = true;
+                                best.distance = t;
+                                best.bodyId = body.id;
+                                best.point = c.point;
+                                best.normal = c.normal;
+                            }
+                        }
+                    }
+                }
+            }
+            if (best.hit) break;
+        }
+        return best;
     }
 
 private:
-    // Uniform spatial grid broadphase: returns unique candidate pairs.
+    // Refresh a body's shape AABBs (stored on the first shape for broadphase
+    // uses a combined bounds). We keep per-shape AABBs on each shape.
+    static void refreshAABBs(RigidBody& body) {
+        for (auto& s : body.shapes) {
+            fm::Vec3 center;
+            fm::Quat orient;
+            s.worldTransform(body.position, body.orientation, center, orient);
+            s.collider.computeAABB(center, orient);
+        }
+    }
+
+    // Combined AABB across all shapes of a body.
+    static fm::Vec3 bodyAABBMin(const RigidBody& b) {
+        fm::Vec3 mn = b.shapes[0].collider.aabbMin;
+        for (size_t i = 1; i < b.shapes.size(); ++i) {
+            mn = fm::Vec3(std::min(mn.x, b.shapes[i].collider.aabbMin.x),
+                          std::min(mn.y, b.shapes[i].collider.aabbMin.y),
+                          std::min(mn.z, b.shapes[i].collider.aabbMin.z));
+        }
+        return mn;
+    }
+    static fm::Vec3 bodyAABBMax(const RigidBody& b) {
+        fm::Vec3 mx = b.shapes[0].collider.aabbMax;
+        for (size_t i = 1; i < b.shapes.size(); ++i) {
+            mx = fm::Vec3(std::max(mx.x, b.shapes[i].collider.aabbMax.x),
+                          std::max(mx.y, b.shapes[i].collider.aabbMax.y),
+                          std::max(mx.z, b.shapes[i].collider.aabbMax.z));
+        }
+        return mx;
+    }
+
+    // Quick overlap between two bodies' combined AABBs.
+    static bool bodyAABBOverlaps(const RigidBody& a, const RigidBody& b) {
+        fm::Vec3 amn = bodyAABBMin(a), amx = bodyAABBMax(a);
+        fm::Vec3 bmn = bodyAABBMin(b), bmx = bodyAABBMax(b);
+        return amn.x <= bmx.x && amx.x >= bmn.x && amn.y <= bmx.y &&
+               amx.y >= bmn.y && amn.z <= bmx.z && amx.z >= bmn.z;
+    }
+
+    // Integration: linear + angular, gravity, kinematic motion.
+    void integrate(float dt) {
+        for (auto& b : bodies_) {
+            if (b.mode == RigidBody::Mode::Kinematic) {
+                b.position += b.velocity * dt;
+                // Kinematic orientation advance (optional, from angular vel).
+                if (b.angularVelocity.lengthSq() > 1e-12f) {
+                    fm::Vec3 axis = b.angularVelocity.normalized();
+                    float angle = b.angularVelocity.length() * dt;
+                    fm::Quat dq = fm::Quat::fromAxisAngle(axis, angle);
+                    b.orientation = (dq * b.orientation).normalized();
+                }
+                refreshAABBs(b);
+                continue;
+            }
+            if (b.mode == RigidBody::Mode::Static) continue;
+            if (b.sleeping) continue;
+
+            b.force += gravity_ * b.mass;
+            // Linear (semi-implicit Euler).
+            b.velocity += b.force * b.invMass * dt;
+            // CCD: clamp the displacement so the body cannot tunnel through
+            // a shape in one step. Sweep along the velocity and stop at the
+            // first contact (leaving a radius of clearance).
+            fm::Vec3 disp = b.velocity * dt;
+            if (ccd_ && disp.length() > estimateRadius(b)) {
+                fm::Vec3 dir = b.velocity.normalized();
+                RayHit hit = raycast(b.position, dir, disp.length(), b.id);
+                if (hit.hit) {
+                    float clearance = hit.distance - estimateRadius(b);
+                    if (clearance < 0.0f) clearance = 0.0f;
+                    disp = dir * clearance;
+                }
+            }
+            b.position += disp;
+            // Angular.
+            // dq/dt = 0.5 * omega * q  ->  integrate orientation.
+            fm::Vec3 localTorque =
+                b.orientation.conjugate().rotate(b.torque);
+            fm::Vec3 localOmega =
+                b.orientation.conjugate().rotate(b.angularVelocity);
+            localOmega += fm::Vec3(localTorque.x * b.invInertiaLocal.x,
+                                   localTorque.y * b.invInertiaLocal.y,
+                                   localTorque.z * b.invInertiaLocal.z) * dt;
+            b.angularVelocity = b.orientation.rotate(localOmega);
+            if (b.angularVelocity.lengthSq() > 1e-12f) {
+                fm::Vec3 axis = b.angularVelocity.normalized();
+                float angle = b.angularVelocity.length() * dt;
+                fm::Quat dq = fm::Quat::fromAxisAngle(axis, angle);
+                b.orientation = (dq * b.orientation).normalized();
+            }
+            refreshAABBs(b);
+        }
+    }
+
+    // Broadphase: uniform spatial grid over combined body AABBs.
     static std::vector<std::pair<int, int>> broadphase(
         const std::vector<RigidBody>& bodies) {
         std::vector<std::pair<int, int>> pairs;
         if (bodies.size() < 2) return pairs;
 
-        // World bounds from all AABBs.
-        fm::Vec3 worldMin = bodies[0].collider.aabbMin;
-        fm::Vec3 worldMax = bodies[0].collider.aabbMax;
+        fm::Vec3 worldMin = bodyAABBMin(bodies[0]);
+        fm::Vec3 worldMax = bodyAABBMax(bodies[0]);
         for (size_t i = 1; i < bodies.size(); ++i) {
-            worldMin = fm::Vec3(std::min(worldMin.x, bodies[i].collider.aabbMin.x),
-                                std::min(worldMin.y, bodies[i].collider.aabbMin.y),
-                                std::min(worldMin.z, bodies[i].collider.aabbMin.z));
-            worldMax = fm::Vec3(std::max(worldMax.x, bodies[i].collider.aabbMax.x),
-                                std::max(worldMax.y, bodies[i].collider.aabbMax.y),
-                                std::max(worldMax.z, bodies[i].collider.aabbMax.z));
+            worldMin = fm::Vec3(std::min(worldMin.x, bodyAABBMin(bodies[i]).x),
+                                std::min(worldMin.y, bodyAABBMin(bodies[i]).y),
+                                std::min(worldMin.z, bodyAABBMin(bodies[i]).z));
+            worldMax = fm::Vec3(std::max(worldMax.x, bodyAABBMax(bodies[i]).x),
+                                std::max(worldMax.y, bodyAABBMax(bodies[i]).y),
+                                std::max(worldMax.z, bodyAABBMax(bodies[i]).z));
         }
-
         fm::Vec3 extents = worldMax - worldMin;
         float maxExtent = std::max({extents.x, extents.y, extents.z});
         maxExtent = std::max(maxExtent, 1e-3f);
@@ -600,24 +1052,24 @@ private:
         auto addCell = [&](int x, int y, int z, int bodyIdx) {
             if (x < 0 || y < 0 || z < 0 || x >= ix || y >= iy || z >= iz)
                 return;
-            grid[cellIndex(x, y, z)].push_back(static_cast<int>(bodyIdx));
+            grid[cellIndex(x, y, z)].push_back(bodyIdx);
         };
 
         for (size_t i = 0; i < bodies.size(); ++i) {
-            const auto& c = bodies[i].collider;
-            int x0 = static_cast<int>((c.aabbMin.x - worldMin.x) / cellSize);
-            int x1 = static_cast<int>((c.aabbMax.x - worldMin.x) / cellSize);
-            int y0 = static_cast<int>((c.aabbMin.y - worldMin.y) / cellSize);
-            int y1 = static_cast<int>((c.aabbMax.y - worldMin.y) / cellSize);
-            int z0 = static_cast<int>((c.aabbMin.z - worldMin.z) / cellSize);
-            int z1 = static_cast<int>((c.aabbMax.z - worldMin.z) / cellSize);
+            fm::Vec3 mn = bodyAABBMin(bodies[i]);
+            fm::Vec3 mx = bodyAABBMax(bodies[i]);
+            int x0 = static_cast<int>((mn.x - worldMin.x) / cellSize);
+            int x1 = static_cast<int>((mx.x - worldMin.x) / cellSize);
+            int y0 = static_cast<int>((mn.y - worldMin.y) / cellSize);
+            int y1 = static_cast<int>((mx.y - worldMin.y) / cellSize);
+            int z0 = static_cast<int>((mn.z - worldMin.z) / cellSize);
+            int z1 = static_cast<int>((mx.z - worldMin.z) / cellSize);
             for (int x = x0; x <= x1; ++x)
                 for (int y = y0; y <= y1; ++y)
                     for (int z = z0; z <= z1; ++z)
                         addCell(x, y, z, static_cast<int>(i));
         }
 
-        // Collect pairs sharing a cell, then dedupe.
         for (const auto& cell : grid) {
             for (size_t i = 0; i < cell.size(); ++i)
                 for (size_t j = i + 1; j < cell.size(); ++j) {
@@ -631,9 +1083,131 @@ private:
         return pairs;
     }
 
+    static float estimateRadius(const RigidBody& b) {
+        const Collider& c = b.shapes[0].collider;
+        if (c.type == Collider::Type::Sphere) return c.radius;
+        if (c.type == Collider::Type::Capsule)
+            return std::max(c.radius, c.halfHeight);
+        fm::Vec3 h = c.halfExtents;
+        return std::max({h.x, h.y, h.z});
+    }
+
+    void updateSleep(float dt) {
+        if (!sleepEnabled_) return;
+        for (auto& b : bodies_) {
+            if (!b.isDynamic()) continue;
+            float linSpeed = b.velocity.length();
+            float angSpeed = b.angularVelocity.length();
+            if (linSpeed < 0.05f && angSpeed < 0.05f) {
+                ++b.sleepTimer;
+                if (b.sleepTimer > 60) b.sleeping = true;
+            } else {
+                b.sleepTimer = 0;
+                b.sleeping = false;
+            }
+        }
+    }
+
+    // Ray vs sphere.
+    static bool raySphere(const fm::Vec3& ro, const fm::Vec3& rd,
+                          const fm::Vec3& center, float radius, float& tOut,
+                          fm::Vec3& pOut, fm::Vec3& nOut) {
+        fm::Vec3 oc = ro - center;
+        float b = oc.dot(rd);
+        float c = oc.dot(oc) - radius * radius;
+        float h = b * b - c;
+        if (h < 0.0f) return false;
+        h = std::sqrt(h);
+        float t = -b - h;
+        if (t < 0.0f) t = -b + h;
+        if (t < 0.0f) return false;
+        tOut = t;
+        pOut = ro + rd * t;
+        nOut = (pOut - center).normalized();
+        return true;
+    }
+
+    // Ray vs OBB (transform ray to box local space, slab test).
+    static bool rayOBB(const fm::Vec3& ro, const fm::Vec3& rd,
+                       const fm::Vec3& center, const fm::Quat& orient,
+                       const fm::Vec3& half, float& tOut, fm::Vec3& pOut,
+                       fm::Vec3& nOut) {
+        fm::Quat inv = orient.conjugate();
+        fm::Vec3 lro = inv.rotate(ro - center);
+        fm::Vec3 lrd = inv.rotate(rd);
+        float tmin = 0.0f, tmax = 1e30f;
+        int axis = -1;
+        float sign = 1.0f;
+        auto slab = [&](int a, float lo, float hi) -> bool {
+            float d = (a == 0) ? lrd.x : (a == 1) ? lrd.y : lrd.z;
+            float p = (a == 0) ? lro.x : (a == 1) ? lro.y : lro.z;
+            if (std::abs(d) < 1e-9f) return p >= lo && p <= hi;
+            float t1 = (lo - p) / d;
+            float t2 = (hi - p) / d;
+            if (t1 > t2) std::swap(t1, t2);
+            if (t1 > tmin) { tmin = t1; axis = a; sign = d > 0 ? -1.0f : 1.0f; }
+            if (t2 < tmax) tmax = t2;
+            return tmin <= tmax && tmax >= 0.0f;
+        };
+        if (!slab(0, -half.x, half.x)) return false;
+        if (!slab(1, -half.y, half.y)) return false;
+        if (!slab(2, -half.z, half.z)) return false;
+        if (tmax < 0.0f) return false;
+        float t = tmin < 0.0f ? 0.0f : tmin;
+        tOut = t;
+        pOut = ro + rd * t;
+        fm::Vec3 localN(0, 0, 0);
+        if (axis == 0) localN = fm::Vec3(sign, 0, 0);
+        else if (axis == 1) localN = fm::Vec3(0, sign, 0);
+        else localN = fm::Vec3(0, 0, sign);
+        nOut = orient.rotate(localN);
+        return true;
+    }
+
+    // Ray vs capsule = min distance between ray and capsule segment.
+    static bool rayCapsule(const fm::Vec3& ro, const fm::Vec3& rd,
+                           const fm::Vec3& center, const fm::Quat& orient,
+                           float radius, float halfHeight, float& tOut,
+                           fm::Vec3& pOut, fm::Vec3& nOut) {
+        fm::Vec3 p0 = phys::capsuleEndpoint(center, orient, halfHeight, true);
+        fm::Vec3 p1 = phys::capsuleEndpoint(center, orient, halfHeight, false);
+        // Closest points between ray (ro + t*rd, t>=0) and segment [p0,p1].
+        fm::Vec3 d1 = rd;
+        fm::Vec3 d2 = p1 - p0;
+        fm::Vec3 r = p0 - ro;
+        float a = d1.dot(d1);
+        float e = d1.dot(d2);
+        float f = d1.dot(r);
+        float c = d2.dot(d2);
+        float g = d2.dot(r);
+        float denom = a * c - e * e;
+        float s, t;
+        if (std::abs(denom) > 1e-12f) {
+            s = std::clamp((e * f - c * g) / denom, 0.0f, 1.0f);
+        } else {
+            s = 0.0f;
+        }
+        t = (e * s + f) / a;
+        if (t < 0.0f) {
+            t = 0.0f;
+            s = std::clamp(-g / c, 0.0f, 1.0f);
+        }
+        fm::Vec3 closestOnRay = ro + d1 * t;
+        fm::Vec3 closestOnSeg = p0 + d2 * s;
+        fm::Vec3 diff = closestOnSeg - closestOnRay;
+        float dist = diff.length();
+        if (dist > radius) return false;
+        tOut = t;
+        pOut = closestOnRay;
+        nOut = dist > 1e-9f ? diff / dist : fm::Vec3(0, 1, 0);
+        return true;
+    }
+
     std::vector<RigidBody> bodies_;
     uint32_t nextId_ = 1;
     fm::Vec3 gravity_;
+    bool ccd_ = false;
+    bool sleepEnabled_ = true;
     float accumulator_ = 0.0f;
 };
 

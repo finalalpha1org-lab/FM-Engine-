@@ -60,6 +60,18 @@ struct Vec3 {
         z -= o.z;
         return *this;
     }
+    Vec3& operator*=(float s) {
+        x *= s;
+        y *= s;
+        z *= s;
+        return *this;
+    }
+    Vec3& operator/=(float s) {
+        x /= s;
+        y /= s;
+        z /= s;
+        return *this;
+    }
 
     float dot(const Vec3& o) const { return x * o.x + y * o.y + z * o.z; }
     Vec3 cross(const Vec3& o) const {
