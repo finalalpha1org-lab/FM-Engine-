@@ -141,6 +141,7 @@ public:
     }
 
     // Get all panels (sorted by order).
+    std::vector<PanelEntry>& panels() { return panels_; }
     const std::vector<PanelEntry>& panels() const { return panels_; }
 
     // Get visible panels.
@@ -596,6 +597,122 @@ private:
 };
 
 // ============================================================================
+// SessionActions — undo/redo orchestration, batch operations, templates
+// ----------------------------------------------------------------------------
+// Provides session-level action history (complementing Scene's command
+// stack), batched operations grouped as single undoable units, and
+// quick-start workspace templates for common editing scenarios.
+// ============================================================================
+class SessionActions {
+public:
+    using ActionFn = std::function<void()>;
+    using UndoFn = std::function<void()>;
+
+    struct Action {
+        std::string name;
+        ActionFn forward;
+        UndoFn    backward;
+    };
+
+    // Execute an action and record it in history.
+    void pushAction(const std::string& name, ActionFn forward, UndoFn backward) {
+        // Clear redo stack.
+        redoStack_.clear();
+        // Execute the forward action.
+        if (forward) forward();
+        executed_.push_back(Action{name, std::move(forward), std::move(backward)});
+    }
+
+    // Execute a named action without recording (for batches).
+    void runAction(ActionFn forward) {
+        if (forward) forward();
+    }
+
+    // Undo the last action.
+    bool undo() {
+        if (executed_.empty()) return false;
+        auto action = std::move(executed_.back());
+        executed_.pop_back();
+        if (action.backward) action.backward();
+        redoStack_.push_back(std::move(action));
+        return true;
+    }
+
+    // Redo the last undone action.
+    bool redo() {
+        if (redoStack_.empty()) return false;
+        auto action = std::move(redoStack_.back());
+        redoStack_.pop_back();
+        if (action.forward) action.forward();
+        executed_.push_back(std::move(action));
+        return true;
+    }
+
+    bool canUndo() const { return !executed_.empty(); }
+    bool canRedo() const { return !redoStack_.empty(); }
+    int undoCount() const { return static_cast<int>(executed_.size()); }
+    int redoCount() const { return static_cast<int>(redoStack_.size()); }
+
+    // Get the name of the last executed action.
+    std::string lastActionName() const {
+        if (executed_.empty()) return "";
+        return executed_.back().name;
+    }
+
+    // ---- Batch operations ----
+    // Execute a set of sub-actions as a single undoable unit.
+    void batch(const std::string& name, const std::vector<std::pair<ActionFn, UndoFn>>& steps) {
+        ActionFn forwardFn = [this, steps]() {
+            for (const auto& [f, _] : steps) if (f) f();
+        };
+        UndoFn backwardFn = [this, steps]() {
+            // Undo in reverse order.
+            for (size_t i = steps.size(); i-- > 0;) {
+                if (steps[i].second) steps[i].second();
+            }
+        };
+        pushAction(name, forwardFn, backwardFn);
+    }
+
+    // Clear all history.
+    void clearHistory() {
+        executed_.clear();
+        redoStack_.clear();
+    }
+
+    // ---- Quick-start templates ----
+    // Pre-configured workspace layouts for common scenarios.
+    struct Template {
+        std::string name;
+        std::string description;
+        std::vector<PanelId> visiblePanels;
+    };
+
+    static std::vector<Template> getTemplates() {
+        std::vector<Template> out;
+        out.emplace_back(Template{"Level Editor", "Full layout for level design",
+            std::vector<PanelId>{PANEL_SCENE(), PANEL_HIERARCHY(), PANEL_PHYSICS(),
+                                 PANEL_ASSETS(), PANEL_INSPECTOR(), PANEL_PROFILER()}});
+        out.emplace_back(Template{"Physics Debug", "Focused on physics inspection",
+            std::vector<PanelId>{PANEL_SCENE(), PANEL_PHYSICS(),
+                                 PANEL_INSPECTOR(), PANEL_PROFILER()}});
+        out.emplace_back(Template{"Script Workspace", "Focused on script editing",
+            std::vector<PanelId>{PANEL_SCENE(), PANEL_SCRIPT(),
+                                 PANEL_FLOW(), PANEL_INSPECTOR()}});
+        out.emplace_back(Template{"Flow Graph View", "Focused on flow graph editing",
+            std::vector<PanelId>{PANEL_SCENE(), PANEL_FLOW(),
+                                 PANEL_INSPECTOR(), PANEL_PROFILER()}});
+        out.emplace_back(Template{"Minimal", "Single scene + inspector",
+            std::vector<PanelId>{PANEL_SCENE(), PANEL_INSPECTOR()}});
+        return out;
+    }
+
+private:
+    std::vector<Action> executed_;
+    std::vector<Action> redoStack_;
+};
+
+// ============================================================================
 // EditorSession — unified editor workspace
 // ============================================================================
 class EditorSession {
@@ -674,6 +791,40 @@ public:
 
     CommandPalette& palette() { return palette_; }
     const CommandPalette& palette() const { return palette_; }
+
+    // ---- Session actions ----
+
+    SessionActions& actions() { return actions_; }
+    const SessionActions& actions() const { return actions_; }
+
+    // Apply a quick-start template to the current layout.
+    bool applyTemplate(const std::string& templateName) {
+        auto templates = SessionActions::getTemplates();
+        for (const auto& t : templates) {
+            if (t.name == templateName) {
+                // Start with all panels hidden.
+                for (auto& entry : layout_.panels()) {
+                    entry.visible = false;
+                }
+                // Show template panels.
+                for (const auto& id : t.visiblePanels) {
+                    layout_.setPanelVisible(id, true);
+                }
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // List available template names.
+    std::vector<std::string> listTemplates() const {
+        auto templates = SessionActions::getTemplates();
+        std::vector<std::string> names;
+        for (const auto& t : templates) {
+            names.push_back(t.name);
+        }
+        return names;
+    }
 
     // ---- Workspace presets ----
 
@@ -897,6 +1048,22 @@ private:
             // Demo: delete "preset1".
             presetManager_.remove("preset1");
         });
+
+        palette_.registerCommand("action.undo", "Undo Last Action", "Actions", [this]() {
+            actions_.undo();
+        });
+        palette_.registerCommand("action.redo", "Redo Last Action", "Actions", [this]() {
+            actions_.redo();
+        });
+        palette_.registerCommand("action.clear", "Clear Action History", "Actions", [this]() {
+            actions_.clearHistory();
+        });
+        palette_.registerCommand("template.apply", "Apply Level Editor Template", "Templates", [this]() {
+            applyTemplate("Level Editor");
+        });
+        palette_.registerCommand("template.minimal", "Apply Minimal Template", "Templates", [this]() {
+            applyTemplate("Minimal");
+        });
     }
 
     bool initialized_ = false;
@@ -921,6 +1088,7 @@ private:
     CommandPalette palette_;
     SelectionManager selection_;
     WorkspacePresetManager presetManager_;
+    SessionActions actions_;
 };
 
 } // namespace fm
