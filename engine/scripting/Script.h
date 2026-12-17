@@ -40,6 +40,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+#include <unordered_set>
 
 namespace fm {
 
@@ -52,6 +53,7 @@ enum class TokenType {
     Number,       // 10, 0, 3.14
     String,       // "player", "level_1"
     Punctuation,  // ( ) , :
+    Operator,     // + - * /
     Newline,
     Eof,
 };
@@ -76,10 +78,10 @@ struct ScriptError {
 
 // Statement types
 struct Stmt {
-    enum class Type { Start, Stop, Create, Set, Get, Run, If };
+    enum class Type { Start, Stop, Create, Set, Get, Run, If, SetVar };
     Type type;
     // Common fields
-    std::string identifier;     // node name, object name, or property
+    std::string identifier;     // node name, object name, property, or var name
     std::vector<std::string> args; // string arguments (node names)
     std::vector<float> numbers;    // numeric arguments
     // If statement: condition identifier + value
@@ -87,8 +89,25 @@ struct Stmt {
     float conditionValue = 0.0f;
     std::unique_ptr<Stmt> thenBody;
     std::unique_ptr<Stmt> elseBody;
+    // SetVar statement: variable name + assignment expression
+    std::string varName;
+    std::unique_ptr<struct Expr> expr;
 
     Stmt(Type t) : type(t) {}
+};
+
+// Expression: a number, a variable reference, or a binary operation.
+struct Expr {
+    enum class Kind { Number, Variable, Binary };
+    Kind kind;
+    float number = 0.0f;          // for Kind::Number
+    std::string variable;         // for Kind::Variable
+    char op = '+';                // for Kind::Binary: + - * /
+    std::unique_ptr<Expr> left;   // for Kind::Binary
+    std::unique_ptr<Expr> right;  // for Kind::Binary
+
+    Expr() = default;
+    explicit Expr(Kind k) : kind(k) {}
 };
 
 struct Script {
@@ -175,6 +194,11 @@ private:
     std::unique_ptr<Stmt> parseSimple();
     std::vector<std::string> parseStringArgs();
     std::vector<float> parseNumbers();
+
+    // Expression parsing (precedence: * / then + -)
+    std::unique_ptr<Expr> parseExpression();
+    std::unique_ptr<Expr> parseTerm();
+    std::unique_ptr<Expr> parseFactor();
 };
 
 // ============================================================================
@@ -192,6 +216,7 @@ private:
 
     void genStmt(const Stmt& stmt, std::string& out);
     std::string genVec3(const std::vector<float>& nums) const;
+    std::string genExpr(const Expr& expr) const;
 };
 
 // ============================================================================
@@ -306,6 +331,14 @@ inline std::vector<Token> Lexer::tokenize() {
         // Punctuation
         if (c == '(' || c == ')' || c == ',' || c == ':') {
             tokens.push_back(Token(TokenType::Punctuation, std::string(1, c),
+                                   line_, col_));
+            advance();
+            continue;
+        }
+
+        // Operators: + - * /
+        if (c == '+' || c == '-' || c == '*' || c == '/') {
+            tokens.push_back(Token(TokenType::Operator, std::string(1, c),
                                    line_, col_));
             advance();
             continue;
@@ -433,11 +466,24 @@ inline std::unique_ptr<Stmt> Parser::parseSimple() {
         return stmt;
     }
     if (acceptKeyword("set")) {
-        // set <property> <number> [number] [number]
-        auto stmt = std::make_unique<Stmt>(Stmt::Type::Set);
+        // set <identifier> <value...>
         if (peek().type != TokenType::Identifier) return nullptr;
-        stmt->identifier = advance().text;
-        stmt->numbers = parseNumbers();
+        std::string id = advance().text;
+
+        // Node property set: set position/velocity/rotation/scale <nums>
+        if (id == "position" || id == "velocity" ||
+            id == "rotation" || id == "scale") {
+            auto stmt = std::make_unique<Stmt>(Stmt::Type::Set);
+            stmt->identifier = id;
+            stmt->numbers = parseNumbers();
+            return stmt;
+        }
+
+        // Variable assignment: set <varname> <expression>
+        auto stmt = std::make_unique<Stmt>(Stmt::Type::SetVar);
+        stmt->varName = id;
+        stmt->expr = parseExpression();
+        if (!stmt->expr) return nullptr;
         return stmt;
     }
 
@@ -450,6 +496,63 @@ inline std::vector<float> Parser::parseNumbers() {
         nums.push_back(std::stof(advance().text));
     }
     return nums;
+}
+
+// Expression parsing with precedence: * / bind tighter than + -
+// parseExpression  -> handles + and -
+// parseTerm        -> handles * and /
+// parseFactor      -> number or variable
+
+inline std::unique_ptr<Expr> Parser::parseFactor() {
+    if (peek().type == TokenType::Number) {
+        auto e = std::make_unique<Expr>(Expr::Kind::Number);
+        e->number = std::stof(advance().text);
+        return e;
+    }
+    if (peek().type == TokenType::Identifier) {
+        auto e = std::make_unique<Expr>(Expr::Kind::Variable);
+        e->variable = advance().text;
+        return e;
+    }
+    return nullptr;
+}
+
+inline std::unique_ptr<Expr> Parser::parseTerm() {
+    auto left = parseFactor();
+    if (!left) return nullptr;
+
+    while (peek().type == TokenType::Operator &&
+           (peek().text == "*" || peek().text == "/")) {
+        char op = peek().text[0];
+        advance();
+        auto right = parseFactor();
+        if (!right) return nullptr;
+        auto bin = std::make_unique<Expr>(Expr::Kind::Binary);
+        bin->op = op;
+        bin->left = std::move(left);
+        bin->right = std::move(right);
+        left = std::move(bin);
+    }
+    return left;
+}
+
+inline std::unique_ptr<Expr> Parser::parseExpression() {
+    auto left = parseTerm();
+    if (!left) return nullptr;
+
+    while (peek().type == TokenType::Operator &&
+           (peek().text == "+" || peek().text == "-")) {
+        char op = peek().text[0];
+        advance();
+        auto right = parseTerm();
+        if (!right) return nullptr;
+        auto bin = std::make_unique<Expr>(Expr::Kind::Binary);
+        bin->op = op;
+        bin->left = std::move(left);
+        bin->right = std::move(right);
+        left = std::move(bin);
+    }
+    return left;
 }
 
 inline std::string CodeGen::genVec3(const std::vector<float>& nums) const {
@@ -473,6 +576,28 @@ inline std::string CodeGen::genVec3(const std::vector<float>& nums) const {
         return "fm::Vec3(" + fmt(nums[0]) + ", 0, 0)";
     }
     return "fm::Vec3(0, 0, 0)";
+}
+
+inline std::string CodeGen::genExpr(const Expr& expr) const {
+    switch (expr.kind) {
+    case Expr::Kind::Number: {
+        auto fmt = [](float v) {
+            std::string s = std::to_string(v);
+            if (s.find('.') != std::string::npos) {
+                while (!s.empty() && s.back() == '0') s.pop_back();
+                if (!s.empty() && s.back() == '.') s.pop_back();
+            }
+            return s;
+        };
+        return fmt(expr.number);
+    }
+    case Expr::Kind::Variable:
+        return expr.variable;
+    case Expr::Kind::Binary:
+        return "(" + genExpr(*expr.left) + " " + expr.op + " " +
+               genExpr(*expr.right) + ")";
+    }
+    return "0";
 }
 
 inline void CodeGen::genStmt(const Stmt& stmt, std::string& out) {
@@ -526,6 +651,10 @@ inline void CodeGen::genStmt(const Stmt& stmt, std::string& out) {
         }
         break;
     }
+    case Stmt::Type::SetVar: {
+        out += "    " + stmt.varName + " = " + genExpr(*stmt.expr) + ";\n";
+        break;
+    }
     case Stmt::Type::If: {
         auto fmtF = [](float v) {
             std::string s = std::to_string(v);
@@ -562,11 +691,27 @@ inline std::string CodeGen::generate() {
     out += "int main() {\n";
     out += "    fm::GameScene scene;\n";
     out += "    FMEngine engine;\n";
-    // Declare variables used in if-conditions.
-    for (const auto& stmt : script_.statements) {
-        if (stmt->type == Stmt::Type::If && !stmt->conditionVar.empty()) {
-            out += "    float " + stmt->conditionVar + " = 0.0f;\n";
+    // Declare all variables (SetVar + if-condition variables) up front.
+    // Recurse into if-bodies so nested assignments get declarations too.
+    std::unordered_set<std::string> declared;
+    auto collectVars = [&](const Stmt& stmt, auto&& self) -> void {
+        if (stmt.type == Stmt::Type::SetVar && !stmt.varName.empty()) {
+            if (declared.find(stmt.varName) == declared.end()) {
+                declared.insert(stmt.varName);
+                out += "    float " + stmt.varName + " = 0.0f;\n";
+            }
         }
+        if (stmt.type == Stmt::Type::If && !stmt.conditionVar.empty()) {
+            if (declared.find(stmt.conditionVar) == declared.end()) {
+                declared.insert(stmt.conditionVar);
+                out += "    float " + stmt.conditionVar + " = 0.0f;\n";
+            }
+            if (stmt.thenBody) self(*stmt.thenBody, self);
+            if (stmt.elseBody) self(*stmt.elseBody, self);
+        }
+    };
+    for (const auto& stmt : script_.statements) {
+        collectVars(*stmt, collectVars);
     }
     out += "    engine.setFixedUpdateCallback([&](double dt) {\n";
     out += "        scene.fixedUpdate(static_cast<float>(dt));\n";
