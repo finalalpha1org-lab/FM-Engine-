@@ -105,6 +105,96 @@ int main(){
         CHECK(comp.cppSource().find("fm::Vec3(1, 2, 0)") != std::string::npos,
               "script: 2-number vec");
     }
+    // 11. Variable assignment: set x 10
+    { fm::ScriptCompiler comp;
+      std::string src = "set x 10\n";
+      CHECK(comp.compile(src), "script: var: set x 10 compiles");
+      CHECK(comp.cppSource().find("float x = 0.0f;") != std::string::npos,
+            "script: var: x declared");
+      CHECK(comp.cppSource().find("x = 10;") != std::string::npos,
+            "script: var: x assigned 10"); }
+
+    // 12. Variable with math expression: set y x + 5
+    { fm::ScriptCompiler comp;
+      std::string src = "set x 10\nset y x + 5\n";
+      CHECK(comp.compile(src), "script: var: set y x + 5 compiles");
+      CHECK(comp.cppSource().find("float x = 0.0f;") != std::string::npos,
+            "script: var: x declared");
+      CHECK(comp.cppSource().find("float y = 0.0f;") != std::string::npos,
+            "script: var: y declared");
+      CHECK(comp.cppSource().find("y = (x + 5);") != std::string::npos,
+            "script: var: y = x + 5"); }
+
+    // 13. Multi-operator expression: set z x * 2 - 3
+    { fm::ScriptCompiler comp;
+      std::string src = "set x 10\nset z x * 2 - 3\n";
+      CHECK(comp.compile(src), "script: var: multi-op compiles");
+      CHECK(comp.cppSource().find("z = ((x * 2) - 3);") != std::string::npos,
+            "script: var: z = (x*2) - 3"); }
+
+    // 14. Division
+    { fm::ScriptCompiler comp;
+      std::string src = "set a 10\nset b a / 2\n";
+      CHECK(comp.compile(src), "script: var: division compiles");
+      CHECK(comp.cppSource().find("b = (a / 2);") != std::string::npos,
+            "script: var: b = a / 2"); }
+
+    // 15. Subtraction
+    { fm::ScriptCompiler comp;
+      std::string src = "set a 10\nset b a - 3\n";
+      CHECK(comp.compile(src), "script: var: subtraction compiles");
+      CHECK(comp.cppSource().find("b = (a - 3);") != std::string::npos,
+            "script: var: b = a - 3"); }
+
+    // 16. Variable used in if condition
+    { fm::ScriptCompiler comp;
+      std::string src =
+          "set health 50\n"
+          "if health 100\n"
+          "then\n"
+          "set x 1\n"
+          "end\n";
+      CHECK(comp.compile(src), "script: var: if with var compiles");
+      CHECK(comp.cppSource().find("float health = 0.0f;") != std::string::npos,
+            "script: var: health declared once (not duplicated)");
+      // Count declarations — should be exactly 1
+      int count = 0;
+      auto pos = comp.cppSource().find("float health = 0.0f;");
+      while (pos != std::string::npos) { ++count; pos = comp.cppSource().find("float health = 0.0f;", pos + 1); }
+      CHECK(count == 1, "script: var: health declared exactly once");
+    }
+
+    // 17. Generated C++ with variables compiles (vars + node create + vec3 set)
+    { fm::ScriptCompiler comp;
+      std::string src =
+          "set x 10\n"
+          "set y x + 5\n"
+          "create node \"n\"\n"
+          "set position 1 2 3\n"
+          "if x 10\n"
+          "then\n"
+          "set z 99\n"
+          "end\n";
+      CHECK(comp.compile(src), "script: var: mixed script compiles");
+      std::ofstream out("/tmp/generated_var.cpp");
+      out << comp.cppSource();
+      out.close();
+      int rc = system("g++ -std=c++17 -I engine -I engine/core /tmp/generated_var.cpp -o /tmp/generated_var 2>/tmp/gen_var_err.txt");
+      CHECK(rc == 0, "script: var: generated C++ compiles"); }
+
+    // 18. Syntax error: missing expression after set
+    { fm::ScriptCompiler comp;
+      std::string src = "set x\n";
+      CHECK(!comp.compile(src), "script: var: syntax error on missing expr"); }
+
+    // 19. Expression with parentheses-free chain: x + 5 * 2 (precedence)
+    { fm::ScriptCompiler comp;
+      std::string src = "set x 10\nset y x + 5 * 2\n";
+      CHECK(comp.compile(src), "script: var: precedence compiles");
+      // * binds tighter, so: (x + (5 * 2))
+      CHECK(comp.cppSource().find("y = (x + (5 * 2));") != std::string::npos,
+            "script: var: * before + precedence"); }
+
     std::printf("\n%d passed, %d failed\n", gPass, gFail);
     return gFail==0?0:1;
 }
