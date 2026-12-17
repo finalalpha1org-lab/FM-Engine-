@@ -41,11 +41,12 @@ namespace fm {
 // ============================================================================
 // Pin types
 // ============================================================================
-enum class PinType { Float, Vec3, Bool, String, None };
+enum class PinType { Float, Int, Vec3, Bool, String, None };
 
 inline const char* pinTypeName(PinType t) {
     switch (t) {
     case PinType::Float:  return "float";
+    case PinType::Int:    return "int";
     case PinType::Vec3:   return "vec3";
     case PinType::Bool:   return "bool";
     case PinType::String: return "string";
@@ -64,6 +65,7 @@ struct FlowPin {
     // Runtime value (only meaningful for outputs after execution, or for
     // inputs that are unconnected — which hold a default).
     float floatValue = 0.0f;
+    int intValue = 0;
     Vec3 vec3Value{0, 0, 0};
     bool boolValue = false;
     std::string stringValue;
@@ -184,10 +186,37 @@ private:
 // ============================================================================
 // FlowContext — execution context (provides access to the GameScene)
 // ============================================================================
+// Blackboard: typed variable storage shared across the graph.
+struct FlowBlackboard {
+    std::unordered_map<std::string, float> floats;
+    std::unordered_map<std::string, int> ints;
+    std::unordered_map<std::string, bool> bools;
+    std::unordered_map<std::string, std::string> strings;
+    std::unordered_map<std::string, Vec3> vec3s;
+
+    void setFloat(const std::string& k, float v) { floats[k] = v; }
+    void setInt(const std::string& k, int v) { ints[k] = v; }
+    void setBool(const std::string& k, bool v) { bools[k] = v; }
+    void setString(const std::string& k, const std::string& v) { strings[k] = v; }
+    void setVec3(const std::string& k, Vec3 v) { vec3s[k] = v; }
+
+    float getFloat(const std::string& k) const { auto it = floats.find(k); return it != floats.end() ? it->second : 0.0f; }
+    int getInt(const std::string& k) const { auto it = ints.find(k); return it != ints.end() ? it->second : 0; }
+    bool getBool(const std::string& k) const { auto it = bools.find(k); return it != bools.end() ? it->second : false; }
+    std::string getString(const std::string& k) const { auto it = strings.find(k); return it != strings.end() ? it->second : ""; }
+    Vec3 getVec3(const std::string& k) const { auto it = vec3s.find(k); return it != vec3s.end() ? it->second : Vec3(0,0,0); }
+};
+
 class FlowContext {
 public:
     // The GameScene the graph operates on. May be null (dry-run).
     class GameScene* scene = nullptr;
+
+    // Blackboard for graph variables (shared across nodes).
+    FlowBlackboard blackboard;
+
+    // Array storage: name -> vector of floats.
+    std::unordered_map<std::string, std::vector<float>> arrays;
 };
 
 // ============================================================================
@@ -201,6 +230,9 @@ public:
 
     // Detect cycles in the graph (without executing).
     bool hasCycle(const FlowGraph& graph);
+
+    // Reset stateful nodes (Sequence, DoOnce, FlipFlop, Loop, Delay).
+    void reset(FlowGraph& graph);
 
 private:
     // Kahn's algorithm for topological sort. Returns ordered node indices,
@@ -417,6 +449,460 @@ public:
 };
 
 // ============================================================================
+// Blackboard (Graph Variables) nodes
+// ============================================================================
+
+// Set Variable: writes a typed value to the blackboard.
+// Inputs: "name" (string), "value" (typed).
+class SetVariableNode : public FlowNode {
+public:
+    SetVariableNode() {
+        type = "SetVariable";
+        label = "Set Variable";
+        inputs.push_back({"name", PinType::String});
+        inputs.push_back({"value", PinType::Float});
+        outputs.push_back({"name", PinType::String});
+    }
+    void execute(FlowContext& ctx) override {
+        outputs[0].stringValue = inputs[0].stringValue;
+        ctx.blackboard.setFloat(inputs[0].stringValue, inputs[1].floatValue);
+    }
+};
+
+// Get Variable: reads a float from the blackboard.
+class GetVariableNode : public FlowNode {
+public:
+    GetVariableNode() {
+        type = "GetVariable";
+        label = "Get Variable";
+        inputs.push_back({"name", PinType::String});
+        outputs.push_back({"value", PinType::Float});
+    }
+    void execute(FlowContext& ctx) override {
+        outputs[0].floatValue = ctx.blackboard.getFloat(inputs[0].stringValue);
+    }
+};
+
+// Set Bool Variable
+class SetBoolNode : public FlowNode {
+public:
+    SetBoolNode() {
+        type = "SetBool";
+        label = "Set Bool";
+        inputs.push_back({"name", PinType::String});
+        inputs.push_back({"value", PinType::Bool});
+        outputs.push_back({"name", PinType::String});
+    }
+    void execute(FlowContext& ctx) override {
+        outputs[0].stringValue = inputs[0].stringValue;
+        ctx.blackboard.setBool(inputs[0].stringValue, inputs[1].boolValue);
+    }
+};
+
+// Get Bool Variable
+class GetBoolNode : public FlowNode {
+public:
+    GetBoolNode() {
+        type = "GetBool";
+        label = "Get Bool";
+        inputs.push_back({"name", PinType::String});
+        outputs.push_back({"value", PinType::Bool});
+    }
+    void execute(FlowContext& ctx) override {
+        outputs[0].boolValue = ctx.blackboard.getBool(inputs[0].stringValue);
+    }
+};
+
+// Set String Variable
+class SetStringNode : public FlowNode {
+public:
+    SetStringNode() {
+        type = "SetString";
+        label = "Set String";
+        inputs.push_back({"name", PinType::String});
+        inputs.push_back({"value", PinType::String});
+        outputs.push_back({"name", PinType::String});
+    }
+    void execute(FlowContext& ctx) override {
+        outputs[0].stringValue = inputs[0].stringValue;
+        ctx.blackboard.setString(inputs[0].stringValue, inputs[1].stringValue);
+    }
+};
+
+// Get String Variable
+class GetStringNode : public FlowNode {
+public:
+    GetStringNode() {
+        type = "GetString";
+        label = "Get String";
+        inputs.push_back({"name", PinType::String});
+        outputs.push_back({"value", PinType::String});
+    }
+    void execute(FlowContext& ctx) override {
+        outputs[0].stringValue = ctx.blackboard.getString(inputs[0].stringValue);
+    }
+};
+
+// Set Vec3 Variable
+class SetVec3Node : public FlowNode {
+public:
+    SetVec3Node() {
+        type = "SetVec3";
+        label = "Set Vec3";
+        inputs.push_back({"name", PinType::String});
+        inputs.push_back({"value", PinType::Vec3});
+        outputs.push_back({"name", PinType::String});
+    }
+    void execute(FlowContext& ctx) override {
+        outputs[0].stringValue = inputs[0].stringValue;
+        ctx.blackboard.setVec3(inputs[0].stringValue, inputs[1].vec3Value);
+    }
+};
+
+// Get Vec3 Variable
+class GetVec3Node : public FlowNode {
+public:
+    GetVec3Node() {
+        type = "GetVec3";
+        label = "Get Vec3";
+        inputs.push_back({"name", PinType::String});
+        outputs.push_back({"value", PinType::Vec3});
+    }
+    void execute(FlowContext& ctx) override {
+        outputs[0].vec3Value = ctx.blackboard.getVec3(inputs[0].stringValue);
+    }
+};
+
+// ============================================================================
+// Comparison & Logic nodes
+// ============================================================================
+
+// Compare: a <op> b → bool. op: == != < <= > >=
+class CompareNode : public FlowNode {
+public:
+    CompareNode() {
+        type = "Compare";
+        label = "Compare";
+        inputs.push_back({"a", PinType::Float});
+        inputs.push_back({"b", PinType::Float});
+        inputs.push_back({"op", PinType::String});
+        outputs.push_back({"result", PinType::Bool});
+    }
+    void execute(FlowContext&) override {
+        float a = inputs[0].floatValue;
+        float b = inputs[1].floatValue;
+        std::string op = inputs[2].stringValue;
+        bool r;
+        if (op == "==")      r = (a == b);
+        else if (op == "!=") r = (a != b);
+        else if (op == "<")  r = (a < b);
+        else if (op == "<=") r = (a <= b);
+        else if (op == ">")  r = (a > b);
+        else if (op == ">=") r = (a >= b);
+        else r = false;
+        outputs[0].boolValue = r;
+    }
+};
+
+// And: a && b → bool
+class AndNode : public FlowNode {
+public:
+    AndNode() {
+        type = "And";
+        label = "And";
+        inputs.push_back({"a", PinType::Bool});
+        inputs.push_back({"b", PinType::Bool});
+        outputs.push_back({"result", PinType::Bool});
+    }
+    void execute(FlowContext&) override {
+        outputs[0].boolValue = inputs[0].boolValue && inputs[1].boolValue;
+    }
+};
+
+// Or: a || b → bool
+class OrNode : public FlowNode {
+public:
+    OrNode() {
+        type = "Or";
+        label = "Or";
+        inputs.push_back({"a", PinType::Bool});
+        inputs.push_back({"b", PinType::Bool});
+        outputs.push_back({"result", PinType::Bool});
+    }
+    void execute(FlowContext&) override {
+        outputs[0].boolValue = inputs[0].boolValue || inputs[1].boolValue;
+    }
+};
+
+// Not: !a → bool
+class NotNode : public FlowNode {
+public:
+    NotNode() {
+        type = "Not";
+        label = "Not";
+        inputs.push_back({"a", PinType::Bool});
+        outputs.push_back({"result", PinType::Bool});
+    }
+    void execute(FlowContext&) override {
+        outputs[0].boolValue = !inputs[0].boolValue;
+    }
+};
+
+// ============================================================================
+// Flow control nodes
+// ============================================================================
+
+// Sequence: triggers each output in order (0, 1, 2...) per execution.
+// Maintains an internal index that advances on each execute.
+class SequenceNode : public FlowNode {
+public:
+    SequenceNode() {
+        type = "Sequence";
+        label = "Sequence";
+        inputs.push_back({"trigger", PinType::Bool});
+        outputs.push_back({"0", PinType::Bool});
+        outputs.push_back({"1", PinType::Bool});
+        outputs.push_back({"2", PinType::Bool});
+        index_ = 0;
+    }
+    void execute(FlowContext&) override {
+        for (auto& out : outputs) out.boolValue = false;
+        if (inputs[0].boolValue && index_ < static_cast<int>(outputs.size())) {
+            outputs[index_].boolValue = true;
+            index_++;
+        }
+    }
+    void reset() { index_ = 0; }
+private:
+    int index_ = 0;
+};
+
+// DoOnce: triggers output only once, then blocks until reset.
+class DoOnceNode : public FlowNode {
+public:
+    DoOnceNode() {
+        type = "DoOnce";
+        label = "DoOnce";
+        inputs.push_back({"trigger", PinType::Bool});
+        inputs.push_back({"reset", PinType::Bool});
+        outputs.push_back({"execute", PinType::Bool});
+        done_ = false;
+    }
+    void execute(FlowContext&) override {
+        if (inputs[1].boolValue) { done_ = false; outputs[0].boolValue = false; return; }
+        if (!done_ && inputs[0].boolValue) {
+            outputs[0].boolValue = true;
+            done_ = true;
+        } else {
+            outputs[0].boolValue = false;
+        }
+    }
+    void reset() { done_ = false; }
+private:
+    bool done_ = false;
+};
+
+// FlipFlop: toggles output on each trigger.
+class FlipFlopNode : public FlowNode {
+public:
+    FlipFlopNode() {
+        type = "FlipFlop";
+        label = "FlipFlop";
+        inputs.push_back({"trigger", PinType::Bool});
+        outputs.push_back({"output", PinType::Bool});
+        state_ = false;
+    }
+    void execute(FlowContext&) override {
+        if (inputs[0].boolValue) {
+            state_ = !state_;
+        }
+        outputs[0].boolValue = state_;
+    }
+    void reset() { state_ = false; }
+private:
+    bool state_ = false;
+};
+
+// Loop: repeats body N times. Has a "count" output for iteration tracking.
+class LoopNode : public FlowNode {
+public:
+    LoopNode() {
+        type = "Loop";
+        label = "Loop";
+        inputs.push_back({"iterations", PinType::Int});
+        inputs.push_back({"trigger", PinType::Bool});
+        outputs.push_back({"iteration", PinType::Int});
+        outputs.push_back({"done", PinType::Bool});
+        current_ = 0;
+    }
+    void execute(FlowContext&) override {
+        if (inputs[1].boolValue) {
+            current_ = 0;
+        }
+        int iters = inputs[0].intValue;
+        outputs[0].intValue = current_;
+        outputs[1].boolValue = (current_ >= iters);
+        if (current_ < iters) ++current_;
+    }
+    void reset() { current_ = 0; }
+private:
+    int current_ = 0;
+};
+
+// Delay: outputs the input after "duration" seconds.
+// Uses a simple accumulator — fires when accumulated time >= duration.
+class DelayNode : public FlowNode {
+public:
+    DelayNode() {
+        type = "Delay";
+        label = "Delay";
+        inputs.push_back({"trigger", PinType::Bool});
+        inputs.push_back({"duration", PinType::Float});
+        inputs.push_back({"time", PinType::Float});
+        outputs.push_back({"trigger", PinType::Bool});
+        accum_ = 0.0f;
+        active_ = false;
+    }
+    void execute(FlowContext&) override {
+        if (inputs[0].boolValue) {
+            accum_ = 0.0f;
+            active_ = true;
+        }
+        if (active_) {
+            accum_ += inputs[2].floatValue;
+            if (accum_ >= inputs[1].floatValue) {
+                outputs[0].boolValue = true;
+                active_ = false;
+                accum_ = 0.0f;
+            } else {
+                outputs[0].boolValue = false;
+            }
+        } else {
+            outputs[0].boolValue = false;
+        }
+    }
+    void reset() { accum_ = 0.0f; active_ = false; }
+private:
+    float accum_ = 0.0f;
+    bool active_ = false;
+};
+
+// ============================================================================
+// Debug / Print node
+// ============================================================================
+
+// Print: logs a value/message to stdout.
+class PrintNode : public FlowNode {
+public:
+    PrintNode() {
+        type = "Print";
+        label = "Print";
+        inputs.push_back({"message", PinType::String});
+        inputs.push_back({"value", PinType::Float});
+    }
+    void execute(FlowContext&) override {
+        std::string msg = inputs[0].stringValue;
+        if (!msg.empty()) {
+            std::printf("[FM Flow] %s\n", msg.c_str());
+        }
+        std::printf("[FM Flow] value: %f\n", inputs[1].floatValue);
+    }
+};
+
+// ============================================================================
+// Array / List nodes
+// ============================================================================
+
+// Create Array: creates an empty array by name.
+class CreateArrayNode : public FlowNode {
+public:
+    CreateArrayNode() {
+        type = "CreateArray";
+        label = "Create Array";
+        inputs.push_back({"name", PinType::String});
+    }
+    void execute(FlowContext& ctx) override {
+        std::string name = inputs[0].stringValue;
+        if (name.empty()) name = "array";
+        ctx.arrays[name] = std::vector<float>();
+    }
+};
+
+// Push to Array: appends a value to an array.
+class PushArrayNode : public FlowNode {
+public:
+    PushArrayNode() {
+        type = "PushArray";
+        label = "Push Array";
+        inputs.push_back({"name", PinType::String});
+        inputs.push_back({"value", PinType::Float});
+    }
+    void execute(FlowContext& ctx) override {
+        std::string name = inputs[0].stringValue;
+        if (name.empty()) name = "array";
+        ctx.arrays[name].push_back(inputs[1].floatValue);
+    }
+};
+
+// Get Array Element: reads element at index.
+class GetArrayNode : public FlowNode {
+public:
+    GetArrayNode() {
+        type = "GetArray";
+        label = "Get Array Element";
+        inputs.push_back({"name", PinType::String});
+        inputs.push_back({"index", PinType::Int});
+        outputs.push_back({"value", PinType::Float});
+    }
+    void execute(FlowContext& ctx) override {
+        std::string name = inputs[0].stringValue;
+        int idx = inputs[1].intValue;
+        auto it = ctx.arrays.find(name);
+        if (it != ctx.arrays.end() && idx >= 0 && idx < static_cast<int>(it->second.size())) {
+            outputs[0].floatValue = it->second[static_cast<std::size_t>(idx)];
+        } else {
+            outputs[0].floatValue = 0.0f;
+        }
+    }
+};
+
+// Set Array Element: writes element at index.
+class SetArrayNode : public FlowNode {
+public:
+    SetArrayNode() {
+        type = "SetArray";
+        label = "Set Array Element";
+        inputs.push_back({"name", PinType::String});
+        inputs.push_back({"index", PinType::Int});
+        inputs.push_back({"value", PinType::Float});
+    }
+    void execute(FlowContext& ctx) override {
+        std::string name = inputs[0].stringValue;
+        int idx = inputs[1].intValue;
+        auto it = ctx.arrays.find(name);
+        if (it != ctx.arrays.end() && idx >= 0 && idx < static_cast<int>(it->second.size())) {
+            it->second[static_cast<std::size_t>(idx)] = inputs[2].floatValue;
+        }
+    }
+};
+
+// Array Length: returns the size of an array.
+class ArrayLengthNode : public FlowNode {
+public:
+    ArrayLengthNode() {
+        type = "ArrayLength";
+        label = "Array Length";
+        inputs.push_back({"name", PinType::String});
+        outputs.push_back({"length", PinType::Int});
+    }
+    void execute(FlowContext& ctx) override {
+        std::string name = inputs[0].stringValue;
+        auto it = ctx.arrays.find(name);
+        outputs[0].intValue = (it != ctx.arrays.end()) ? static_cast<int>(it->second.size()) : 0;
+    }
+};
+
+// ============================================================================
 // Implementation
 // ============================================================================
 
@@ -453,6 +939,18 @@ inline std::vector<int> FlowExecutor::topologicalSort(const FlowGraph& graph) {
 
 inline bool FlowExecutor::hasCycle(const FlowGraph& graph) {
     return topologicalSort(graph).size() != static_cast<std::size_t>(graph.nodeCount());
+}
+
+inline void FlowExecutor::reset(FlowGraph& graph) {
+    for (int i = 0; i < graph.nodeCount(); ++i) {
+        FlowNode* n = graph.node(i);
+        if (!n) continue;
+        if (n->type == "Sequence")   static_cast<SequenceNode*>(n)->reset();
+        if (n->type == "DoOnce")     static_cast<DoOnceNode*>(n)->reset();
+        if (n->type == "FlipFlop")   static_cast<FlipFlopNode*>(n)->reset();
+        if (n->type == "Loop")       static_cast<LoopNode*>(n)->reset();
+        if (n->type == "Delay")      static_cast<DelayNode*>(n)->reset();
+    }
 }
 
 inline bool FlowExecutor::execute(FlowGraph& graph, FlowContext& ctx) {
@@ -504,6 +1002,7 @@ inline bool FlowExecutor::execute(FlowGraph& graph, FlowContext& ctx) {
                                   ? &n->inputs[w.targetPin] : nullptr;
                 if (out && in && out->type == in->type) {
                     in->floatValue = out->floatValue;
+                    in->intValue = out->intValue;
                     in->vec3Value = out->vec3Value;
                     in->boolValue = out->boolValue;
                     in->stringValue = out->stringValue;
@@ -600,6 +1099,29 @@ inline bool FlowGraph::deserialize(const std::string& jsonText) {
         else if (t == "LengthVector")    node = std::make_unique<LengthVectorNode>();
         else if (t == "Branch")          node = std::make_unique<BranchNode>();
         else if (t == "Gate")           node = std::make_unique<GateNode>();
+        else if (t == "SetVariable")     node = std::make_unique<SetVariableNode>();
+        else if (t == "GetVariable")     node = std::make_unique<GetVariableNode>();
+        else if (t == "SetBool")         node = std::make_unique<SetBoolNode>();
+        else if (t == "GetBool")         node = std::make_unique<GetBoolNode>();
+        else if (t == "SetString")       node = std::make_unique<SetStringNode>();
+        else if (t == "GetString")       node = std::make_unique<GetStringNode>();
+        else if (t == "SetVec3")         node = std::make_unique<SetVec3Node>();
+        else if (t == "GetVec3")         node = std::make_unique<GetVec3Node>();
+        else if (t == "Compare")         node = std::make_unique<CompareNode>();
+        else if (t == "And")             node = std::make_unique<AndNode>();
+        else if (t == "Or")              node = std::make_unique<OrNode>();
+        else if (t == "Not")             node = std::make_unique<NotNode>();
+        else if (t == "Sequence")        node = std::make_unique<SequenceNode>();
+        else if (t == "DoOnce")          node = std::make_unique<DoOnceNode>();
+        else if (t == "FlipFlop")        node = std::make_unique<FlipFlopNode>();
+        else if (t == "Loop")            node = std::make_unique<LoopNode>();
+        else if (t == "Delay")           node = std::make_unique<DelayNode>();
+        else if (t == "Print")           node = std::make_unique<PrintNode>();
+        else if (t == "CreateArray")     node = std::make_unique<CreateArrayNode>();
+        else if (t == "PushArray")       node = std::make_unique<PushArrayNode>();
+        else if (t == "GetArray")        node = std::make_unique<GetArrayNode>();
+        else if (t == "SetArray")        node = std::make_unique<SetArrayNode>();
+        else if (t == "ArrayLength")     node = std::make_unique<ArrayLengthNode>();
         else {
             auto fallback = std::make_unique<NullNode>();
             fallback->type = t;
@@ -617,6 +1139,7 @@ inline bool FlowGraph::deserialize(const std::string& jsonText) {
                 if (auto* pt = pj.find("type")) {
                     std::string ts = pt->asString();
                     if (ts == "float") p.type = PinType::Float;
+                    else if (ts == "int") p.type = PinType::Int;
                     else if (ts == "vec3") p.type = PinType::Vec3;
                     else if (ts == "bool") p.type = PinType::Bool;
                     else if (ts == "string") p.type = PinType::String;
