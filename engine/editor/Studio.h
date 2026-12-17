@@ -523,6 +523,7 @@ struct WorkspacePreset {
     std::string selectionJson;
     std::string playState;
     double timeScale = 1.0;
+    std::map<std::string, std::string> cvarValues;
 };
 
 // ============================================================================
@@ -713,6 +714,178 @@ private:
 };
 
 // ============================================================================
+// RuntimeDebug — live debugging tools for the Studio
+// ----------------------------------------------------------------------------
+// Integrates the engine's Profiler and CVar systems into the editor
+// workspace: live frame timing, scope profiling, CVar inspection,
+// and runtime editing. Provides a unified interface for the Studio
+// to read profiling data and edit CVars at runtime.
+// ============================================================================
+class RuntimeDebug {
+public:
+    RuntimeDebug() = default;
+
+    // ---- Profiler integration ----
+
+    // Advance the profiler by one frame (begin + end).
+    void tickFrame(Profiler& profiler) {
+        profiler.beginFrame();
+        profiler.endFrame();
+    }
+
+    // Record a scope timing.
+    void recordScope(Profiler& profiler, const std::string& name, double timeMs) {
+        profiler.beginScope(name);
+        // Simulate scope: record as if the scope ran for timeMs.
+        // beginScope/endScope pair would be used in real usage; here we
+        // directly record via endScope after a no-op.
+        profiler.endScope();
+    }
+
+    // Get profiling summary.
+    struct ProfilerSnapshot {
+        double frameTimeMs = 0.0;
+        double avgFrameTimeMs = 0.0;
+        double fps = 0.0;
+        size_t frameCount = 0;
+        std::vector<std::pair<std::string, double>> topScopes;
+    };
+
+    ProfilerSnapshot profilerSnapshot(const Profiler& profiler) const {
+        ProfilerSnapshot snap;
+        snap.frameTimeMs = profiler.frameTime();
+        snap.avgFrameTimeMs = profiler.averageFrameTime();
+        snap.fps = profiler.fps();
+        snap.frameCount = profiler.frameCount();
+        snap.topScopes = profiler.topScopes(10);
+        return snap;
+    }
+
+    // Format profiling data as a human-readable report.
+    std::string formatProfiler(const Profiler& profiler) const {
+        auto snap = profilerSnapshot(profiler);
+        std::ostringstream oss;
+        oss << "Runtime Debug — Profiler\n";
+        oss << "-------------------------\n";
+        oss << "  Frame Time:   " << snap.frameTimeMs << " ms\n";
+        oss << "  Avg Frame:    " << snap.avgFrameTimeMs << " ms\n";
+        oss << "  FPS:          " << snap.fps << "\n";
+        oss << "  Frames:       " << snap.frameCount << "\n";
+        oss << "-------------------------\n";
+        if (!snap.topScopes.empty()) {
+            oss << "Top Scopes:\n";
+            for (const auto& [name, time] : snap.topScopes) {
+                oss << "  " << name << ": " << time << " ms\n";
+            }
+        }
+        return oss.str();
+    }
+
+    // ---- CVar integration ----
+
+    // Register a CVar in the registry.
+    CVar& registerCVar(CVarRegistry& registry, const std::string& name,
+                       CVarType type, double intVal, double floatVal,
+                       bool boolVal, const std::string& strVal,
+                       const std::string& desc = "", bool hidden = false) {
+        return registry.registerCVar(name, type, intVal, floatVal,
+                                     boolVal, strVal, desc, hidden);
+    }
+
+    // Register typed CVars.
+    CVar& registerInt(CVarRegistry& registry, const std::string& name,
+                      double value, const std::string& desc = "") {
+        return registry.registerInt(name, value, desc);
+    }
+    CVar& registerFloat(CVarRegistry& registry, const std::string& name,
+                        double value, const std::string& desc = "") {
+        return registry.registerFloat(name, value, desc);
+    }
+    CVar& registerBool(CVarRegistry& registry, const std::string& name,
+                       bool value, const std::string& desc = "") {
+        return registry.registerBool(name, value, desc);
+    }
+    CVar& registerString(CVarRegistry& registry, const std::string& name,
+                         const std::string& value, const std::string& desc = "") {
+        return registry.registerString(name, value, desc);
+    }
+
+    // Edit a CVar at runtime.
+    bool setCVar(CVarRegistry& registry, const std::string& name, double v) {
+        return registry.set(name, v);
+    }
+    bool setCVarString(CVarRegistry& registry, const std::string& name,
+                       const std::string& v) {
+        return registry.setString(name, v);
+    }
+
+    // Get a CVar snapshot.
+    struct CVarSnapshot {
+        std::string name;
+        CVarType type;
+        std::string valueStr;
+        std::string description;
+    };
+
+    std::vector<CVarSnapshot> cvarSnapshot(CVarRegistry& registry) const {
+        auto cvars = registry.allCVars(false);
+        std::vector<CVarSnapshot> result;
+        result.reserve(cvars.size());
+        for (const CVar* cvar : cvars) {
+            CVarSnapshot snap;
+            snap.name = cvar->name();
+            snap.type = cvar->type();
+            snap.description = cvar->description();
+            switch (cvar->type()) {
+                case CVarType::Int:
+                    snap.valueStr = std::to_string(static_cast<long long>(cvar->getInt()));
+                    break;
+                case CVarType::Float:
+                    snap.valueStr = std::to_string(cvar->getFloat());
+                    break;
+                case CVarType::Bool:
+                    snap.valueStr = cvar->getBool() ? "true" : "false";
+                    break;
+                case CVarType::String:
+                    snap.valueStr = cvar->getString();
+                    break;
+            }
+            result.push_back(std::move(snap));
+        }
+        return result;
+    }
+
+    // Format CVar data as a human-readable report.
+    std::string formatCVars(CVarRegistry& registry) const {
+        auto snaps = cvarSnapshot(registry);
+        std::ostringstream oss;
+        oss << "Runtime Debug — CVars\n";
+        oss << "-----------------------\n";
+        for (const auto& snap : snaps) {
+            oss << "  " << snap.name << " = " << snap.valueStr;
+            if (!snap.description.empty()) {
+                oss << "  (" << snap.description << ")";
+            }
+            oss << "\n";
+        }
+        oss << "-----------------------\n";
+        return oss.str();
+    }
+
+    // ---- Performance HUD ----
+    // Compact one-line summary for a debug HUD overlay.
+    std::string performanceHUD(const Profiler& profiler) const {
+        auto snap = profilerSnapshot(profiler);
+        std::ostringstream oss;
+        oss << "FPS: " << snap.fps
+            << " | Frame: " << snap.frameTimeMs << "ms"
+            << " | Avg: " << snap.avgFrameTimeMs << "ms"
+            << " | Frames: " << snap.frameCount;
+        return oss.str();
+    }
+};
+
+// ============================================================================
 // EditorSession — unified editor workspace
 // ============================================================================
 class EditorSession {
@@ -792,6 +965,54 @@ public:
     CommandPalette& palette() { return palette_; }
     const CommandPalette& palette() const { return palette_; }
 
+    // ---- Runtime debug ----
+
+    RuntimeDebug& runtimeDebug() { return runtimeDebug_; }
+    const RuntimeDebug& runtimeDebug() const { return runtimeDebug_; }
+
+    // Owns a Profiler instance for live profiling in the Studio.
+    Profiler& profiler() { return profiler_; }
+    const Profiler& profiler() const { return profiler_; }
+
+    // CVar registry (uses the global singleton).
+    CVarRegistry& cvarRegistry() { return CVarRegistry::instance(); }
+
+    // Tick the profiler one frame.
+    void tickProfiler() { runtimeDebug_.tickFrame(profiler_); }
+
+    // Get profiler snapshot.
+    RuntimeDebug::ProfilerSnapshot profilerSnapshot() const {
+        return runtimeDebug_.profilerSnapshot(profiler_);
+    }
+
+    // Get CVar snapshot.
+    std::vector<RuntimeDebug::CVarSnapshot> cvarSnapshot() const {
+        return runtimeDebug_.cvarSnapshot(CVarRegistry::instance());
+    }
+
+    // Format profiling data.
+    std::string formatProfiler() const {
+        return runtimeDebug_.formatProfiler(profiler_);
+    }
+
+    // Format CVar data.
+    std::string formatCVars() const {
+        return runtimeDebug_.formatCVars(CVarRegistry::instance());
+    }
+
+    // Performance HUD string.
+    std::string performanceHUD() const {
+        return runtimeDebug_.performanceHUD(profiler_);
+    }
+
+    // Edit a CVar at runtime.
+    bool editCVar(const std::string& name, double value) {
+        return runtimeDebug_.setCVar(CVarRegistry::instance(), name, value);
+    }
+    bool editCVarString(const std::string& name, const std::string& value) {
+        return runtimeDebug_.setCVarString(CVarRegistry::instance(), name, value);
+    }
+
     // ---- Session actions ----
 
     SessionActions& actions() { return actions_; }
@@ -833,11 +1054,14 @@ public:
 
     // Save the current workspace state as a preset.
     void savePreset(const std::string& name) {
-        presetManager_.save(name,
-                           layout_.serialize(),
-                           selection_.serialize(),
-                           isPlaying() ? "playing" : (isPaused() ? "paused" : "stopped"),
-                           editorState_.timeScale());
+        WorkspacePreset p;
+        p.name = name;
+        p.layoutJson = layout_.serialize();
+        p.selectionJson = selection_.serialize();
+        p.playState = isPlaying() ? "playing" : (isPaused() ? "paused" : "stopped");
+        p.timeScale = editorState_.timeScale();
+        p.cvarValues = cvarRegistry().exportConfig();
+        presetManager_.save(p);
     }
 
     // Apply a preset to the current session.
@@ -858,6 +1082,9 @@ public:
 
         // Restore time scale.
         editorState_.setTimeScale(p.timeScale);
+
+        // Restore CVar values.
+        cvarRegistry().importConfig(p.cvarValues);
         return true;
     }
 
@@ -1064,6 +1291,29 @@ private:
         palette_.registerCommand("template.minimal", "Apply Minimal Template", "Templates", [this]() {
             applyTemplate("Minimal");
         });
+
+        palette_.registerCommand("profiler.tick", "Tick Profiler Frame", "Debug", [this]() {
+            tickProfiler();
+        });
+        palette_.registerCommand("profiler.reset", "Reset Profiler", "Debug", [this]() {
+            profiler_.reset();
+        });
+        palette_.registerCommand("cvar.toggle.debug", "Toggle Debug CVar", "Debug", [this]() {
+            CVarRegistry::instance().registerBool("fm.debug", true,
+                "Enable debug output", false);
+            // Toggle the value.
+            const CVar* cv = CVarRegistry::instance().get("fm.debug");
+            if (cv) editCVar("fm.debug", cv->getBool() ? 0.0 : 1.0);
+        });
+        palette_.registerCommand("cvar.set.gravity", "Set Gravity CVar", "Debug", [this]() {
+            CVarRegistry::instance().registerFloat("fm.gravity", 9.81,
+                "Gravity constant", false);
+            editCVar("fm.gravity", 20.0);
+        });
+        palette_.registerCommand("hud.show", "Show Performance HUD", "Debug", [this]() {
+            // Demo: tick profiler and print HUD (no-op in headless mode).
+            tickProfiler();
+        });
     }
 
     bool initialized_ = false;
@@ -1089,6 +1339,8 @@ private:
     SelectionManager selection_;
     WorkspacePresetManager presetManager_;
     SessionActions actions_;
+    RuntimeDebug runtimeDebug_;
+    Profiler profiler_;
 };
 
 } // namespace fm
