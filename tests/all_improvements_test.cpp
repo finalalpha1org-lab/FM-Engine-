@@ -30,13 +30,14 @@ int main() {
 
     // === Core: CVar ===
     { fm::CVarRegistry& reg = fm::CVarRegistry::instance();
-      auto& cv = reg.getOrCreate("test_var", 42.0);
-      CHECK(cv.get() == 42.0, "core: cvar default value");
-      cv.set(99.0);
-      CHECK(cv.get() == 99.0, "core: cvar set/get");
-      CHECK(reg.get("test_var") == 99.0, "core: cvar registry get");
+      reg.registerFloat("test_var", 42.0);
+      auto* cv = reg.get("test_var");
+      CHECK(cv && cv->getFloat() == 42.0, "core: cvar default value");
+      reg.set("test_var", 99.0);
+      CHECK(reg.getValue("test_var") == 99.0, "core: cvar set/get");
+      CHECK(reg.getValue("test_var") == 99.0, "core: cvar registry get");
       reg.set("test_var", 1.0);
-      CHECK(reg.get("test_var") == 1.0, "core: cvar registry set"); }
+      CHECK(reg.getValue("test_var") == 1.0, "core: cvar registry set"); }
 
     // === Core: EngineLoop alpha + clamping ===
     { fm::EngineLoop loop;
