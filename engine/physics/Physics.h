@@ -338,6 +338,10 @@ struct RigidBody {
     void wake() {
         sleeping = false;
         sleepTimer = 0;
+        // Clear stale forces accumulated while sleeping — they would
+        // cause a sudden jump or explosion on the first awake frame.
+        force = fm::Vec3(0, 0, 0);
+        torque = fm::Vec3(0, 0, 0);
     }
 };
 
@@ -1195,7 +1199,19 @@ public:
     void removeBody(uint32_t id) {
         auto it = std::find_if(bodies_.begin(), bodies_.end(),
                                [id](const RigidBody& b) { return b.id == id; });
-        if (it != bodies_.end()) bodies_.erase(it);
+        if (it == bodies_.end()) return;
+        bodies_.erase(it);
+        // Remove all manifold cache entries involving this body — stale
+        // manifolds would otherwise apply warm-start impulses to ghost
+        // bodies, corrupting the solver state.
+        std::vector<uint64_t> stale;
+        for (const auto& [key, _] : manifolds_) {
+            if (pairKey(id, id) == key) continue;
+            uint32_t a = static_cast<uint32_t>(key & 0xFFFFFFFF);
+            uint32_t b = static_cast<uint32_t>(key >> 32);
+            if (a == id || b == id) stale.push_back(key);
+        }
+        for (uint64_t key : stale) manifolds_.erase(key);
     }
 
     RigidBody* body(uint32_t id) {
