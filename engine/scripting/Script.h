@@ -78,7 +78,8 @@ struct ScriptError {
 
 // Statement types
 struct Stmt {
-    enum class Type { Start, Stop, Create, Set, Get, Run, If, SetVar };
+    enum class Type { Start, Stop, Create, Set, Get, Run, If, SetVar,
+                      Repeat, While, Return };
     Type type;
     // Common fields
     std::string identifier;     // node name, object name, property, or var name
@@ -92,25 +93,42 @@ struct Stmt {
     // SetVar statement: variable name + assignment expression
     std::string varName;
     std::unique_ptr<struct Expr> expr;
+    // Repeat loop: repeat count + body statement
+    int repeatCount = 0;
+    std::unique_ptr<Stmt> repeatBody;
+    // While loop: condition expression + body statement
+    std::unique_ptr<struct Expr> whileCond;
+    std::unique_ptr<Stmt> whileBody;
+    // Return statement: optional expression
+    std::unique_ptr<struct Expr> returnExpr;
 
     Stmt(Type t) : type(t) {}
 };
 
 // Expression: a number, a variable reference, or a binary operation.
 struct Expr {
-    enum class Kind { Number, Variable, Binary };
+    enum class Kind { Number, Variable, Binary, Call };
     Kind kind;
     float number = 0.0f;          // for Kind::Number
     std::string variable;         // for Kind::Variable
     char op = '+';                // for Kind::Binary: + - * /
     std::unique_ptr<Expr> left;   // for Kind::Binary
     std::unique_ptr<Expr> right;  // for Kind::Binary
+    std::string callName;               // for Kind::Call
+    std::vector<std::unique_ptr<Expr>> callArgs;  // for Kind::Call
 
     Expr() = default;
     explicit Expr(Kind k) : kind(k) {}
 };
 
+struct FuncDef {
+    std::string name;
+    std::vector<std::string> params;
+    std::vector<std::unique_ptr<Stmt>> body;
+};
+
 struct Script {
+    std::vector<std::unique_ptr<FuncDef>> functions;
     std::vector<std::unique_ptr<Stmt>> statements;
     std::vector<ScriptError> errors;
 };
@@ -191,9 +209,12 @@ private:
 
     std::unique_ptr<Stmt> parseStatement();
     std::unique_ptr<Stmt> parseIf();
+    std::unique_ptr<Stmt> parseLoop();
+    std::unique_ptr<FuncDef> parseFuncDef();
     std::unique_ptr<Stmt> parseSimple();
     std::vector<std::string> parseStringArgs();
     std::vector<float> parseNumbers();
+    std::vector<std::string> parseParams();
 
     // Expression parsing (precedence: * / then + -)
     std::unique_ptr<Expr> parseExpression();
@@ -215,6 +236,7 @@ private:
     std::string currentVar_;  // most recently created/got node variable
 
     void genStmt(const Stmt& stmt, std::string& out);
+    void genFunc(const FuncDef& func, std::string& out);
     std::string genVec3(const std::vector<float>& nums) const;
     std::string genExpr(const Expr& expr) const;
 };
@@ -255,7 +277,8 @@ private:
 inline std::vector<Token> Lexer::tokenize() {
     static const std::vector<std::string> keywords = {
         "start", "stop", "create", "set", "get", "run",
-        "if", "then", "else", "end"
+        "if", "then", "else", "end",
+        "repeat", "while", "func", "return"
     };
     std::vector<Token> tokens;
 
@@ -336,8 +359,9 @@ inline std::vector<Token> Lexer::tokenize() {
             continue;
         }
 
-        // Operators: + - * /
-        if (c == '+' || c == '-' || c == '*' || c == '/') {
+        // Operators: + - * / < >
+        if (c == '+' || c == '-' || c == '*' || c == '/' ||
+            c == '<' || c == '>') {
             tokens.push_back(Token(TokenType::Operator, std::string(1, c),
                                    line_, col_));
             advance();
@@ -362,6 +386,20 @@ inline Script Parser::parse() {
         while (match(TokenType::Newline)) {}
         if (atEnd()) break;
 
+        // Function definition at top level
+        if (checkKeyword("func")) {
+            auto func = parseFuncDef();
+            if (!func) {
+                script.errors.push_back({peek().line, "expected function definition"});
+                while (!atEnd() && peek().type != TokenType::Newline &&
+                       peek().type != TokenType::Eof) advance();
+                continue;
+            }
+            script.functions.push_back(std::move(func));
+            match(TokenType::Newline);
+            continue;
+        }
+
         auto stmt = parseStatement();
         if (!stmt) {
             script.errors.push_back({peek().line, "expected statement, got " + peek().text});
@@ -380,6 +418,7 @@ inline Script Parser::parse() {
 
 inline std::unique_ptr<Stmt> Parser::parseStatement() {
     if (checkKeyword("if")) return parseIf();
+    if (checkKeyword("repeat") || checkKeyword("while")) return parseLoop();
     return parseSimple();
 }
 
@@ -418,6 +457,102 @@ inline std::unique_ptr<Stmt> Parser::parseIf() {
     while (match(TokenType::Newline)) {}
     acceptKeyword("end");
     return stmt;
+}
+
+inline std::unique_ptr<Stmt> Parser::parseLoop() {
+    if (acceptKeyword("repeat")) {
+        // repeat <count> <body> end
+        auto stmt = std::make_unique<Stmt>(Stmt::Type::Repeat);
+        if (peek().type != TokenType::Number) return nullptr;
+        stmt->repeatCount = static_cast<int>(std::stof(advance().text));
+        while (match(TokenType::Newline)) {}
+        stmt->repeatBody = parseStatement();
+        if (!stmt->repeatBody) return nullptr;
+        while (match(TokenType::Newline)) {}
+        acceptKeyword("end");
+        return stmt;
+    }
+
+    if (acceptKeyword("while")) {
+        // while <var> <op> <value> <body> end
+        auto stmt = std::make_unique<Stmt>(Stmt::Type::While);
+        if (peek().type != TokenType::Identifier) return nullptr;
+        std::string var = advance().text;
+        if (peek().type != TokenType::Operator ||
+            (peek().text != "<" && peek().text != ">")) return nullptr;
+        std::string op = advance().text;
+        if (peek().type != TokenType::Number) return nullptr;
+        float val = std::stof(advance().text);
+
+        // Build a binary expression for the condition
+        auto left = std::make_unique<Expr>(Expr::Kind::Variable);
+        left->variable = var;
+        auto right = std::make_unique<Expr>(Expr::Kind::Number);
+        right->number = val;
+        auto cond = std::make_unique<Expr>(Expr::Kind::Binary);
+        cond->op = op[0];
+        cond->left = std::move(left);
+        cond->right = std::move(right);
+        stmt->whileCond = std::move(cond);
+
+        while (match(TokenType::Newline)) {}
+        stmt->whileBody = parseStatement();
+        if (!stmt->whileBody) return nullptr;
+        while (match(TokenType::Newline)) {}
+        acceptKeyword("end");
+        return stmt;
+    }
+
+    return nullptr;
+}
+
+inline std::vector<std::string> Parser::parseParams() {
+    // Parse: ( a, b, c )  →  returns ["a", "b", "c"]
+    std::vector<std::string> params;
+    if (peek().type != TokenType::Punctuation || peek().text != "(") return params;
+    advance(); // skip "("
+    if (peek().type == TokenType::Punctuation && peek().text == ")") {
+        advance(); // empty param list
+        return params;
+    }
+    while (true) {
+        if (peek().type != TokenType::Identifier) return params;
+        params.push_back(advance().text);
+        if (peek().type == TokenType::Punctuation && peek().text == ",") {
+            advance();
+            continue;
+        }
+        break;
+    }
+    if (peek().type != TokenType::Punctuation || peek().text != ")") return params;
+    advance(); // skip ")"
+    return params;
+}
+
+inline std::unique_ptr<FuncDef> Parser::parseFuncDef() {
+    acceptKeyword("func");
+    auto func = std::make_unique<FuncDef>();
+    if (peek().type != TokenType::Identifier) return nullptr;
+    func->name = advance().text;
+    func->params = parseParams();
+    while (match(TokenType::Newline)) {}
+
+    // Parse body statements until "end"
+    while (!atEnd() && !checkKeyword("end")) {
+        if (match(TokenType::Newline)) continue;
+        if (atEnd()) break;
+
+        auto stmt = parseStatement();
+        if (!stmt) {
+            while (!atEnd() && peek().type != TokenType::Newline &&
+                   peek().type != TokenType::Eof && !checkKeyword("end")) advance();
+            continue;
+        }
+        func->body.push_back(std::move(stmt));
+        match(TokenType::Newline);
+    }
+    acceptKeyword("end");
+    return func;
 }
 
 inline std::unique_ptr<Stmt> Parser::parseSimple() {
@@ -465,6 +600,12 @@ inline std::unique_ptr<Stmt> Parser::parseSimple() {
         }
         return stmt;
     }
+    if (acceptKeyword("return")) {
+        // return <expr>
+        auto stmt = std::make_unique<Stmt>(Stmt::Type::Return);
+        stmt->returnExpr = parseExpression();
+        return stmt;
+    }
     if (acceptKeyword("set")) {
         // set <identifier> <value...>
         if (peek().type != TokenType::Identifier) return nullptr;
@@ -510,6 +651,30 @@ inline std::unique_ptr<Expr> Parser::parseFactor() {
         return e;
     }
     if (peek().type == TokenType::Identifier) {
+        // Check for function call: name ( ... )
+        if (peek(1).type == TokenType::Punctuation && peek(1).text == "(") {
+            auto e = std::make_unique<Expr>(Expr::Kind::Call);
+            e->callName = advance().text;
+            advance(); // skip "("
+            // Parse argument expressions
+            if (peek().type != TokenType::Punctuation || peek().text != ")") {
+                while (true) {
+                    auto arg = parseExpression();
+                    if (!arg) return nullptr;
+                    e->callArgs.push_back(std::move(arg));
+                    if (peek().type == TokenType::Punctuation && peek().text == ",") {
+                        advance();
+                        continue;
+                    }
+                    break;
+                }
+            }
+            if (peek().type != TokenType::Punctuation || peek().text != ")") {
+                return nullptr;
+            }
+            advance(); // skip ")"
+            return e;
+        }
         auto e = std::make_unique<Expr>(Expr::Kind::Variable);
         e->variable = advance().text;
         return e;
@@ -596,6 +761,14 @@ inline std::string CodeGen::genExpr(const Expr& expr) const {
     case Expr::Kind::Binary:
         return "(" + genExpr(*expr.left) + " " + expr.op + " " +
                genExpr(*expr.right) + ")";
+    case Expr::Kind::Call: {
+        std::string args;
+        for (std::size_t i = 0; i < expr.callArgs.size(); ++i) {
+            if (i > 0) args += ", ";
+            args += genExpr(*expr.callArgs[i]);
+        }
+        return expr.callName + "(" + args + ")";
+    }
     }
     return "0";
 }
@@ -655,6 +828,27 @@ inline void CodeGen::genStmt(const Stmt& stmt, std::string& out) {
         out += "    " + stmt.varName + " = " + genExpr(*stmt.expr) + ";\n";
         break;
     }
+    case Stmt::Type::Repeat: {
+        out += "    for (int _i = 0; _i < " + std::to_string(stmt.repeatCount) +
+               "; ++_i)\n    {\n";
+        if (stmt.repeatBody) genStmt(*stmt.repeatBody, out);
+        out += "    }\n";
+        break;
+    }
+    case Stmt::Type::While: {
+        out += "    while (" + genExpr(*stmt.whileCond) + ")\n    {\n";
+        if (stmt.whileBody) genStmt(*stmt.whileBody, out);
+        out += "    }\n";
+        break;
+    }
+    case Stmt::Type::Return: {
+        if (stmt.returnExpr) {
+            out += "    return " + genExpr(*stmt.returnExpr) + ";\n";
+        } else {
+            out += "    return 0;\n";
+        }
+        break;
+    }
     case Stmt::Type::If: {
         auto fmtF = [](float v) {
             std::string s = std::to_string(v);
@@ -679,6 +873,19 @@ inline void CodeGen::genStmt(const Stmt& stmt, std::string& out) {
     }
 }
 
+inline void CodeGen::genFunc(const FuncDef& func, std::string& out) {
+    out += "float " + func.name + "(";
+    for (std::size_t i = 0; i < func.params.size(); ++i) {
+        if (i > 0) out += ", ";
+        out += "float " + func.params[i];
+    }
+    out += ")\n{\n";
+    for (const auto& stmt : func.body) {
+        genStmt(*stmt, out);
+    }
+    out += "}\n";
+}
+
 inline std::string CodeGen::generate() {
     std::string out;
     out += "// ============================================================================\n";
@@ -688,6 +895,11 @@ inline std::string CodeGen::generate() {
     out += "#include <core/FMEngine.h>\n";
     out += "#include <cstdio>\n";
     out += "\n";
+    // Emit function definitions before main()
+    for (const auto& func : script_.functions) {
+        genFunc(*func, out);
+    }
+    if (!script_.functions.empty()) out += "\n";
     out += "int main() {\n";
     out += "    fm::GameScene scene;\n";
     out += "    FMEngine engine;\n";
@@ -708,6 +920,12 @@ inline std::string CodeGen::generate() {
             }
             if (stmt.thenBody) self(*stmt.thenBody, self);
             if (stmt.elseBody) self(*stmt.elseBody, self);
+        }
+        if (stmt.type == Stmt::Type::Repeat && stmt.repeatBody) {
+            self(*stmt.repeatBody, self);
+        }
+        if (stmt.type == Stmt::Type::While && stmt.whileBody) {
+            self(*stmt.whileBody, self);
         }
     };
     for (const auto& stmt : script_.statements) {
@@ -768,7 +986,8 @@ inline std::vector<std::string> ScriptCompiler::suggest(const std::string& parti
         // keywords/identifiers.
         static const std::vector<std::string> allKeywords = {
             "start", "stop", "create", "set", "get", "run",
-            "if", "then", "else", "end"
+            "if", "then", "else", "end",
+            "repeat", "while", "func", "return"
         };
         if (last.type == TokenType::Keyword || last.type == TokenType::Identifier) {
             // If typing an identifier, suggest all keywords + common props
@@ -784,7 +1003,8 @@ inline std::vector<std::string> ScriptCompiler::suggest(const std::string& parti
     } else {
         static const std::vector<std::string> allKeywords = {
             "start", "stop", "create", "set", "get", "run",
-            "if", "then", "else", "end"
+            "if", "then", "else", "end",
+            "repeat", "while", "func", "return"
         };
         suggestions.insert(suggestions.end(), allKeywords.begin(), allKeywords.end());
     }

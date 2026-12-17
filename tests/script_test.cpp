@@ -195,6 +195,166 @@ int main(){
       CHECK(comp.cppSource().find("y = (x + (5 * 2));") != std::string::npos,
             "script: var: * before + precedence"); }
 
+    // === Loops ===
+
+    // 20. repeat loop basic
+    { fm::ScriptCompiler comp;
+      std::string src =
+          "set x 0\n"
+          "repeat 5\n"
+          "  set x x + 1\n"
+          "end\n";
+      CHECK(comp.compile(src), "script: loop: repeat 5 compiles");
+      CHECK(comp.cppSource().find("for (int _i = 0; _i < 5; ++_i)") != std::string::npos,
+            "script: loop: repeat generates for loop"); }
+
+    // 21. repeat loop nested in if
+    { fm::ScriptCompiler comp;
+      std::string src =
+          "set x 0\n"
+          "if x 10\n"
+          "then\n"
+          "  repeat 3\n"
+          "    set x x + 1\n"
+          "  end\n"
+          "end\n";
+      CHECK(comp.compile(src), "script: loop: repeat inside if compiles");
+      CHECK(comp.cppSource().find("for (int _i = 0; _i < 3; ++_i)") != std::string::npos,
+            "script: loop: repeat inside if generates for loop"); }
+
+    // 22. while loop
+    { fm::ScriptCompiler comp;
+      std::string src =
+          "set x 0\n"
+          "while x < 10\n"
+          "  set x x + 1\n"
+          "end\n";
+      CHECK(comp.compile(src), "script: loop: while compiles");
+      CHECK(comp.cppSource().find("while ((x < 10))") != std::string::npos,
+            "script: loop: while generates while loop"); }
+
+    // 23. while with > operator
+    { fm::ScriptCompiler comp;
+      std::string src =
+          "set x 20\n"
+          "while x > 5\n"
+          "  set x x - 2\n"
+          "end\n";
+      CHECK(comp.compile(src), "script: loop: while > compiles");
+      CHECK(comp.cppSource().find("while ((x > 5))") != std::string::npos,
+            "script: loop: while > generates while loop"); }
+
+    // 24. repeat variable inside loop body
+    { fm::ScriptCompiler comp;
+      std::string src =
+          "set total 0\n"
+          "repeat 4\n"
+          "  set total total + 2\n"
+          "end\n";
+      CHECK(comp.compile(src), "script: loop: repeat with accumulation compiles");
+      CHECK(comp.cppSource().find("for (int _i = 0; _i < 4; ++_i)") != std::string::npos,
+            "script: loop: repeat 4 generates for loop"); }
+
+    // 25. Syntax error: repeat missing count
+    { fm::ScriptCompiler comp;
+      std::string src = "repeat\n  set x 1\n  end\n";
+      CHECK(!comp.compile(src), "script: loop: syntax error on missing count"); }
+
+    // === Functions ===
+
+    // 26. Function definition with params + return
+    { fm::ScriptCompiler comp;
+      std::string src =
+          "func add(a, b)\n"
+          "  return a + b\n"
+          "end\n";
+      CHECK(comp.compile(src), "script: func: add compiles");
+      CHECK(comp.cppSource().find("float add(float a, float b)") != std::string::npos,
+            "script: func: add signature generated");
+      CHECK(comp.cppSource().find("return (a + b);") != std::string::npos,
+            "script: func: add return generated"); }
+
+    // 27. Function call in set
+    { fm::ScriptCompiler comp;
+      std::string src =
+          "func add(a, b)\n"
+          "  return a + b\n"
+          "end\n"
+          "set result add(3, 4)\n";
+      CHECK(comp.compile(src), "script: func: call in set compiles");
+      CHECK(comp.cppSource().find("result = add(3, 4);") != std::string::npos,
+            "script: func: call generates call expression"); }
+
+    // 28. Function with multiple params
+    { fm::ScriptCompiler comp;
+      std::string src =
+          "func multiply(a, b, c)\n"
+          "  return a * b * c\n"
+          "end\n";
+      CHECK(comp.compile(src), "script: func: multiply 3 params compiles");
+      CHECK(comp.cppSource().find("float multiply(float a, float b, float c)") != std::string::npos,
+            "script: func: multiply signature generated"); }
+
+    // 29. Function with no params
+    { fm::ScriptCompiler comp;
+      std::string src =
+          "func getTen()\n"
+          "  return 10\n"
+          "end\n"
+          "set x getTen()\n";
+      CHECK(comp.compile(src), "script: func: no params compiles");
+      CHECK(comp.cppSource().find("float getTen()") != std::string::npos,
+            "script: func: getTen signature generated"); }
+
+    // 30. Function called inside loop
+    { fm::ScriptCompiler comp;
+      std::string src =
+          "func inc(v)\n"
+          "  return v + 1\n"
+          "end\n"
+          "set x 0\n"
+          "repeat 3\n"
+          "  set x inc(x)\n"
+          "end\n";
+      CHECK(comp.compile(src), "script: func: call inside loop compiles");
+      CHECK(comp.cppSource().find("x = inc(x);") != std::string::npos,
+            "script: func: call inside loop generates call"); }
+
+    // 31. Function with expression in return
+    { fm::ScriptCompiler comp;
+      std::string src =
+          "func square(n)\n"
+          "  return n * n\n"
+          "end\n";
+      CHECK(comp.compile(src), "script: func: expression return compiles");
+      CHECK(comp.cppSource().find("return (n * n);") != std::string::npos,
+            "script: func: square return generated"); }
+
+    // 32. Generated C++ with loops + functions compiles
+    { fm::ScriptCompiler comp;
+      std::string src =
+          "func add(a, b)\n"
+          "  return a + b\n"
+          "end\n"
+          "set x 0\n"
+          "repeat 5\n"
+          "  set x add(x, 1)\n"
+          "end\n"
+          "while x < 20\n"
+          "  set x x + 2\n"
+          "end\n";
+      CHECK(comp.compile(src), "script: func+loop: full script compiles");
+      std::ofstream out("/tmp/generated_loop_func.cpp");
+      out << comp.cppSource();
+      out.close();
+      int rc = system("g++ -std=c++17 -I engine -I engine/core /tmp/generated_loop_func.cpp -o /tmp/generated_loop_func 2>/tmp/gen_lf_err.txt");
+      CHECK(rc == 0, "script: func+loop: generated C++ compiles"); }
+
+    // 33. Syntax error: func missing name
+    { fm::ScriptCompiler comp;
+      std::string src = "func\n  return 1\n  end\n";
+      CHECK(!comp.compile(src), "script: func: syntax error on missing name"); }
+
     std::printf("\n%d passed, %d failed\n", gPass, gFail);
     return gFail==0?0:1;
 }
