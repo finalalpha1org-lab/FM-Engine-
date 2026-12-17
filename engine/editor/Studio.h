@@ -19,6 +19,8 @@
 // ============================================================================
 #pragma once
 
+#include <map>
+
 #include <editor/Editor.h>
 #include <editor/HierarchyEditor.h>
 #include <editor/FlowInspector.h>
@@ -508,6 +510,92 @@ private:
 };
 
 // ============================================================================
+// WorkspacePreset — captured editor state snapshot
+// ----------------------------------------------------------------------------
+// A named snapshot of the editor workspace: panel layout, selection,
+// playback state, and time scale. Presets can be saved, loaded, listed,
+// and deleted independently of the live session.
+// ============================================================================
+struct WorkspacePreset {
+    std::string name;
+    std::string layoutJson;
+    std::string selectionJson;
+    std::string playState;
+    double timeScale = 1.0;
+};
+
+// ============================================================================
+// WorkspacePresetManager — save/load/list/delete presets
+// ----------------------------------------------------------------------------
+// Manages named workspace presets. Each preset captures the full editor
+// workspace state at the moment of saving. Loading a preset restores
+// layout, selection, playback, and time scale.
+// ============================================================================
+class WorkspacePresetManager {
+public:
+    // Save a preset from the current session state.
+    void save(const std::string& name, const std::string& layoutJson,
+              const std::string& selectionJson, const std::string& playState,
+              double timeScale) {
+        WorkspacePreset p;
+        p.name = name;
+        p.layoutJson = layoutJson;
+        p.selectionJson = selectionJson;
+        p.playState = playState;
+        p.timeScale = timeScale;
+        presets_[name] = p;
+    }
+
+    // Save a preset from a captured snapshot struct.
+    void save(const WorkspacePreset& preset) {
+        presets_[preset.name] = preset;
+    }
+
+    // Load a preset by name. Returns the preset data.
+    bool load(const std::string& name, WorkspacePreset& out) const {
+        auto it = presets_.find(name);
+        if (it == presets_.end()) return false;
+        out = it->second;
+        return true;
+    }
+
+    // Check if a preset exists.
+    bool has(const std::string& name) const {
+        return presets_.find(name) != presets_.end();
+    }
+
+    // Delete a preset.
+    bool remove(const std::string& name) {
+        return presets_.erase(name) > 0;
+    }
+
+    // Get all preset names (sorted).
+    std::vector<std::string> list() const {
+        std::vector<std::string> names;
+        for (const auto& [name, _] : presets_) {
+            names.push_back(name);
+        }
+        std::sort(names.begin(), names.end());
+        return names;
+    }
+
+    // Get preset count.
+    int count() const { return static_cast<int>(presets_.size()); }
+
+    // Clear all presets.
+    void clear() { presets_.clear(); }
+
+    // Get a preset by name (non-const reference).
+    WorkspacePreset* get(const std::string& name) {
+        auto it = presets_.find(name);
+        return it != presets_.end() ? &it->second : nullptr;
+    }
+
+private:
+    std::map<std::string, WorkspacePreset> presets_;
+};
+
+// ============================================================================
 // EditorSession — unified editor workspace
 // ============================================================================
 class EditorSession {
@@ -586,6 +674,41 @@ public:
 
     CommandPalette& palette() { return palette_; }
     const CommandPalette& palette() const { return palette_; }
+
+    // ---- Workspace presets ----
+
+    WorkspacePresetManager& presetManager() { return presetManager_; }
+    const WorkspacePresetManager& presetManager() const { return presetManager_; }
+
+    // Save the current workspace state as a preset.
+    void savePreset(const std::string& name) {
+        presetManager_.save(name,
+                           layout_.serialize(),
+                           selection_.serialize(),
+                           isPlaying() ? "playing" : (isPaused() ? "paused" : "stopped"),
+                           editorState_.timeScale());
+    }
+
+    // Apply a preset to the current session.
+    bool applyPreset(const std::string& name) {
+        WorkspacePreset p;
+        if (!presetManager_.load(name, p)) return false;
+
+        // Restore layout.
+        layout_.deserialize(p.layoutJson);
+
+        // Restore selection.
+        selection_.deserialize(p.selectionJson);
+
+        // Restore playback state.
+        if (p.playState == "playing") editorState_.play();
+        else if (p.playState == "paused") editorState_.pause();
+        else editorState_.stop();
+
+        // Restore time scale.
+        editorState_.setTimeScale(p.timeScale);
+        return true;
+    }
 
     // ---- Session serialization ----
 
@@ -758,6 +881,22 @@ private:
                 selection_.selectAsset(0);
             }
         });
+
+        palette_.registerCommand("preset.save", "Save Workspace Preset", "Presets", [this]() {
+            // Demo: save current state as "preset1".
+            savePreset("preset1");
+        });
+        palette_.registerCommand("preset.load", "Load Workspace Preset", "Presets", [this]() {
+            // Demo: load "preset1".
+            applyPreset("preset1");
+        });
+        palette_.registerCommand("preset.list", "List Workspace Presets", "Presets", [this]() {
+            // No-op — presets are in-memory.
+        });
+        palette_.registerCommand("preset.delete", "Delete Workspace Preset", "Presets", [this]() {
+            // Demo: delete "preset1".
+            presetManager_.remove("preset1");
+        });
     }
 
     bool initialized_ = false;
@@ -781,6 +920,7 @@ private:
     PanelLayout layout_;
     CommandPalette palette_;
     SelectionManager selection_;
+    WorkspacePresetManager presetManager_;
 };
 
 } // namespace fm
