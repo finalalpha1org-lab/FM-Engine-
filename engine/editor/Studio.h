@@ -367,6 +367,147 @@ private:
 };
 
 // ============================================================================
+// SelectionManager — active selection & context binding
+// ----------------------------------------------------------------------------
+// Single source of truth for what the user has currently selected in the
+// Studio. Inspectors bind to this to know which entity/flow-node/asset to
+// display, so all panels stay in sync with one selection.
+// ============================================================================
+class SelectionManager {
+public:
+    enum class Type { None, Entity, FlowNode, ScriptVar, Asset };
+    using Callback = std::function<void(Type, Entity, int)>;
+
+    SelectionManager() = default;
+
+    // Set the active selection and notify listeners.
+    void setSelection(Type type, Entity entity, int index) {
+        type_ = type;
+        entity_ = entity;
+        index_ = index;
+        notify();
+    }
+
+    // Select an entity.
+    void selectEntity(Entity entity) { setSelection(Type::Entity, entity, -1); }
+
+    // Select a flow node by its graph-local index.
+    void selectFlowNode(int index) { setSelection(Type::FlowNode, Entity{}, index); }
+
+    // Select a script variable by index.
+    void selectScriptVar(int index) { setSelection(Type::ScriptVar, Entity{}, index); }
+
+    // Select an asset by registry index.
+    void selectAsset(int index) { setSelection(Type::Asset, Entity{}, index); }
+
+    // Clear the selection.
+    void clear() { setSelection(Type::None, Entity{}, -1); }
+
+    // ---- Accessors ----
+    Type type() const { return type_; }
+    Entity entity() const { return entity_; }
+    int index() const { return index_; }
+    bool hasSelection() const { return type_ != Type::None; }
+    bool isEntity() const { return type_ == Type::Entity; }
+    bool isFlowNode() const { return type_ == Type::FlowNode; }
+    bool isScriptVar() const { return type_ == Type::ScriptVar; }
+    bool isAsset() const { return type_ == Type::Asset; }
+
+    // ---- Callback ----
+    void setCallback(Callback cb) { callback_ = std::move(cb); }
+
+    // Serialize selection to JSON-like string.
+    std::string serialize() const {
+        std::ostringstream oss;
+        oss << "{\"type\":\"";
+        switch (type_) {
+            case Type::Entity:   oss << "entity"; break;
+            case Type::FlowNode: oss << "flownode"; break;
+            case Type::ScriptVar: oss << "scriptvar"; break;
+            case Type::Asset:    oss << "asset"; break;
+            case Type::None:     oss << "none"; break;
+        }
+        oss << "\",\"index\":" << index_;
+        if (type_ == Type::Entity) {
+            oss << ",\"entityIndex\":" << entity_.index
+                << ",\"entityGen\":" << entity_.generation;
+        }
+        oss << "}";
+        return oss.str();
+    }
+
+    // Deserialize selection from JSON-like string.
+    bool deserialize(const std::string& text) {
+        auto typePos = text.find("\"type\":\"");
+        if (typePos == std::string::npos) return false;
+        size_t valStart = typePos + 8;  // after the opening quote of the value
+        size_t valEnd = text.find('"', valStart);
+        if (valEnd == std::string::npos) return false;
+        std::string typeStr = text.substr(valStart, valEnd - valStart);
+        Type t = Type::None;
+        if (typeStr == "entity") t = Type::Entity;
+        else if (typeStr == "flownode") t = Type::FlowNode;
+        else if (typeStr == "scriptvar") t = Type::ScriptVar;
+        else if (typeStr == "asset") t = Type::Asset;
+
+        auto idxPos = text.find("\"index\":");
+        int idx = -1;
+        if (idxPos != std::string::npos) {
+            size_t v = idxPos + 8;
+            while (v < text.size() && (text[v] == ' ' || text[v] == '\t')) ++v;
+            size_t vend = v;
+            while (vend < text.size() &&
+                   (std::isdigit(static_cast<unsigned char>(text[vend])) ||
+                    text[vend] == '-')) ++vend;
+            if (vend > v) idx = std::atoi(text.substr(v, vend - v).c_str());
+        }
+
+        type_ = t;
+        if (t == Type::Entity) {
+            // Entity selection — read entityIndex/entityGen from serialized form.
+            uint32_t ei = 0, eg = 0;
+            auto eiPos = text.find("\"entityIndex\":");
+            if (eiPos != std::string::npos) {
+                size_t v = eiPos + 14;
+                while (v < text.size() && (text[v] == ' ' || text[v] == '\t')) ++v;
+                size_t vend = v;
+                while (vend < text.size() &&
+                       (std::isdigit(static_cast<unsigned char>(text[vend])) ||
+                        text[vend] == '-')) ++vend;
+                if (vend > v) ei = static_cast<uint32_t>(std::atoll(text.substr(v, vend - v).c_str()));
+            }
+            auto egPos = text.find("\"entityGen\":");
+            if (egPos != std::string::npos) {
+                size_t v = egPos + 12;
+                while (v < text.size() && (text[v] == ' ' || text[v] == '\t')) ++v;
+                size_t vend = v;
+                while (vend < text.size() &&
+                       (std::isdigit(static_cast<unsigned char>(text[vend])) ||
+                        text[vend] == '-')) ++vend;
+                if (vend > v) eg = static_cast<uint32_t>(std::atoll(text.substr(v, vend - v).c_str()));
+            }
+            entity_ = Entity{ei, eg};
+            index_ = -1;
+        } else {
+            entity_ = Entity{};
+            index_ = idx;
+        }
+        notify();
+        return true;
+    }
+
+private:
+    void notify() {
+        if (callback_) callback_(type_, entity_, index_);
+    }
+
+    Type type_ = Type::None;
+    Entity entity_;
+    int index_ = -1;
+    Callback callback_;
+};
+
+// ============================================================================
 // EditorSession — unified editor workspace
 // ============================================================================
 class EditorSession {
@@ -413,6 +554,15 @@ public:
     AssetInspector& assetInspector() { return *assetInsp_; }
     AssetReferenceTracker& referenceTracker() { return *refTracker_; }
     AssetRegistry& assetRegistry() { return *assetReg_; }
+
+    // ---- Selection ----
+
+    SelectionManager& selection() { return selection_; }
+    const SelectionManager& selection() const { return selection_; }
+
+    // Convenience: select an entity in the scene.
+    void selectEntity(Entity entity) { selection_.selectEntity(entity); }
+    void clearSelection() { selection_.clear(); }
 
     // ---- Playback state ----
 
@@ -469,7 +619,8 @@ public:
         oss << "\"assetCount\":" << snap.assetCount << ",";
         oss << "\"flowNodeCount\":" << snap.flowNodeCount << ",";
         oss << "\"flowWireCount\":" << snap.flowWireCount << ",";
-        oss << "\"layout\":" << snap.layout;
+        oss << "\"layout\":" << snap.layout << ",";
+        oss << "\"selection\":" << selection_.serialize();
         oss << "}";
         return oss.str();
     }
@@ -522,6 +673,27 @@ public:
                 }
             }
         }
+
+        // Parse selection.
+        auto selPos = text.find("\"selection\":");
+        if (selPos != std::string::npos) {
+            size_t s = selPos + 12;
+            while (s < text.size() && (text[s] == ' ' || text[s] == '\t')) ++s;
+            if (text[s] == '{') {
+                int depth = 0;
+                size_t e = s;
+                for (; e < text.size(); ++e) {
+                    if (text[e] == '{') ++depth;
+                    else if (text[e] == '}') {
+                        --depth;
+                        if (depth == 0) break;
+                    }
+                }
+                if (e < text.size()) {
+                    selection_.deserialize(text.substr(s, e - s + 1));
+                }
+            }
+        }
         return true;
     }
 
@@ -566,6 +738,26 @@ private:
         palette_.registerCommand("assets.save", "Save Asset Registry", "Assets", [this]() {
             // No-op — registry is in-memory.
         });
+
+        palette_.registerCommand("selection.clear", "Clear Selection", "Selection", [this]() {
+            selection_.clear();
+        });
+        palette_.registerCommand("selection.entity", "Select Entity", "Selection", [this]() {
+            // Select the first entity in the scene (demo action).
+            if (scene_ && scene_->entityCount() > 0) {
+                bool found = false;
+                Entity first{};
+                scene_->forEachEntity([&](Entity e, const Transform&) {
+                    if (!found) { found = true; first = e; }
+                });
+                if (found) selection_.selectEntity(first);
+            }
+        });
+        palette_.registerCommand("selection.asset", "Select First Asset", "Selection", [this]() {
+            if (assetReg_ && assetReg_->count() > 0) {
+                selection_.selectAsset(0);
+            }
+        });
     }
 
     bool initialized_ = false;
@@ -588,6 +780,7 @@ private:
     EditorState editorState_;
     PanelLayout layout_;
     CommandPalette palette_;
+    SelectionManager selection_;
 };
 
 } // namespace fm
