@@ -313,6 +313,110 @@ public:
 };
 
 // ============================================================================
+// Vector Math nodes
+// ============================================================================
+
+// Add Vector: vec3 + vec3 = vec3
+class AddVectorNode : public FlowNode {
+public:
+    AddVectorNode() {
+        type = "AddVector";
+        label = "Add Vector";
+        inputs.push_back({"a", PinType::Vec3});
+        inputs.push_back({"b", PinType::Vec3});
+        outputs.push_back({"result", PinType::Vec3});
+    }
+    void execute(FlowContext&) override {
+        outputs[0].vec3Value = inputs[0].vec3Value + inputs[1].vec3Value;
+    }
+};
+
+// Subtract Vector: vec3 - vec3 = vec3
+class SubtractVectorNode : public FlowNode {
+public:
+    SubtractVectorNode() {
+        type = "SubtractVector";
+        label = "Subtract Vector";
+        inputs.push_back({"a", PinType::Vec3});
+        inputs.push_back({"b", PinType::Vec3});
+        outputs.push_back({"result", PinType::Vec3});
+    }
+    void execute(FlowContext&) override {
+        outputs[0].vec3Value = inputs[0].vec3Value - inputs[1].vec3Value;
+    }
+};
+
+// Multiply Vector (scale): vec3 * float = vec3
+class MultiplyVectorNode : public FlowNode {
+public:
+    MultiplyVectorNode() {
+        type = "MultiplyVector";
+        label = "Multiply Vector";
+        inputs.push_back({"vec", PinType::Vec3});
+        inputs.push_back({"scale", PinType::Float});
+        outputs.push_back({"result", PinType::Vec3});
+    }
+    void execute(FlowContext&) override {
+        outputs[0].vec3Value = inputs[0].vec3Value * inputs[1].floatValue;
+    }
+};
+
+// Vector Length: length(vec3) = float
+class LengthVectorNode : public FlowNode {
+public:
+    LengthVectorNode() {
+        type = "LengthVector";
+        label = "Vector Length";
+        inputs.push_back({"vec", PinType::Vec3});
+        outputs.push_back({"result", PinType::Float});
+    }
+    void execute(FlowContext&) override {
+        outputs[0].floatValue = inputs[0].vec3Value.length();
+    }
+};
+
+// ============================================================================
+// Branch / Conditional execution nodes
+// ============================================================================
+
+// Branch: condition (bool) → true/false control outputs
+// Evaluates the condition and sets true/false output flags.
+class BranchNode : public FlowNode {
+public:
+    BranchNode() {
+        type = "Branch";
+        label = "Branch";
+        inputs.push_back({"condition", PinType::Bool});
+        outputs.push_back({"true", PinType::Bool});
+        outputs.push_back({"false", PinType::Bool});
+    }
+    void execute(FlowContext&) override {
+        bool cond = inputs[0].boolValue;
+        outputs[0].boolValue = cond;
+        outputs[1].boolValue = !cond;
+    }
+};
+
+// Gate: enable (bool) — when false, downstream execution is skipped.
+// The gate node has a "execute" control output (None type) that is only
+// active when the enable input is true. Downstream nodes wired to this
+// output are skipped when the gate is closed (enable = false).
+class GateNode : public FlowNode {
+public:
+    GateNode() {
+        type = "Gate";
+        label = "Gate";
+        inputs.push_back({"enable", PinType::Bool});
+        outputs.push_back({"execute", PinType::None});
+    }
+    void execute(FlowContext&) override {
+        // The output value is just a marker — the executor checks the
+        // gate's enable input to decide whether to skip downstream nodes.
+        outputs[0].boolValue = inputs[0].boolValue;
+    }
+};
+
+// ============================================================================
 // Implementation
 // ============================================================================
 
@@ -356,16 +460,44 @@ inline bool FlowExecutor::execute(FlowGraph& graph, FlowContext& ctx) {
     if (order.size() != static_cast<std::size_t>(graph.nodeCount()))
         return false; // cycle
 
+    // Track which nodes are "gated" (skipped) by a closed Gate node.
+    // A node is skipped if any of its input wires come from a Gate output
+    // whose enable input is false.
+    std::vector<bool> skipped(graph.nodeCount(), false);
+
     // Execute nodes in topological order.
     for (int idx : order) {
         FlowNode* n = graph.node(idx);
         if (!n) continue;
+
+        // Check if this node is gated by a closed gate.
+        bool isGated = false;
+        for (const auto& w : graph.wires()) {
+            if (w.targetNode == idx) {
+                FlowNode* src = graph.node(w.sourceNode);
+                if (!src) continue;
+                // If the source is a Gate node, check its enable input.
+                if (src->type == "Gate") {
+                    if (!src->inputs[0].boolValue) {
+                        isGated = true;
+                        break;
+                    }
+                }
+            }
+        }
+        if (isGated) {
+            skipped[idx] = true;
+            continue; // skip this node
+        }
+
         // Propagate wire values: copy source output values to target input
         // values before executing the target node.
         for (const auto& w : graph.wires()) {
             if (w.targetNode == idx) {
                 FlowNode* src = graph.node(w.sourceNode);
                 if (!src) continue;
+                // Skip propagation from gated source nodes.
+                if (skipped[w.sourceNode]) continue;
                 FlowPin* out = (w.sourcePin < static_cast<int>(src->outputs.size()))
                                    ? &src->outputs[w.sourcePin] : nullptr;
                 FlowPin* in = (w.targetPin < static_cast<int>(n->inputs.size()))
@@ -462,6 +594,12 @@ inline bool FlowGraph::deserialize(const std::string& jsonText) {
         else if (t == "Add")          node = std::make_unique<AddNode>();
         else if (t == "Multiply")     node = std::make_unique<MultiplyNode>();
         else if (t == "If")          node = std::make_unique<IfNode>();
+        else if (t == "AddVector")       node = std::make_unique<AddVectorNode>();
+        else if (t == "SubtractVector")  node = std::make_unique<SubtractVectorNode>();
+        else if (t == "MultiplyVector")  node = std::make_unique<MultiplyVectorNode>();
+        else if (t == "LengthVector")    node = std::make_unique<LengthVectorNode>();
+        else if (t == "Branch")          node = std::make_unique<BranchNode>();
+        else if (t == "Gate")           node = std::make_unique<GateNode>();
         else {
             auto fallback = std::make_unique<NullNode>();
             fallback->type = t;
