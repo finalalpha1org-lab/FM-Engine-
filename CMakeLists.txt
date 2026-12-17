@@ -1,0 +1,90 @@
+cmake_minimum_required(VERSION 3.16)
+
+# FM Engine — root build skeleton.
+# Builds the engine core (header-first for now) and a small
+# demo/smoke-test app that exercises the engine body.
+project(FMEngine LANGUAGES CXX)
+
+# ---- Global compiler settings --------------------------------------------
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+# Default to a Release build when the user does not pick one.
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+
+# ---- Engine core (header-first library) ----------------------------------
+# Exposes engine/core to anything that links against it.
+# Later modules (platform, ecs, physics, rhi) plug in here as real libraries.
+add_library(FMEngineCore INTERFACE)
+target_include_directories(FMEngineCore INTERFACE
+    ${CMAKE_CURRENT_SOURCE_DIR}/engine
+    ${CMAKE_CURRENT_SOURCE_DIR}/engine/core
+    ${CMAKE_CURRENT_SOURCE_DIR}/engine/platform
+    ${CMAKE_CURRENT_SOURCE_DIR}/engine/ecs
+    ${CMAKE_CURRENT_SOURCE_DIR}/engine/physics
+    ${CMAKE_CURRENT_SOURCE_DIR}/engine/audio
+    ${CMAKE_CURRENT_SOURCE_DIR}/engine/rhi
+    ${CMAKE_CURRENT_SOURCE_DIR}/engine/rhi/webgpu
+    ${CMAKE_CURRENT_SOURCE_DIR}/engine/scripting
+    ${CMAKE_CURRENT_SOURCE_DIR}/shared
+    ${CMAKE_CURRENT_SOURCE_DIR}/third_party/webgpu-headers
+)
+
+# ---- WebGPU backend (RHI implementation) --------------------------------
+# Compiles the RHI backend against the WebGPU C headers. Link this
+# library into apps/tests that use the WebGPU backend; the abstract RHI
+# stays dependency-free on its own.
+add_library(FMEngineWebGPU STATIC
+    engine/rhi/webgpu/WebGPUBackend.cpp
+)
+target_link_libraries(FMEngineWebGPU PUBLIC FMEngineCore)
+
+# ---- Demo / smoke-test application --------------------------------------
+add_executable(fm_engine_demo main.cpp)
+target_link_libraries(fm_engine_demo PRIVATE FMEngineCore)
+
+# ---- Leak / memory-safety regression test --------------------------------
+# Build with AddressSanitizer + UBSan to catch leaks and memory errors in
+# every subsystem's create/destroy path. Enable with -DFM_ASAN=ON.
+#   cmake -B build -DFM_ASAN=ON && cmake --build build
+#   ASAN_OPTIONS=detect_leaks=1 ./build/leak_stress_test
+option(FM_ASAN "Build tests with AddressSanitizer + UBSan" OFF)
+
+add_executable(leak_stress_test tests/leak_stress_test.cpp)
+target_link_libraries(leak_stress_test PRIVATE FMEngineCore)
+
+# Full subsystem audit: exercises every phase (core, ECS, physics, audio,
+# platform) and should be built with ASan to catch leaks/UB.
+add_executable(full_audit_test tests/full_audit_test.cpp)
+target_link_libraries(full_audit_test PRIVATE FMEngineCore)
+
+# FM Native / FM Script / FM Flow tests (Step 22 scripting layer).
+add_executable(native_test tests/native_test.cpp)
+target_link_libraries(native_test PRIVATE FMEngineCore)
+
+add_executable(script_test tests/script_test.cpp)
+target_link_libraries(script_test PRIVATE FMEngineCore)
+
+add_executable(flow_test tests/flow_test.cpp)
+target_link_libraries(flow_test PRIVATE FMEngineCore)
+
+if(FM_ASAN)
+    target_compile_options(leak_stress_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_compile_options(full_audit_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_compile_options(native_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_compile_options(script_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_compile_options(flow_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(leak_stress_test PRIVATE -fsanitize=address,undefined)
+    target_link_options(full_audit_test PRIVATE -fsanitize=address,undefined)
+    target_link_options(native_test PRIVATE -fsanitize=address,undefined)
+    target_link_options(script_test PRIVATE -fsanitize=address,undefined)
+    target_link_options(flow_test PRIVATE -fsanitize=address,undefined)
+endif()

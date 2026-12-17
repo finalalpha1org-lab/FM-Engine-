@@ -1,0 +1,649 @@
+// ============================================================================
+// FM Engine — FM Script: English-like Scripting Language (Step 22)
+// ----------------------------------------------------------------------------
+// A lightweight, English-like scripting language that compiles to C++ source
+// code. The user writes simple imperative statements in English; the backend
+// lexes, parses, and generates C++ that calls the FM Native (GameScene) API.
+//
+//   Lexer  -> tokens (keywords, identifiers, numbers, strings, punctuation)
+//   Parser -> AST (statements)
+//   CodeGen -> C++ source string (compiled by the normal build system)
+//
+// Example FM Script:
+//   start engine
+//   create node "player"
+//   set position 10 0 0
+//   set velocity 0 5 0
+//   start run
+//
+// Generates C++:
+//   scene.start();
+//   auto* player = scene.createGameObject("player");
+//   player->setPosition(fm::Vec3(10, 0, 0));
+//   player->setVelocity(fm::Vec3(0, 5, 0));
+//   scene.start();
+//
+// Design notes:
+//   * The AST is owned by a ScriptCompiler (unique_ptr) — no leaks.
+//   * Generated C++ is returned as a std::string (the caller writes it to
+//     a file and the build system compiles it).
+//   * Autocomplete: lex partial input, parse with error recovery, and
+//     suggest the next valid tokens from the grammar.
+//   * No runtime interpreter — the output is C++ that the compiler builds.
+//     This gives full performance and type safety at the cost of requiring
+//     a recompile after script changes (matching the "export" workflow).
+// ============================================================================
+#pragma once
+
+#include <core/Logger.h>
+
+#include <memory>
+#include <string>
+#include <vector>
+
+namespace fm {
+
+// ============================================================================
+// Token types
+// ============================================================================
+enum class TokenType {
+    Keyword,      // start, stop, create, set, get, run, if, then, end...
+    Identifier,   // player, node, position...
+    Number,       // 10, 0, 3.14
+    String,       // "player", "level_1"
+    Punctuation,  // ( ) , :
+    Newline,
+    Eof,
+};
+
+struct Token {
+    TokenType type;
+    std::string text;
+    std::size_t line = 0;
+    std::size_t column = 0;
+
+    Token(TokenType t, std::string txt, std::size_t ln, std::size_t col)
+        : type(t), text(std::move(txt)), line(ln), column(col) {}
+};
+
+// ============================================================================
+// AST
+// ============================================================================
+struct ScriptError {
+    std::size_t line = 0;
+    std::string message;
+};
+
+// Statement types
+struct Stmt {
+    enum class Type { Start, Stop, Create, Set, Get, Run, If };
+    Type type;
+    // Common fields
+    std::string identifier;     // node name, object name, or property
+    std::vector<std::string> args; // string arguments (node names)
+    std::vector<float> numbers;    // numeric arguments
+    // If statement: condition identifier + value
+    std::string conditionVar;
+    float conditionValue = 0.0f;
+    std::unique_ptr<Stmt> thenBody;
+    std::unique_ptr<Stmt> elseBody;
+
+    Stmt(Type t) : type(t) {}
+};
+
+struct Script {
+    std::vector<std::unique_ptr<Stmt>> statements;
+    std::vector<ScriptError> errors;
+};
+
+// ============================================================================
+// Lexer
+// ============================================================================
+class Lexer {
+public:
+    explicit Lexer(std::string source) : src_(std::move(source)) {}
+
+    std::vector<Token> tokenize();
+
+private:
+    std::string src_;
+    std::size_t pos_ = 0;
+    std::size_t line_ = 1;
+    std::size_t col_ = 1;
+
+    bool atEnd() const { return pos_ >= src_.size(); }
+    char peek(std::size_t ahead = 0) const {
+        if (pos_ + ahead >= src_.size()) return '\0';
+        return src_[pos_ + ahead];
+    }
+    void advance() {
+        if (src_[pos_] == '\n') { ++line_; col_ = 1; }
+        else { ++col_; }
+        ++pos_;
+    }
+    bool isKeyword(const std::string& w) const {
+        // Check if the word at pos_ matches a keyword
+        return w == src_.substr(pos_, w.size());
+    }
+    // Check that the char after the word is not an identifier char
+    bool wordBoundary(std::size_t after) const {
+        std::size_t p = pos_ + after;
+        if (p >= src_.size()) return true;
+        char c = src_[p];
+        return !(std::isalnum(static_cast<unsigned char>(c)) || c == '_');
+    }
+};
+
+// ============================================================================
+// Parser
+// ============================================================================
+class Parser {
+public:
+    explicit Parser(std::vector<Token> tokens) : tokens_(std::move(tokens)) {}
+
+    Script parse();
+
+private:
+    std::vector<Token> tokens_;
+    std::size_t pos_ = 0;
+
+    const Token& peek() const { return tokens_[pos_]; }
+    const Token& peek(std::size_t ahead) const {
+        std::size_t i = pos_ + ahead;
+        return i < tokens_.size() ? tokens_[i] : tokens_.back();
+    }
+    Token advance() {
+        Token t = tokens_[pos_];
+        if (pos_ + 1 < tokens_.size()) ++pos_;
+        return t;
+    }
+    bool atEnd() const { return peek().type == TokenType::Eof; }
+    bool match(TokenType type) {
+        if (peek().type == type) { advance(); return true; }
+        return false;
+    }
+    bool checkKeyword(const std::string& kw) {
+        return peek().type == TokenType::Keyword && peek().text == kw;
+    }
+    bool acceptKeyword(const std::string& kw) {
+        if (checkKeyword(kw)) { advance(); return true; }
+        return false;
+    }
+
+    std::unique_ptr<Stmt> parseStatement();
+    std::unique_ptr<Stmt> parseIf();
+    std::unique_ptr<Stmt> parseSimple();
+    std::vector<std::string> parseStringArgs();
+    std::vector<float> parseNumbers();
+};
+
+// ============================================================================
+// Code Generator — AST -> C++ source
+// ============================================================================
+class CodeGen {
+public:
+    explicit CodeGen(const Script& script) : script_(script) {}
+
+    std::string generate();
+
+private:
+    const Script& script_;
+    std::string currentVar_;  // most recently created/got node variable
+
+    void genStmt(const Stmt& stmt, std::string& out);
+    std::string genVec3(const std::vector<float>& nums) const;
+};
+
+// ============================================================================
+// ScriptCompiler — orchestrates lex -> parse -> generate
+// ============================================================================
+class ScriptCompiler {
+public:
+    // Compile FM Script source to C++ source. Returns true on success.
+    // On failure, errors are populated.
+    bool compile(const std::string& source);
+
+    // The generated C++ source (valid after a successful compile).
+    const std::string& cppSource() const { return cppSource_; }
+
+    // Errors from the last compile attempt.
+    const std::vector<ScriptError>& errors() const { return errors_; }
+
+    // The parsed AST (owned; valid after compile).
+    const Script& ast() const { return ast_; }
+
+    // Suggest next tokens for autocomplete. Takes partial input and a
+    // cursor position, returns candidate completions.
+    std::vector<std::string> suggest(const std::string& partial,
+                                     std::size_t cursorPos);
+
+private:
+    Script ast_;
+    std::string cppSource_;
+    std::vector<ScriptError> errors_;
+};
+
+// ============================================================================
+// Implementation
+// ============================================================================
+
+inline std::vector<Token> Lexer::tokenize() {
+    static const std::vector<std::string> keywords = {
+        "start", "stop", "create", "set", "get", "run",
+        "if", "then", "else", "end"
+    };
+    std::vector<Token> tokens;
+
+    while (!atEnd()) {
+        char c = peek();
+
+        // Whitespace
+        if (c == ' ' || c == '\t' || c == '\r') { advance(); continue; }
+
+        // Newline
+        if (c == '\n') {
+            tokens.push_back(Token(TokenType::Newline, "\n", line_, col_));
+            advance();
+            continue;
+        }
+
+        // Comments (// to end of line)
+        if (c == '/' && peek(1) == '/') {
+            while (!atEnd() && peek() != '\n') advance();
+            continue;
+        }
+
+        // String literal
+        if (c == '"') {
+            std::size_t startLine = line_, startCol = col_;
+            advance(); // skip opening quote
+            std::string value;
+            while (!atEnd() && peek() != '"') {
+                value.push_back(peek());
+                advance();
+            }
+            if (!atEnd()) advance(); // skip closing quote
+            tokens.push_back(Token(TokenType::String, value, startLine, startCol));
+            continue;
+        }
+
+        // Number
+        if (std::isdigit(static_cast<unsigned char>(c)) ||
+            (c == '-' && std::isdigit(static_cast<unsigned char>(peek(1))))) {
+            std::size_t startLine = line_, startCol = col_;
+            std::string value;
+            if (c == '-') { value.push_back(c); advance(); }
+            while (!atEnd() &&
+                   (std::isdigit(static_cast<unsigned char>(peek())) ||
+                    peek() == '.')) {
+                value.push_back(peek());
+                advance();
+            }
+            tokens.push_back(Token(TokenType::Number, value, startLine, startCol));
+            continue;
+        }
+
+        // Identifier or keyword
+        if (std::isalpha(static_cast<unsigned char>(c)) || c == '_') {
+            std::size_t startLine = line_, startCol = col_;
+            std::string word;
+            while (!atEnd() &&
+                   (std::isalnum(static_cast<unsigned char>(peek())) ||
+                    peek() == '_')) {
+                word.push_back(peek());
+                advance();
+            }
+            // Check if keyword
+            bool isKw = false;
+            for (const auto& kw : keywords) {
+                if (word == kw) { isKw = true; break; }
+            }
+            tokens.push_back(Token(isKw ? TokenType::Keyword : TokenType::Identifier,
+                                   word, startLine, startCol));
+            continue;
+        }
+
+        // Punctuation
+        if (c == '(' || c == ')' || c == ',' || c == ':') {
+            tokens.push_back(Token(TokenType::Punctuation, std::string(1, c),
+                                   line_, col_));
+            advance();
+            continue;
+        }
+
+        // Unknown character — skip with a warning
+        advance();
+    }
+
+    tokens.push_back(Token(TokenType::Eof, "", line_, col_));
+    return tokens;
+}
+
+inline Script Parser::parse() {
+    Script script;
+    // Skip leading newlines
+    while (match(TokenType::Newline)) {}
+
+    while (!atEnd()) {
+        // Skip blank lines between statements
+        while (match(TokenType::Newline)) {}
+        if (atEnd()) break;
+
+        auto stmt = parseStatement();
+        if (!stmt) {
+            script.errors.push_back({peek().line, "expected statement, got " + peek().text});
+            // Skip to next newline to recover
+            while (!atEnd() && peek().type != TokenType::Newline &&
+                   peek().type != TokenType::Eof) advance();
+            continue;
+        }
+        script.statements.push_back(std::move(stmt));
+
+        // Skip trailing newline
+        match(TokenType::Newline);
+    }
+    return script;
+}
+
+inline std::unique_ptr<Stmt> Parser::parseStatement() {
+    if (checkKeyword("if")) return parseIf();
+    return parseSimple();
+}
+
+inline std::unique_ptr<Stmt> Parser::parseIf() {
+    auto stmt = std::make_unique<Stmt>(Stmt::Type::If);
+    acceptKeyword("if");
+
+    // if <identifier> <number>  →  if (var > value)
+    if (peek().type != TokenType::Identifier) {
+        return nullptr;
+    }
+    stmt->conditionVar = advance().text;
+
+    if (peek().type != TokenType::Number) {
+        return nullptr;
+    }
+    stmt->conditionValue = std::stof(advance().text);
+
+    // "then" may be on the same line or the next line.
+    while (match(TokenType::Newline)) {}
+    if (!acceptKeyword("then")) {
+        return nullptr;
+    }
+    while (match(TokenType::Newline)) {}
+
+    stmt->thenBody = parseStatement();
+    if (!stmt->thenBody) return nullptr;
+
+    // Optional else
+    while (match(TokenType::Newline)) {}
+    if (acceptKeyword("else")) {
+        while (match(TokenType::Newline)) {}
+        stmt->elseBody = parseStatement();
+    }
+
+    while (match(TokenType::Newline)) {}
+    acceptKeyword("end");
+    return stmt;
+}
+
+inline std::unique_ptr<Stmt> Parser::parseSimple() {
+    if (peek().type != TokenType::Keyword) return nullptr;
+
+    if (acceptKeyword("start")) {
+        // start engine | start run
+        auto stmt = std::make_unique<Stmt>(Stmt::Type::Start);
+        if (peek().type == TokenType::Identifier) {
+            stmt->identifier = advance().text;
+        }
+        return stmt;
+    }
+    if (acceptKeyword("stop")) {
+        auto stmt = std::make_unique<Stmt>(Stmt::Type::Stop);
+        return stmt;
+    }
+    if (acceptKeyword("run")) {
+        auto stmt = std::make_unique<Stmt>(Stmt::Type::Run);
+        return stmt;
+    }
+    if (acceptKeyword("create")) {
+        // create node "name"
+        if (peek().type != TokenType::Identifier || peek().text != "node")
+            return nullptr;
+        advance(); // skip "node"
+        auto stmt = std::make_unique<Stmt>(Stmt::Type::Create);
+        if (peek().type == TokenType::String) {
+            stmt->args.push_back(advance().text);
+        } else {
+            return nullptr;
+        }
+        return stmt;
+    }
+    if (acceptKeyword("get")) {
+        // get node "name"
+        if (peek().type != TokenType::Identifier || peek().text != "node")
+            return nullptr;
+        advance();
+        auto stmt = std::make_unique<Stmt>(Stmt::Type::Get);
+        if (peek().type == TokenType::String) {
+            stmt->args.push_back(advance().text);
+        } else {
+            return nullptr;
+        }
+        return stmt;
+    }
+    if (acceptKeyword("set")) {
+        // set <property> <number> [number] [number]
+        auto stmt = std::make_unique<Stmt>(Stmt::Type::Set);
+        if (peek().type != TokenType::Identifier) return nullptr;
+        stmt->identifier = advance().text;
+        stmt->numbers = parseNumbers();
+        return stmt;
+    }
+
+    return nullptr;
+}
+
+inline std::vector<float> Parser::parseNumbers() {
+    std::vector<float> nums;
+    while (peek().type == TokenType::Number) {
+        nums.push_back(std::stof(advance().text));
+    }
+    return nums;
+}
+
+inline std::string CodeGen::genVec3(const std::vector<float>& nums) const {
+    // Format floats cleanly (no trailing zeros).
+    auto fmt = [](float v) {
+        std::string s = std::to_string(v);
+        // Remove trailing zeros and decimal point if whole.
+        if (s.find('.') != std::string::npos) {
+            while (!s.empty() && s.back() == '0') s.pop_back();
+            if (!s.empty() && s.back() == '.') s.pop_back();
+        }
+        return s;
+    };
+    if (nums.size() >= 3) {
+        return "fm::Vec3(" + fmt(nums[0]) + ", " + fmt(nums[1]) + ", " + fmt(nums[2]) + ")";
+    }
+    if (nums.size() == 2) {
+        return "fm::Vec3(" + fmt(nums[0]) + ", " + fmt(nums[1]) + ", 0)";
+    }
+    if (nums.size() == 1) {
+        return "fm::Vec3(" + fmt(nums[0]) + ", 0, 0)";
+    }
+    return "fm::Vec3(0, 0, 0)";
+}
+
+inline void CodeGen::genStmt(const Stmt& stmt, std::string& out) {
+    switch (stmt.type) {
+    case Stmt::Type::Start: {
+        if (stmt.identifier == "engine") {
+            out += "    scene.start();\n";
+        } else if (stmt.identifier == "run") {
+            out += "    scene.start();\n";
+        } else if (stmt.identifier.empty()) {
+            out += "    scene.start();\n";
+        } else {
+            out += "    scene.start();\n";
+        }
+        break;
+    }
+    case Stmt::Type::Stop: {
+        out += "    scene.stop();\n";
+        break;
+    }
+    case Stmt::Type::Run: {
+        out += "    scene.start();\n";
+        break;
+    }
+    case Stmt::Type::Create: {
+        std::string name = stmt.args.empty() ? "node" : stmt.args[0];
+        out += "    auto* " + name + " = scene.createGameObject(\"" + name + "\");\n";
+        currentVar_ = name;
+        break;
+    }
+    case Stmt::Type::Get: {
+        std::string name = stmt.args.empty() ? "node" : stmt.args[0];
+        out += "    auto* " + name + " = scene.getNode(\"" + name + "\");\n";
+        currentVar_ = name;
+        break;
+    }
+    case Stmt::Type::Set: {
+        std::string prop = stmt.identifier;
+        std::string vec = genVec3(stmt.numbers);
+        std::string var = currentVar_.empty() ? "node" : currentVar_;
+        if (prop == "position") {
+            out += "    " + var + "->setPosition(" + vec + ");\n";
+        } else if (prop == "velocity") {
+            out += "    " + var + "->setVelocity(" + vec + ");\n";
+        } else if (prop == "rotation") {
+            out += "    " + var + "->setRotation(" + vec + ");\n";
+        } else if (prop == "scale") {
+            out += "    " + var + "->setScale(" + vec + ");\n";
+        } else {
+            out += "    " + var + "->setPosition(" + vec + ");\n";
+        }
+        break;
+    }
+    case Stmt::Type::If: {
+        auto fmtF = [](float v) {
+            std::string s = std::to_string(v);
+            if (s.find('.') != std::string::npos) {
+                while (!s.empty() && s.back() == '0') s.pop_back();
+                if (!s.empty() && s.back() == '.') s.pop_back();
+            }
+            return s;
+        };
+        out += "    if (" + stmt.conditionVar + " > " +
+               fmtF(stmt.conditionValue) + ")\n";
+        out += "    {\n";
+        if (stmt.thenBody) genStmt(*stmt.thenBody, out);
+        out += "    }\n";
+        if (stmt.elseBody) {
+            out += "    else\n    {\n";
+            genStmt(*stmt.elseBody, out);
+            out += "    }\n";
+        }
+        break;
+    }
+    }
+}
+
+inline std::string CodeGen::generate() {
+    std::string out;
+    out += "// ============================================================================\n";
+    out += "// Auto-generated by FM Script — do not edit manually\n";
+    out += "// ============================================================================\n";
+    out += "#include <scripting/Native.h>\n";
+    out += "#include <core/FMEngine.h>\n";
+    out += "#include <cstdio>\n";
+    out += "\n";
+    out += "int main() {\n";
+    out += "    fm::GameScene scene;\n";
+    out += "    FMEngine engine;\n";
+    // Declare variables used in if-conditions.
+    for (const auto& stmt : script_.statements) {
+        if (stmt->type == Stmt::Type::If && !stmt->conditionVar.empty()) {
+            out += "    float " + stmt->conditionVar + " = 0.0f;\n";
+        }
+    }
+    out += "    engine.setFixedUpdateCallback([&](double dt) {\n";
+    out += "        scene.fixedUpdate(static_cast<float>(dt));\n";
+    out += "    });\n";
+    out += "\n";
+
+    for (const auto& stmt : script_.statements) {
+        genStmt(*stmt, out);
+    }
+
+    out += "\n    // Main loop\n";
+    out += "    while (engine.shouldRun()) {\n";
+    out += "        engine.tick();\n";
+    out += "        scene.update(static_cast<float>(engine.getDeltaTime()));\n";
+    out += "    }\n";
+    out += "    return 0;\n";
+    out += "}\n";
+    return out;
+}
+
+inline bool ScriptCompiler::compile(const std::string& source) {
+    ast_ = Script{};
+    cppSource_.clear();
+    errors_.clear();
+
+    Lexer lexer(source);
+    std::vector<Token> tokens = lexer.tokenize();
+
+    Parser parser(tokens);
+    ast_ = parser.parse();
+    errors_ = ast_.errors;
+
+    if (!errors_.empty()) return false;
+
+    CodeGen gen(ast_);
+    cppSource_ = gen.generate();
+    return true;
+}
+
+inline std::vector<std::string> ScriptCompiler::suggest(const std::string& partial,
+                                                        std::size_t cursorPos) {
+    std::vector<std::string> suggestions;
+
+    // Lex up to the cursor position
+    Lexer lexer(partial.substr(0, cursorPos));
+    std::vector<Token> tokens = lexer.tokenize();
+
+    // Skip the Eof token to find the last real token.
+    while (!tokens.empty() && tokens.back().type == TokenType::Eof)
+        tokens.pop_back();
+    if (!tokens.empty()) {
+        const Token& last = tokens.back();
+        // If last token is a keyword that expects more, suggest relevant
+        // keywords/identifiers.
+        static const std::vector<std::string> allKeywords = {
+            "start", "stop", "create", "set", "get", "run",
+            "if", "then", "else", "end"
+        };
+        if (last.type == TokenType::Keyword || last.type == TokenType::Identifier) {
+            // If typing an identifier, suggest all keywords + common props
+            suggestions.insert(suggestions.end(), allKeywords.begin(), allKeywords.end());
+            suggestions.push_back("position");
+            suggestions.push_back("velocity");
+            suggestions.push_back("rotation");
+            suggestions.push_back("scale");
+            suggestions.push_back("node");
+        } else {
+            suggestions.insert(suggestions.end(), allKeywords.begin(), allKeywords.end());
+        }
+    } else {
+        static const std::vector<std::string> allKeywords = {
+            "start", "stop", "create", "set", "get", "run",
+            "if", "then", "else", "end"
+        };
+        suggestions.insert(suggestions.end(), allKeywords.begin(), allKeywords.end());
+    }
+    return suggestions;
+}
+
+} // namespace fm
