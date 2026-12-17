@@ -248,14 +248,17 @@ inline std::string serializeJson(const JsonValue& value) {
     };
 
     auto writeNumber = [&](double v) {
-        oss << std::setprecision(6) << v;
-        std::string s = oss.str();
+        // Write the number to a temporary stream so we can strip trailing
+        // zeros from the number alone, not from the accumulated output.
+        std::ostringstream numStream;
+        numStream << std::setprecision(6) << v;
+        std::string s = numStream.str();
         // Strip trailing zeros / trailing dot for cleaner output.
         if (s.find('.') != std::string::npos) {
             while (!s.empty() && s.back() == '0') s.pop_back();
             if (!s.empty() && s.back() == '.') s.pop_back();
-            oss.str(s);
         }
+        oss << s;
     };
 
     std::function<void(const JsonValue&)> writeValue;
