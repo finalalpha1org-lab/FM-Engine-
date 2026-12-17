@@ -41,6 +41,8 @@
 #include <string>
 #include <vector>
 #include <unordered_set>
+#include <cctype>
+#include <cctype>
 #include <cstdio>
 #include <string>
 
@@ -1211,6 +1213,10 @@ inline std::string CodeGen::generate() {
     out += "static float fm_max(float a, float b) { return std::max(a, b); }\n";
     out += "static float fm_clamp(float v, float lo, float hi) { return std::max(lo, std::min(v, hi)); }\n";
     out += "static float fm_sqrt(float v) { return std::sqrt(v); }\n";
+    out += "static int fm_len(const std::string& s) { return static_cast<int>(s.size()); }\n";
+    out += "static bool fm_contains(const std::string& s, const std::string& sub) { return s.find(sub) != std::string::npos; }\n";
+    out += "static std::string fm_upper(const std::string& s) { std::string r = s; for (auto& c : r) c = std::toupper(c); return r; }\n";
+    out += "static std::string fm_lower(const std::string& s) { std::string r = s; for (auto& c : r) c = std::tolower(c); return r; }\n";
     out += "\n";
     // Emit function definitions before main()
     for (const auto& func : script_.functions) {

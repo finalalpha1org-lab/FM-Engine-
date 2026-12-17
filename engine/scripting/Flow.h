@@ -903,6 +903,108 @@ public:
 };
 
 // ============================================================================
+// Type Conversion nodes
+// ============================================================================
+
+// ToInt: float -> int
+class ToIntNode : public FlowNode {
+public:
+    ToIntNode() {
+        type = "ToInt";
+        label = "To Int";
+        inputs.push_back({"value", PinType::Float});
+        outputs.push_back({"result", PinType::Int});
+    }
+    void execute(FlowContext&) override {
+        outputs[0].intValue = static_cast<int>(inputs[0].floatValue);
+    }
+};
+
+// ToFloat: int -> float
+class ToFloatNode : public FlowNode {
+public:
+    ToFloatNode() {
+        type = "ToFloat";
+        label = "To Float";
+        inputs.push_back({"value", PinType::Int});
+        outputs.push_back({"result", PinType::Float});
+    }
+    void execute(FlowContext&) override {
+        outputs[0].floatValue = static_cast<float>(inputs[0].intValue);
+    }
+};
+
+// ToBool: float -> bool (non-zero = true)
+class ToBoolNode : public FlowNode {
+public:
+    ToBoolNode() {
+        type = "ToBool";
+        label = "To Bool";
+        inputs.push_back({"value", PinType::Float});
+        outputs.push_back({"result", PinType::Bool});
+    }
+    void execute(FlowContext&) override {
+        outputs[0].boolValue = inputs[0].floatValue != 0.0f;
+    }
+};
+
+// ToBool from Int: int -> bool
+class ToBoolIntNode : public FlowNode {
+public:
+    ToBoolIntNode() {
+        type = "ToBoolInt";
+        label = "To Bool (Int)";
+        inputs.push_back({"value", PinType::Int});
+        outputs.push_back({"result", PinType::Bool});
+    }
+    void execute(FlowContext&) override {
+        outputs[0].boolValue = inputs[0].intValue != 0;
+    }
+};
+
+// ToString: float -> string
+class ToStringNode : public FlowNode {
+public:
+    ToStringNode() {
+        type = "ToString";
+        label = "To String";
+        inputs.push_back({"value", PinType::Float});
+        outputs.push_back({"result", PinType::String});
+    }
+    void execute(FlowContext&) override {
+        outputs[0].stringValue = std::to_string(inputs[0].floatValue);
+    }
+};
+
+// ToInt from Bool: bool -> int
+class ToIntBoolNode : public FlowNode {
+public:
+    ToIntBoolNode() {
+        type = "ToIntBool";
+        label = "To Int (Bool)";
+        inputs.push_back({"value", PinType::Bool});
+        outputs.push_back({"result", PinType::Int});
+    }
+    void execute(FlowContext&) override {
+        outputs[0].intValue = inputs[0].boolValue ? 1 : 0;
+    }
+};
+
+// ToFloat from Bool: bool -> float
+class ToFloatBoolNode : public FlowNode {
+public:
+    ToFloatBoolNode() {
+        type = "ToFloatBool";
+        label = "To Float (Bool)";
+        inputs.push_back({"value", PinType::Bool});
+        outputs.push_back({"result", PinType::Float});
+    }
+    void execute(FlowContext&) override {
+        outputs[0].floatValue = inputs[0].boolValue ? 1.0f : 0.0f;
+    }
+};
+
+// ============================================================================
 // Implementation
 // ============================================================================
 
@@ -1122,6 +1224,13 @@ inline bool FlowGraph::deserialize(const std::string& jsonText) {
         else if (t == "GetArray")        node = std::make_unique<GetArrayNode>();
         else if (t == "SetArray")        node = std::make_unique<SetArrayNode>();
         else if (t == "ArrayLength")     node = std::make_unique<ArrayLengthNode>();
+        else if (t == "ToInt")           node = std::make_unique<ToIntNode>();
+        else if (t == "ToFloat")         node = std::make_unique<ToFloatNode>();
+        else if (t == "ToBool")          node = std::make_unique<ToBoolNode>();
+        else if (t == "ToBoolInt")       node = std::make_unique<ToBoolIntNode>();
+        else if (t == "ToString")        node = std::make_unique<ToStringNode>();
+        else if (t == "ToIntBool")       node = std::make_unique<ToIntBoolNode>();
+        else if (t == "ToFloatBool")     node = std::make_unique<ToFloatBoolNode>();
         else {
             auto fallback = std::make_unique<NullNode>();
             fallback->type = t;

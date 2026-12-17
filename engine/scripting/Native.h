@@ -70,6 +70,14 @@ public:
     // after this call.
     virtual void onDestroy(GameScene& scene) {}
 
+    // onCollision — called when this component's owner collides with
+    // another body. bodyId is the other body's ID.
+    virtual void onCollision(GameScene& scene, uint32_t bodyId) {}
+
+    // onActivate/onDeactivate — called when the scene is paused/resumed.
+    virtual void onActivate(GameScene& scene) {}
+    virtual void onDeactivate(GameScene& scene) {}
+
     GameObject* owner() const { return owner_; }
     void setOwner(GameObject* owner) { owner_ = owner; }
 
@@ -148,6 +156,11 @@ public:
     }
     std::size_t componentCount() const { return components_.size(); }
 
+    // Script binding: associate an FM Script or FM Flow graph with this
+    // object. The script/flow system drives the object's behavior.
+    void setScript(const std::string& name) { scriptName_ = name; }
+    const std::string& script() const { return scriptName_; }
+
     // Internal: iterate all components (for lifecycle dispatch).
     void forEachComponent(const std::function<void(GameComponent&)>& fn) {
         for (auto& [ti, comp] : components_) fn(*comp);
@@ -158,6 +171,7 @@ private:
     Entity entity_;
     std::string name_;
     uint32_t bodyId_ = 0;
+    std::string scriptName_;
     std::unordered_map<std::type_index, std::unique_ptr<GameComponent>> components_;
 
     friend class GameScene;

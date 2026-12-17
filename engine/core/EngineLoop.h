@@ -1,6 +1,10 @@
 #pragma once
 #include <chrono>
 #include <functional>
+#include <map>
+#include <mutex>
+#include <string>
+#include <vector>
 #include <utility>
 
 // FM Engine EngineLoop — reusable timekeeping core.
@@ -14,6 +18,109 @@
 // loop, an update loop, or any other timed work.
 
 namespace fm {
+
+// ============================================================================
+// Profiler — lightweight frame timing scopes.
+// Records CPU time spent in named scopes (per tick). Reset each frame.
+// ============================================================================
+class Profiler {
+public:
+    void beginScope(const std::string& name) {
+        auto now = std::chrono::steady_clock::now();
+        std::lock_guard<std::mutex> lock(mutex_);
+        if (!scopeStarts_.empty()) {
+            auto& last = scopeStarts_.back();
+            scopeTimes_[last.first] +=
+                std::chrono::duration<double>(now - last.second).count();
+        }
+        scopeStarts_.push_back({name, now});
+    }
+
+    void endScope() {
+        if (scopeStarts_.empty()) return;
+        auto now = std::chrono::steady_clock::now();
+        auto& last = scopeStarts_.back();
+        std::lock_guard<std::mutex> lock(mutex_);
+        scopeTimes_[last.first] +=
+            std::chrono::duration<double>(now - last.second).count();
+        scopeStarts_.pop_back();
+    }
+
+    // Returns total time (seconds) spent in a named scope.
+    double scopeTime(const std::string& name) const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        auto it = scopeTimes_.find(name);
+        return it != scopeTimes_.end() ? it->second : 0.0;
+    }
+
+    // Returns a copy of all scope times.
+    std::map<std::string, double> allScopeTimes() const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        return scopeTimes_;
+    }
+
+    void reset() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        scopeStarts_.clear();
+        scopeTimes_.clear();
+    }
+
+private:
+    mutable std::mutex mutex_;
+    std::vector<std::pair<std::string, std::chrono::steady_clock::time_point>> scopeStarts_;
+    std::map<std::string, double> scopeTimes_;
+};
+
+// ============================================================================
+// CVar — runtime-tunable configuration variable.
+// ============================================================================
+class CVar {
+public:
+    CVar(const std::string& name, double defaultValue)
+        : name_(name), value_(defaultValue) {}
+
+    double get() const { return value_; }
+    void set(double v) { value_ = v; }
+
+    const std::string& name() const { return name_; }
+
+private:
+    std::string name_;
+    double value_;
+};
+
+// CVar registry — global map of tunable variables.
+class CVarRegistry {
+public:
+    static CVarRegistry& instance() {
+        static CVarRegistry inst;
+        return inst;
+    }
+
+    CVar& getOrCreate(const std::string& name, double defaultValue) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        auto it = vars_.find(name);
+        if (it != vars_.end()) return it->second;
+        auto result = vars_.emplace(name, CVar(name, defaultValue));
+        return result.first->second;
+    }
+
+    double get(const std::string& name, double fallback = 0.0) const {
+        std::lock_guard<std::mutex> lock(mutex_);
+        auto it = vars_.find(name);
+        return it != vars_.end() ? it->second.get() : fallback;
+    }
+
+    void set(const std::string& name, double v) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        auto it = vars_.find(name);
+        if (it != vars_.end()) it->second.set(v);
+    }
+
+private:
+    mutable std::mutex mutex_;
+    std::map<std::string, CVar> vars_;
+};
 
 class EngineLoop {
 public:
@@ -104,6 +211,8 @@ public:
     double getAlpha() const { return alpha; }
     double getElapsedTime() const { return elapsedTime; }
 
+    Profiler& profiler() { return profiler_; }
+
 private:
     bool running = false;
     int frameCount = 0;
@@ -117,6 +226,7 @@ private:
     double timeAccumulator = 0.0;
     std::chrono::steady_clock::time_point lastTickTime;
     FixedUpdateCallback fixedUpdateCallback;
+    Profiler profiler_;
 };
 
 } // namespace fm
