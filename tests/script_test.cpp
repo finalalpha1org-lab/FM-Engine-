@@ -572,6 +572,252 @@ int main(){
       int rc = system("g++ -std=c++17 -I engine -I engine/core /tmp/generated_all.cpp -o /tmp/generated_all 2>/tmp/gen_all_err.txt");
       CHECK(rc == 0, "script: all: generated C++ compiles"); }
 
+    // === Compound Assignments ===
+
+    { // 52. += compound assignment
+        fm::ScriptCompiler comp;
+        std::string src = "set x 5\nset x += 3\n";
+        CHECK(comp.compile(src), "script: compound: x += 3 compiles");
+        CHECK(comp.cppSource().find("x += 3;") != std::string::npos,
+              "script: compound: += generates x += 3");
+    }
+    { // 53. -= compound assignment
+        fm::ScriptCompiler comp;
+        std::string src = "set x 10\nset x -= 4\n";
+        CHECK(comp.compile(src), "script: compound: x -= 4 compiles");
+        CHECK(comp.cppSource().find("x -= 4;") != std::string::npos,
+              "script: compound: -= generates x -= 4");
+    }
+    { // 54. *= compound assignment
+        fm::ScriptCompiler comp;
+        std::string src = "set x 3\nset x *= 2\n";
+        CHECK(comp.compile(src), "script: compound: x *= 2 compiles");
+        CHECK(comp.cppSource().find("x *= 2;") != std::string::npos,
+              "script: compound: *= generates x *= 2");
+    }
+    { // 55. /= compound assignment
+        fm::ScriptCompiler comp;
+        std::string src = "set x 20\nset x /= 4\n";
+        CHECK(comp.compile(src), "script: compound: x /= 4 compiles");
+        CHECK(comp.cppSource().find("x /= 4;") != std::string::npos,
+              "script: compound: /= generates x /= 4");
+    }
+    { // 56. Compound assignment with expression
+        fm::ScriptCompiler comp;
+        std::string src = "set x 10\nset y 3\nset x += y + 2\n";
+        CHECK(comp.compile(src), "script: compound: x += y+2 compiles");
+        CHECK(comp.cppSource().find("x += (y + 2);") != std::string::npos,
+              "script: compound: compound with expr");
+    }
+
+    // === elif / else if ===
+
+    { // 57. elif chain
+        fm::ScriptCompiler comp;
+        std::string src =
+            "set x 5\n"
+            "if x > 10\n"
+            "then\n"
+            "  set y 1\n"
+            "elif x > 3\n"
+            "then\n"
+            "  set y 2\n"
+            "else\n"
+            "  set y 3\n"
+            "end\n";
+        CHECK(comp.compile(src), "script: elif: if/elif/else compiles");
+        CHECK(comp.cppSource().find("if ((x > 10))") != std::string::npos,
+              "script: elif: first if condition");
+        CHECK(comp.cppSource().find("else if ((x > 3))") != std::string::npos,
+              "script: elif: elif generates else if");
+    }
+    { // 58. elif with legacy syntax
+        fm::ScriptCompiler comp;
+        std::string src =
+            "set x 5\n"
+            "if x 10\n"
+            "then\n"
+            "  set y 1\n"
+            "elif x 3\n"
+            "then\n"
+            "  set y 2\n"
+            "end\n";
+        CHECK(comp.compile(src), "script: elif: legacy elif compiles");
+        CHECK(comp.cppSource().find("else if (x > 3)") != std::string::npos,
+              "script: elif: legacy elif generates else if");
+    }
+
+    // === Loop Control (break, continue) ===
+
+    { // 59. break in repeat loop
+        fm::ScriptCompiler comp;
+        std::string src =
+            "set i 0\n"
+            "repeat 10\n"
+            "  set i i + 1\n"
+            "  if i == 5\n"
+            "  then\n"
+            "    break\n"
+            "  end\n"
+            "end\n";
+        CHECK(comp.compile(src), "script: break: in repeat compiles");
+        CHECK(comp.cppSource().find("break;") != std::string::npos,
+              "script: break: generates break statement");
+    }
+    { // 60. break in while loop
+        fm::ScriptCompiler comp;
+        std::string src =
+            "set x 0\n"
+            "while x < 100\n"
+            "  set x x + 1\n"
+            "  if x == 10\n"
+            "  then\n"
+            "    break\n"
+            "  end\n"
+            "end\n";
+        CHECK(comp.compile(src), "script: break: in while compiles");
+        CHECK(comp.cppSource().find("break;") != std::string::npos,
+              "script: break: in while generates break");
+    }
+    { // 61. continue in loop
+        fm::ScriptCompiler comp;
+        std::string src =
+            "set i 0\n"
+            "repeat 10\n"
+            "  set i i + 1\n"
+            "  if i == 5\n"
+            "  then\n"
+            "    continue\n"
+            "  end\n"
+            "end\n";
+        CHECK(comp.compile(src), "script: continue: in loop compiles");
+        CHECK(comp.cppSource().find("continue;") != std::string::npos,
+              "script: continue: generates continue statement");
+    }
+
+    // === String Variables / Concatenation ===
+
+    { // 62. String variable assignment
+        fm::ScriptCompiler comp;
+        std::string src = "set name \"player\"\n";
+        CHECK(comp.compile(src), "script: str: assignment compiles");
+        CHECK(comp.cppSource().find("std::string name = \"\";") != std::string::npos,
+              "script: str: declares std::string");
+        CHECK(comp.cppSource().find("name = \"player\";") != std::string::npos,
+              "script: str: assigns string value");
+    }
+    { // 63. String concatenation
+        fm::ScriptCompiler comp;
+        std::string src =
+            "set name \"player\"\n"
+            "set greet name + \" world\"\n";
+        CHECK(comp.compile(src), "script: str: concat compiles");
+        CHECK(comp.cppSource().find("std::string greet = \"\";") != std::string::npos,
+              "script: str: concat declares string");
+        CHECK(comp.cppSource().find("greet = (name + \" world\");") != std::string::npos,
+              "script: str: concat generates + expression");
+    }
+    { // 64. String concat with two variables
+        fm::ScriptCompiler comp;
+        std::string src =
+            "set a \"hello\"\n"
+            "set b \"world\"\n"
+            "set c a + b\n";
+        CHECK(comp.compile(src), "script: str: concat two vars compiles");
+        CHECK(comp.cppSource().find("c = (a + b);") != std::string::npos,
+              "script: str: concat two vars generates +");
+    }
+
+    // === Math Helpers ===
+
+    { // 65. abs
+        fm::ScriptCompiler comp;
+        std::string src = "set x fm_abs(-5)\n";
+        CHECK(comp.compile(src), "script: math: abs compiles");
+        CHECK(comp.cppSource().find("x = fm_abs(-5);") != std::string::npos,
+              "script: math: abs generates fm_abs");
+    }
+    { // 66. min
+        fm::ScriptCompiler comp;
+        std::string src = "set x fm_min(3, 7)\n";
+        CHECK(comp.compile(src), "script: math: min compiles");
+        CHECK(comp.cppSource().find("x = fm_min(3, 7);") != std::string::npos,
+              "script: math: min generates fm_min");
+    }
+    { // 67. max
+        fm::ScriptCompiler comp;
+        std::string src = "set x fm_max(3, 7)\n";
+        CHECK(comp.compile(src), "script: math: max compiles");
+        CHECK(comp.cppSource().find("x = fm_max(3, 7);") != std::string::npos,
+              "script: math: max generates fm_max");
+    }
+    { // 68. clamp
+        fm::ScriptCompiler comp;
+        std::string src = "set x fm_clamp(15, 0, 10)\n";
+        CHECK(comp.compile(src), "script: math: clamp compiles");
+        CHECK(comp.cppSource().find("x = fm_clamp(15, 0, 10);") != std::string::npos,
+              "script: math: clamp generates fm_clamp");
+    }
+    { // 69. sqrt
+        fm::ScriptCompiler comp;
+        std::string src = "set x fm_sqrt(16)\n";
+        CHECK(comp.compile(src), "script: math: sqrt compiles");
+        CHECK(comp.cppSource().find("x = fm_sqrt(16);") != std::string::npos,
+              "script: math: sqrt generates fm_sqrt");
+    }
+    { // 70. Math helper in expression
+        fm::ScriptCompiler comp;
+        std::string src = "set x 10\nset y fm_clamp(x + 5, 0, 20)\n";
+        CHECK(comp.compile(src), "script: math: clamp in expr compiles");
+        CHECK(comp.cppSource().find("y = fm_clamp((x + 5), 0, 20);") != std::string::npos,
+              "script: math: clamp in expr generates");
+    }
+
+    // === Engine / Gameplay Convenience ===
+
+    { // 71. delta time access
+        fm::ScriptCompiler comp;
+        std::string src = "set d delta\n";
+        CHECK(comp.compile(src), "script: engine: delta compiles");
+        CHECK(comp.cppSource().find("d = static_cast<float>(deltaTime);") != std::string::npos,
+              "script: engine: delta generates deltaTime cast");
+    }
+    { // 72. delta in expression
+        fm::ScriptCompiler comp;
+        std::string src = "set x delta * 2\n";
+        CHECK(comp.compile(src), "script: engine: delta in expr compiles");
+        CHECK(comp.cppSource().find("x = (static_cast<float>(deltaTime) * 2);") != std::string::npos,
+              "script: engine: delta in expr generates");
+    }
+    { // 73. Generated C++ with all new features compiles
+        fm::ScriptCompiler comp;
+        std::string src =
+            "set x 10\n"
+            "set x += 5\n"
+            "set name \"player\"\n"
+            "set greet name + \"!\"\n"
+            "set i 0\n"
+            "repeat 5\n"
+            "  set i i + 1\n"
+            "  if i == 3\n"
+            "  then\n"
+            "    set y fm_clamp(x, 0, 20)\n"
+            "    break\n"
+            "  elif i == 2\n"
+            "  then\n"
+            "    continue\n"
+            "  end\n"
+            "end\n"
+            "set d delta\n"
+            "print greet\n";
+        CHECK(comp.compile(src), "script: all: full feature script compiles");
+        std::ofstream out("/tmp/generated_adv.cpp");
+        out << comp.cppSource();
+        out.close();
+        int rc = system("g++ -std=c++17 -I engine -I engine/core /tmp/generated_adv.cpp -o /tmp/generated_adv 2>/tmp/gen_adv_err.txt");
+        CHECK(rc == 0, "script: all: generated C++ compiles");
+    }
+
     std::printf("\n%d passed, %d failed\n", gPass, gFail);
     return gFail==0?0:1;
 }

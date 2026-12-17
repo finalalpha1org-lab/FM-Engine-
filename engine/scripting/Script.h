@@ -42,6 +42,7 @@
 #include <vector>
 #include <unordered_set>
 #include <cstdio>
+#include <string>
 
 namespace fm {
 
@@ -80,7 +81,8 @@ struct ScriptError {
 // Statement types
 struct Stmt {
     enum class Type { Start, Stop, Create, Set, Get, Run, If, SetVar,
-                      Repeat, While, Return, Print, Array };
+                      Repeat, While, Return, Print, Array,
+                      Break, Continue, Elif };
     Type type;
     // Common fields
     std::string identifier;     // node name, object name, property, or var name
@@ -95,6 +97,8 @@ struct Stmt {
     // SetVar statement: variable name + assignment expression
     std::string varName;
     std::unique_ptr<struct Expr> expr;
+    // Compound assignment: "+=", "-=", "*=", "/="
+    std::string compoundOp;
     // Repeat loop: repeat count + body statement
     int repeatCount = 0;
     std::vector<std::unique_ptr<Stmt>> repeatBody;
@@ -115,9 +119,10 @@ struct Stmt {
 
 // Expression: a number, a variable reference, or a binary operation.
 struct Expr {
-    enum class Kind { Number, Variable, Binary, Call };
+    enum class Kind { Number, Variable, Binary, Call, String };
     Kind kind;
     float number = 0.0f;          // for Kind::Number
+    std::string strValue;         // for Kind::String
     std::string variable;         // for Kind::Variable
     std::string op;               // for Kind::Binary: + - * / < > <= >= == != && ||
     std::unique_ptr<Expr> left;   // for Kind::Binary
@@ -128,6 +133,8 @@ struct Expr {
     Expr() = default;
     explicit Expr(Kind k) : kind(k) {}
     Expr(Kind k, std::string o) : kind(k), op(std::move(o)) {}
+
+    bool isString() const { return kind == Kind::String; }
 };
 
 struct FuncDef {
@@ -292,7 +299,8 @@ inline std::vector<Token> Lexer::tokenize() {
         "start", "stop", "create", "set", "get", "run",
         "if", "then", "else", "end",
         "repeat", "while", "func", "return",
-        "print", "array", "length"
+        "print", "array", "length",
+        "break", "continue", "elif", "delta"
     };
     std::vector<Token> tokens;
 
@@ -406,6 +414,28 @@ inline std::vector<Token> Lexer::tokenize() {
             continue;
         }
 
+        // Compound assignment operators: += -= *= /=
+        if (c == '+' && peek(1) == '=') {
+            tokens.push_back(Token(TokenType::Operator, "+=", line_, col_));
+            advance(); advance();
+            continue;
+        }
+        if (c == '-' && peek(1) == '=') {
+            tokens.push_back(Token(TokenType::Operator, "-=", line_, col_));
+            advance(); advance();
+            continue;
+        }
+        if (c == '*' && peek(1) == '=') {
+            tokens.push_back(Token(TokenType::Operator, "*=", line_, col_));
+            advance(); advance();
+            continue;
+        }
+        if (c == '/' && peek(1) == '=') {
+            tokens.push_back(Token(TokenType::Operator, "/=", line_, col_));
+            advance(); advance();
+            continue;
+        }
+
         // Single-char operators: + - * / < >
         if (c == '+' || c == '-' || c == '*' || c == '/' ||
             c == '<' || c == '>') {
@@ -466,6 +496,12 @@ inline Script Parser::parse() {
 inline std::unique_ptr<Stmt> Parser::parseStatement() {
     if (checkKeyword("if")) return parseIf();
     if (checkKeyword("repeat") || checkKeyword("while")) return parseLoop();
+    if (acceptKeyword("break")) {
+        return std::make_unique<Stmt>(Stmt::Type::Break);
+    }
+    if (acceptKeyword("continue")) {
+        return std::make_unique<Stmt>(Stmt::Type::Continue);
+    }
     return parseSimple();
 }
 
@@ -495,11 +531,40 @@ inline std::unique_ptr<Stmt> Parser::parseIf() {
 
     stmt->thenBody = parseBlock();
 
-    // Optional else
+    // Handle elif chain (elif comes before final else)
+    while (match(TokenType::Newline)) {}
+    while (checkKeyword("elif")) {
+        auto elifStmt = std::make_unique<Stmt>(Stmt::Type::Elif);
+        advance(); // skip "elif"
+        // Legacy: elif var value, or expression
+        if (peek().type == TokenType::Identifier &&
+            peek(1).type == TokenType::Number) {
+            elifStmt->conditionVar = advance().text;
+            elifStmt->conditionValue = std::stof(advance().text);
+        } else {
+            elifStmt->conditionExpr = parseExpression();
+            if (!elifStmt->conditionExpr) return nullptr;
+        }
+        while (match(TokenType::Newline)) {}
+        if (!acceptKeyword("then")) {
+            return nullptr;
+        }
+        while (match(TokenType::Newline)) {}
+        elifStmt->thenBody = parseBlock();
+        stmt->elseBody.push_back(std::move(elifStmt));
+        while (match(TokenType::Newline)) {}
+    }
+
+    // Final else (after all elifs)
     while (match(TokenType::Newline)) {}
     if (acceptKeyword("else")) {
         while (match(TokenType::Newline)) {}
-        stmt->elseBody = parseBlock();
+        // Use a separate container for the final else body
+        // Store as a regular statement in elseBody (non-Elif type)
+        auto elseStmt = std::make_unique<Stmt>(Stmt::Type::If);
+        elseStmt->type = Stmt::Type::If; // marker for final else
+        elseStmt->thenBody = parseBlock();
+        stmt->elseBody.push_back(std::move(elseStmt));
     }
 
     while (match(TokenType::Newline)) {}
@@ -508,9 +573,9 @@ inline std::unique_ptr<Stmt> Parser::parseIf() {
 }
 
 inline std::vector<std::unique_ptr<Stmt>> Parser::parseBlock() {
-    // Parse statements until "end" keyword
+    // Parse statements until "end", "elif", or "else" keyword
     std::vector<std::unique_ptr<Stmt>> block;
-    while (!atEnd() && !checkKeyword("end")) {
+    while (!atEnd() && !checkKeyword("end") && !checkKeyword("elif") && !checkKeyword("else")) {
         if (match(TokenType::Newline)) continue;
         if (atEnd()) break;
         auto stmt = parseStatement();
@@ -714,8 +779,14 @@ inline std::unique_ptr<Stmt> Parser::parseSimple() {
         }
 
         // Variable assignment: set <varname> <expression>
+        // Compound assignment: set <varname> += <expr>  (or -= *= /=)
         auto stmt = std::make_unique<Stmt>(Stmt::Type::SetVar);
         stmt->varName = id;
+        if (peek().type == TokenType::Operator &&
+            (peek().text == "+=" || peek().text == "-=" ||
+             peek().text == "*=" || peek().text == "/=")) {
+            stmt->compoundOp = advance().text;
+        }
         stmt->expr = parseExpression();
         if (!stmt->expr) return nullptr;
         return stmt;
@@ -744,10 +815,13 @@ inline std::unique_ptr<Expr> Parser::parseFactor() {
         return e;
     }
     if (peek().type == TokenType::String) {
-        auto e = std::make_unique<Expr>(Expr::Kind::Number);
-        // String literal used as a number-expression — store 0, keep string in variable
-        // Actually, strings are handled separately in Print. For expressions, treat as 0.
-        e->number = 0.0f;
+        auto e = std::make_unique<Expr>(Expr::Kind::String);
+        e->strValue = advance().text;
+        return e;
+    }
+    if (peek().type == TokenType::Keyword && peek().text == "delta") {
+        auto e = std::make_unique<Expr>(Expr::Kind::Variable);
+        e->variable = "delta";
         advance();
         return e;
     }
@@ -919,11 +993,18 @@ inline std::string CodeGen::genExpr(const Expr& expr) const {
         };
         return fmt(expr.number);
     }
+    case Expr::Kind::String:
+        return "\"" + expr.strValue + "\"";
     case Expr::Kind::Variable:
+        if (expr.variable == "delta") return "static_cast<float>(deltaTime)";
         return expr.variable;
     case Expr::Kind::Binary:
         if (expr.op == "INDEX") {
             return expr.variable + "[" + genExpr(*expr.left) + "]";
+        }
+        // String concatenation: if either side is a string, use +
+        if (expr.op == "+") {
+            return "(" + genExpr(*expr.left) + " + " + genExpr(*expr.right) + ")";
         }
         return "(" + genExpr(*expr.left) + " " + expr.op + " " +
                genExpr(*expr.right) + ")";
@@ -991,7 +1072,12 @@ inline void CodeGen::genStmt(const Stmt& stmt, std::string& out) {
         break;
     }
     case Stmt::Type::SetVar: {
-        out += "    " + stmt.varName + " = " + genExpr(*stmt.expr) + ";\n";
+        if (!stmt.compoundOp.empty()) {
+            out += "    " + stmt.varName + " " + stmt.compoundOp + " " +
+                   genExpr(*stmt.expr) + ";\n";
+        } else {
+            out += "    " + stmt.varName + " = " + genExpr(*stmt.expr) + ";\n";
+        }
         break;
     }
     case Stmt::Type::Print: {
@@ -1034,6 +1120,14 @@ inline void CodeGen::genStmt(const Stmt& stmt, std::string& out) {
         }
         break;
     }
+    case Stmt::Type::Break: {
+        out += "    break;\n";
+        break;
+    }
+    case Stmt::Type::Continue: {
+        out += "    continue;\n";
+        break;
+    }
     case Stmt::Type::If: {
         std::string cond;
         if (stmt.conditionExpr) {
@@ -1053,10 +1147,34 @@ inline void CodeGen::genStmt(const Stmt& stmt, std::string& out) {
         out += "    {\n";
         for (const auto& b : stmt.thenBody) genStmt(*b, out);
         out += "    }\n";
-        if (!stmt.elseBody.empty()) {
-            out += "    else\n    {\n";
-            for (const auto& b : stmt.elseBody) genStmt(*b, out);
-            out += "    }\n";
+        // Handle elif chain: else if (...) { ... }
+        bool hasFinalElse = false;
+        for (const auto& elifStmt : stmt.elseBody) {
+            if (elifStmt->type == Stmt::Type::Elif) {
+                std::string elifCond;
+                if (elifStmt->conditionExpr) {
+                    elifCond = genExpr(*elifStmt->conditionExpr);
+                } else {
+                    auto fmtF = [](float v) {
+                        std::string s = std::to_string(v);
+                        if (s.find('.') != std::string::npos) {
+                            while (!s.empty() && s.back() == '0') s.pop_back();
+                            if (!s.empty() && s.back() == '.') s.pop_back();
+                        }
+                        return s;
+                    };
+                    elifCond = elifStmt->conditionVar + " > " + fmtF(elifStmt->conditionValue);
+                }
+                out += "    else if (" + elifCond + ")\n    {\n";
+                for (const auto& b : elifStmt->thenBody) genStmt(*b, out);
+                out += "    }\n";
+            } else {
+                // Final else body
+                out += "    else\n    {\n";
+                for (const auto& b : elifStmt->thenBody) genStmt(*b, out);
+                out += "    }\n";
+                hasFinalElse = true;
+            }
         }
         break;
     }
@@ -1084,6 +1202,15 @@ inline std::string CodeGen::generate() {
     out += "#include <scripting/Native.h>\n";
     out += "#include <core/FMEngine.h>\n";
     out += "#include <cstdio>\n";
+    out += "#include <cmath>\n";
+    out += "#include <algorithm>\n";
+    out += "\n";
+    // Math helper functions
+    out += "static float fm_abs(float v) { return std::abs(v); }\n";
+    out += "static float fm_min(float a, float b) { return std::min(a, b); }\n";
+    out += "static float fm_max(float a, float b) { return std::max(a, b); }\n";
+    out += "static float fm_clamp(float v, float lo, float hi) { return std::max(lo, std::min(v, hi)); }\n";
+    out += "static float fm_sqrt(float v) { return std::sqrt(v); }\n";
     out += "\n";
     // Emit function definitions before main()
     for (const auto& func : script_.functions) {
@@ -1093,14 +1220,33 @@ inline std::string CodeGen::generate() {
     out += "int main() {\n";
     out += "    fm::GameScene scene;\n";
     out += "    FMEngine engine;\n";
+    out += "    double deltaTime = 0.0;\n";
     // Declare all variables (SetVar + if-condition variables) up front.
     // Recurse into if-bodies so nested assignments get declarations too.
     std::unordered_set<std::string> declared;
     auto collectVars = [&](const Stmt& stmt, auto&& self) -> void {
         if (stmt.type == Stmt::Type::SetVar && !stmt.varName.empty()) {
+            // Check if the expression is a string — declare as std::string
+            bool isString = stmt.expr && stmt.expr->kind == Expr::Kind::String;
+            if (stmt.expr && stmt.expr->kind == Expr::Kind::Binary &&
+                stmt.expr->op == "+") {
+                // String concatenation — check if either side is a string
+                if (stmt.expr->left && (stmt.expr->left->kind == Expr::Kind::String ||
+                    (stmt.expr->left->kind == Expr::Kind::Binary && stmt.expr->left->op == "+"))) {
+                    isString = true;
+                }
+                if (stmt.expr->right && (stmt.expr->right->kind == Expr::Kind::String ||
+                    (stmt.expr->right->kind == Expr::Kind::Binary && stmt.expr->right->op == "+"))) {
+                    isString = true;
+                }
+            }
             if (declared.find(stmt.varName) == declared.end()) {
                 declared.insert(stmt.varName);
-                out += "    float " + stmt.varName + " = 0.0f;\n";
+                if (isString) {
+                    out += "    std::string " + stmt.varName + " = \"\";\n";
+                } else {
+                    out += "    float " + stmt.varName + " = 0.0f;\n";
+                }
             }
         }
         if (stmt.type == Stmt::Type::Array && !stmt.arrayName.empty()) {
@@ -1109,8 +1255,9 @@ inline std::string CodeGen::generate() {
                 out += "    std::vector<float> " + stmt.arrayName + "(10);\n";
             }
         }
-        if (stmt.type == Stmt::Type::If && !stmt.conditionVar.empty()) {
-            if (declared.find(stmt.conditionVar) == declared.end()) {
+        if (stmt.type == Stmt::Type::If) {
+            if (!stmt.conditionVar.empty() &&
+                declared.find(stmt.conditionVar) == declared.end()) {
                 declared.insert(stmt.conditionVar);
                 out += "    float " + stmt.conditionVar + " = 0.0f;\n";
             }
@@ -1134,6 +1281,7 @@ inline std::string CodeGen::generate() {
 
     out += "\n    // Main loop\n";
     out += "    while (engine.shouldRun()) {\n";
+    out += "        deltaTime = engine.getDeltaTime();\n";
     out += "        engine.tick();\n";
     out += "        scene.update(static_cast<float>(engine.getDeltaTime()));\n";
     out += "    }\n";
@@ -1178,8 +1326,9 @@ inline std::vector<std::string> ScriptCompiler::suggest(const std::string& parti
         // keywords/identifiers.
         static const std::vector<std::string> allKeywords = {
             "start", "stop", "create", "set", "get", "run",
-            "if", "then", "else", "end",
-            "repeat", "while", "func", "return"
+            "if", "then", "else", "elif", "end",
+            "repeat", "while", "func", "return",
+            "break", "continue", "print", "array", "length", "delta"
         };
         if (last.type == TokenType::Keyword || last.type == TokenType::Identifier) {
             // If typing an identifier, suggest all keywords + common props
@@ -1195,8 +1344,9 @@ inline std::vector<std::string> ScriptCompiler::suggest(const std::string& parti
     } else {
         static const std::vector<std::string> allKeywords = {
             "start", "stop", "create", "set", "get", "run",
-            "if", "then", "else", "end",
-            "repeat", "while", "func", "return"
+            "if", "then", "else", "elif", "end",
+            "repeat", "while", "func", "return",
+            "break", "continue", "print", "array", "length", "delta"
         };
         suggestions.insert(suggestions.end(), allKeywords.begin(), allKeywords.end());
     }
