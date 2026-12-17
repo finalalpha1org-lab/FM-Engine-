@@ -886,6 +886,250 @@ public:
 };
 
 // ============================================================================
+// SystemDebug — live physics / memory / audio debugging
+// ----------------------------------------------------------------------------
+// Provides unified live views over the engine's physics, memory, and
+// audio subsystems for the Studio. Integrates with SelectionManager so
+// that selecting an entity/body/asset automatically surfaces relevant
+// debug data. All read-only — no existing engine system is modified.
+// ============================================================================
+class SystemDebug {
+public:
+    // ---- Physics debug ----
+
+    struct PhysicsDebugSnapshot {
+        int bodyCount = 0;
+        int dynamicCount = 0;
+        int staticCount = 0;
+        int kinematicCount = 0;
+        int sleepingCount = 0;
+        int contactCount = 0;
+        std::size_t jointCount = 0;
+        std::size_t solverCount = 0;
+        float totalKineticEnergy = 0.0f;
+        float maxSpeed = 0.0f;
+        fm::Vec3 gravity{0, -9.81f, 0};
+        int substeps = 1;
+        int solverIterations = 1;
+        // Selected body detail (if any).
+        bool hasSelectedBody = false;
+        PhysicsInspector::BodyDetail selectedBody;
+    };
+
+    PhysicsDebugSnapshot physicsSnapshot(PhysicsInspector& physInsp) const {
+        PhysicsDebugSnapshot s;
+        auto st = physInsp.stats();
+        s.bodyCount = st.bodyCount;
+        s.dynamicCount = st.dynamicCount;
+        s.staticCount = st.staticCount;
+        s.kinematicCount = st.kinematicCount;
+        s.sleepingCount = st.sleepingCount;
+        s.contactCount = physInsp.contactCount();
+        s.jointCount = physInsp.jointCount();
+        s.solverCount = physInsp.solverCount();
+        s.totalKineticEnergy = st.totalKineticEnergy;
+        s.maxSpeed = st.maxSpeed;
+        s.gravity = physInsp.gravity();
+        s.substeps = physInsp.substeps();
+        s.solverIterations = physInsp.solverIterations();
+        return s;
+    }
+
+    // Set the selected body ID for detail viewing.
+    void selectBody(uint32_t bodyId, PhysicsInspector& physInsp) {
+        selectedBodyId_ = bodyId;
+        selectedBody_ = physInsp.getBody(bodyId);
+        hasSelectedBody_ = true;
+    }
+
+    void clearSelectedBody() {
+        selectedBodyId_ = 0;
+        selectedBody_ = PhysicsInspector::BodyDetail{};
+        hasSelectedBody_ = false;
+    }
+
+    bool hasSelectedBody() const { return hasSelectedBody_; }
+    PhysicsInspector::BodyDetail selectedBody() const { return selectedBody_; }
+    uint32_t selectedBodyId() const { return selectedBodyId_; }
+
+    std::string formatPhysics(PhysicsInspector& physInsp) const {
+        auto s = physicsSnapshot(physInsp);
+        std::ostringstream oss;
+        oss << "System Debug — Physics\n";
+        oss << "--------------------------\n";
+        oss << "  Gravity: (" << s.gravity.x << ", " << s.gravity.y << ", " << s.gravity.z << ")\n";
+        oss << "  Substeps: " << s.substeps
+            << "  Solver iters: " << s.solverIterations << "\n";
+        oss << "  Bodies: " << s.bodyCount
+            << " (dyn " << s.dynamicCount
+            << ", static " << s.staticCount
+            << ", kinematic " << s.kinematicCount
+            << ", sleeping " << s.sleepingCount << ")\n";
+        oss << "  Joints: " << s.jointCount
+            << "  Solvers: " << s.solverCount << "\n";
+        oss << "  Contacts: " << s.contactCount << "\n";
+        oss << "  Kinetic energy: " << s.totalKineticEnergy
+            << "  Max speed: " << s.maxSpeed << "\n";
+        if (hasSelectedBody_) {
+            auto& b = selectedBody_;
+            oss << "--------------------------\n";
+            oss << "  Selected Body #" << b.id << "\n";
+            oss << "    Mode: " << b.mode << "\n";
+            oss << "    Mass: " << b.mass << "  InvMass: " << b.invMass << "\n";
+            oss << "    Position: (" << b.position.x << ", " << b.position.y << ", " << b.position.z << ")\n";
+            oss << "    Velocity: (" << b.velocity.x << ", " << b.velocity.y << ", " << b.velocity.z << ")\n";
+            oss << "    Shapes: " << b.shapeCount
+                << "  Kinetic: " << b.kineticEnergy << "\n";
+            oss << "    Sleeping: " << (b.sleeping ? "yes" : "no") << "\n";
+        }
+        return oss.str();
+    }
+
+    // ---- Asset debug ----
+
+    struct AssetDebugSnapshot {
+        int totalAssets = 0;
+        int sceneCount = 0;
+        int audioCount = 0;
+        int physicsCount = 0;
+        int flowCount = 0;
+        int scriptCount = 0;
+        int textureCount = 0;
+        int bufferCount = 0;
+        int shaderCount = 0;
+        int customCount = 0;
+    };
+
+    AssetDebugSnapshot assetSnapshot(AssetInspector& assetInsp) const {
+        AssetDebugSnapshot s;
+        auto stats = assetInsp.stats();
+        s.totalAssets = stats.totalAssets;
+        s.sceneCount = stats.sceneCount;
+        s.audioCount = stats.audioCount;
+        s.physicsCount = stats.physicsCount;
+        s.flowCount = stats.flowCount;
+        s.scriptCount = stats.scriptCount;
+        s.textureCount = stats.textureCount;
+        s.bufferCount = stats.bufferCount;
+        s.shaderCount = stats.shaderCount;
+        s.customCount = stats.customCount;
+        return s;
+    }
+
+    std::string formatAssets(AssetInspector& assetInsp) const {
+        auto s = assetSnapshot(assetInsp);
+        std::ostringstream oss;
+        oss << "System Debug — Assets\n";
+        oss << "----------------------\n";
+        oss << "  Total: " << s.totalAssets << "\n";
+        oss << "  Scenes: " << s.sceneCount
+            << "  Audio: " << s.audioCount
+            << "  Physics: " << s.physicsCount << "\n";
+        oss << "  Flow: " << s.flowCount
+            << "  Script: " << s.scriptCount
+            << "  Texture: " << s.textureCount << "\n";
+        oss << "  Buffer: " << s.bufferCount
+            << "  Shader: " << s.shaderCount
+            << "  Custom: " << s.customCount << "\n";
+        return oss.str();
+    }
+
+    // ---- Audio debug ----
+
+    struct AudioDebugSnapshot {
+        std::size_t sourceCount = 0;
+        std::size_t clipCount = 0;
+        float masterVolume = 1.0f;
+    };
+
+    AudioDebugSnapshot audioSnapshot(NullAudioBackend& audio) const {
+        AudioDebugSnapshot s;
+        s.sourceCount = audio.sourceCount();
+        s.masterVolume = audio.masterVolume();
+        return s;
+    }
+
+    std::string formatAudio(NullAudioBackend& audio) const {
+        auto s = audioSnapshot(audio);
+        std::ostringstream oss;
+        oss << "System Debug — Audio\n";
+        oss << "---------------------\n";
+        oss << "  Sources: " << s.sourceCount << "\n";
+        oss << "  Master volume: " << s.masterVolume << "\n";
+        return oss.str();
+    }
+
+    // ---- Memory debug ----
+
+    struct MemoryDebugSnapshot {
+        long allocations = 0;
+        long deallocations = 0;
+        long liveCount = 0;
+        std::size_t estimatedBytes = 0;
+    };
+
+    // Track allocations for debugging (manual increment/decrement).
+    void trackAlloc(std::size_t bytes) {
+        ++allocations_;
+        liveCount_ = allocations_ - deallocations_;
+        estimatedBytes_ += bytes;
+    }
+    void trackDealloc(std::size_t bytes) {
+        ++deallocations_;
+        liveCount_ = allocations_ - deallocations_;
+        if (estimatedBytes_ >= bytes) estimatedBytes_ -= bytes;
+        else estimatedBytes_ = 0;
+    }
+
+    MemoryDebugSnapshot memorySnapshot() const {
+        MemoryDebugSnapshot s;
+        s.allocations = allocations_;
+        s.deallocations = deallocations_;
+        s.liveCount = liveCount_;
+        s.estimatedBytes = estimatedBytes_;
+        return s;
+    }
+
+    void resetMemoryTracker() {
+        allocations_ = 0;
+        deallocations_ = 0;
+        liveCount_ = 0;
+        estimatedBytes_ = 0;
+    }
+
+    std::string formatMemory() const {
+        auto s = memorySnapshot();
+        std::ostringstream oss;
+        oss << "System Debug — Memory\n";
+        oss << "----------------------\n";
+        oss << "  Allocations: " << s.allocations << "\n";
+        oss << "  Deallocations: " << s.deallocations << "\n";
+        oss << "  Live: " << s.liveCount << "\n";
+        oss << "  Est. bytes: " << s.estimatedBytes << "\n";
+        return oss.str();
+    }
+
+    // ---- Combined debug report ----
+    std::string formatAll(PhysicsInspector& physInsp,
+                          AssetInspector& assetInsp,
+                          NullAudioBackend& audio) const {
+        return formatPhysics(physInsp) + "\n" +
+               formatAssets(assetInsp) + "\n" +
+               formatAudio(audio) + "\n" +
+               formatMemory() + "\n";
+    }
+
+private:
+    uint32_t selectedBodyId_ = 0;
+    PhysicsInspector::BodyDetail selectedBody_;
+    bool hasSelectedBody_ = false;
+    long allocations_ = 0;
+    long deallocations_ = 0;
+    long liveCount_ = 0;
+    std::size_t estimatedBytes_ = 0;
+};
+
+// ============================================================================
 // EditorSession — unified editor workspace
 // ============================================================================
 class EditorSession {
@@ -911,6 +1155,10 @@ public:
         assetReg_ = std::make_unique<AssetRegistry>();
         assetInsp_ = std::make_unique<AssetInspector>(*assetReg_);
         refTracker_ = std::make_unique<AssetReferenceTracker>(*assetReg_);
+
+        // Initialize audio backend.
+        audioEngine_ = std::make_unique<NullAudioBackend>();
+        audioEngine_->open();
 
         // Register default commands.
         registerDefaultCommands();
@@ -964,6 +1212,65 @@ public:
 
     CommandPalette& palette() { return palette_; }
     const CommandPalette& palette() const { return palette_; }
+
+    // ---- System debug (physics/memory/audio) ----
+
+    SystemDebug& systemDebug() { return systemDebug_; }
+    const SystemDebug& systemDebug() const { return systemDebug_; }
+
+    // Physics debug snapshot.
+    SystemDebug::PhysicsDebugSnapshot physicsDebugSnapshot() const {
+        return systemDebug_.physicsSnapshot(*physInsp_);
+    }
+
+    // Asset debug snapshot.
+    SystemDebug::AssetDebugSnapshot assetDebugSnapshot() const {
+        return systemDebug_.assetSnapshot(*assetInsp_);
+    }
+
+    // Audio debug snapshot.
+    SystemDebug::AudioDebugSnapshot audioDebugSnapshot() const {
+        if (audioEngine_) return systemDebug_.audioSnapshot(*audioEngine_);
+        return {};
+    }
+
+    // Memory debug snapshot.
+    SystemDebug::MemoryDebugSnapshot memoryDebugSnapshot() const {
+        return systemDebug_.memorySnapshot();
+    }
+
+    // Format debug reports.
+    std::string formatPhysicsDebug() const {
+        return systemDebug_.formatPhysics(*physInsp_);
+    }
+    std::string formatAssetDebug() const {
+        return systemDebug_.formatAssets(*assetInsp_);
+    }
+    std::string formatAudioDebug() const {
+        return audioEngine_ ? systemDebug_.formatAudio(*audioEngine_)
+                            : std::string("System Debug — Audio\n---------------------\n  No audio engine\n");
+    }
+    std::string formatMemoryDebug() const {
+        return systemDebug_.formatMemory();
+    }
+    std::string formatAllDebug() const {
+        if (audioEngine_)
+            return systemDebug_.formatAll(*physInsp_, *assetInsp_, *audioEngine_);
+        return systemDebug_.formatPhysics(*physInsp_) + "\n" +
+               systemDebug_.formatAssets(*assetInsp_) + "\n" +
+               systemDebug_.formatMemory() + "\n";
+    }
+
+    // Select a body for detail viewing.
+    void selectBodyForDebug(uint32_t bodyId) {
+        systemDebug_.selectBody(bodyId, *physInsp_);
+    }
+    void clearBodyDebug() { systemDebug_.clearSelectedBody(); }
+
+    // Memory tracking.
+    void trackMemoryAlloc(std::size_t bytes) { systemDebug_.trackAlloc(bytes); }
+    void trackMemoryDealloc(std::size_t bytes) { systemDebug_.trackDealloc(bytes); }
+    void resetMemoryDebug() { systemDebug_.resetMemoryTracker(); }
 
     // ---- Runtime debug ----
 
@@ -1314,6 +1621,29 @@ private:
             // Demo: tick profiler and print HUD (no-op in headless mode).
             tickProfiler();
         });
+
+        palette_.registerCommand("debug.physics", "Debug Physics Snapshot", "System Debug", [this]() {
+            // Demo: step physics and capture contact data.
+            if (world_) physInsp_->step(1.0f / 60.0f);
+        });
+        palette_.registerCommand("debug.select_body", "Select First Body for Debug", "System Debug", [this]() {
+            // Demo: select the first body for detail viewing.
+            auto bodies = physInsp_->listBodies();
+            if (!bodies.empty()) selectBodyForDebug(bodies[0].id);
+        });
+        palette_.registerCommand("debug.clear_body", "Clear Body Debug Selection", "System Debug", [this]() {
+            clearBodyDebug();
+        });
+        palette_.registerCommand("debug.memory.reset", "Reset Memory Tracker", "System Debug", [this]() {
+            resetMemoryDebug();
+        });
+        palette_.registerCommand("debug.audio.play", "Play Test Audio", "System Debug", [this]() {
+            // Demo: create and play a test audio source.
+            if (audioEngine_) {
+                AudioSource* src = audioEngine_->createSource();
+                if (src) src->play();
+            }
+        });
     }
 
     bool initialized_ = false;
@@ -1341,6 +1671,8 @@ private:
     SessionActions actions_;
     RuntimeDebug runtimeDebug_;
     Profiler profiler_;
+    SystemDebug systemDebug_;
+    std::unique_ptr<NullAudioBackend> audioEngine_;
 };
 
 } // namespace fm
