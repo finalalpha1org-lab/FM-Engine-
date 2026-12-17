@@ -41,6 +41,7 @@
 #include <string>
 #include <vector>
 #include <unordered_set>
+#include <cstdio>
 
 namespace fm {
 
@@ -79,28 +80,35 @@ struct ScriptError {
 // Statement types
 struct Stmt {
     enum class Type { Start, Stop, Create, Set, Get, Run, If, SetVar,
-                      Repeat, While, Return };
+                      Repeat, While, Return, Print, Array };
     Type type;
     // Common fields
     std::string identifier;     // node name, object name, property, or var name
     std::vector<std::string> args; // string arguments (node names)
     std::vector<float> numbers;    // numeric arguments
-    // If statement: condition identifier + value
+    // If statement: condition identifier + value (legacy) or expression
     std::string conditionVar;
     float conditionValue = 0.0f;
-    std::unique_ptr<Stmt> thenBody;
-    std::unique_ptr<Stmt> elseBody;
+    std::unique_ptr<struct Expr> conditionExpr;
+    std::vector<std::unique_ptr<Stmt>> thenBody;
+    std::vector<std::unique_ptr<Stmt>> elseBody;
     // SetVar statement: variable name + assignment expression
     std::string varName;
     std::unique_ptr<struct Expr> expr;
     // Repeat loop: repeat count + body statement
     int repeatCount = 0;
-    std::unique_ptr<Stmt> repeatBody;
+    std::vector<std::unique_ptr<Stmt>> repeatBody;
     // While loop: condition expression + body statement
     std::unique_ptr<struct Expr> whileCond;
-    std::unique_ptr<Stmt> whileBody;
+    std::vector<std::unique_ptr<Stmt>> whileBody;
     // Return statement: optional expression
     std::unique_ptr<struct Expr> returnExpr;
+    // Print statement: expression to print
+    std::unique_ptr<struct Expr> printExpr;
+    // Array statement: array name + optional index + value/expression
+    std::string arrayName;
+    std::unique_ptr<struct Expr> arrayIndex;
+    std::unique_ptr<struct Expr> arrayValue;
 
     Stmt(Type t) : type(t) {}
 };
@@ -111,7 +119,7 @@ struct Expr {
     Kind kind;
     float number = 0.0f;          // for Kind::Number
     std::string variable;         // for Kind::Variable
-    char op = '+';                // for Kind::Binary: + - * /
+    std::string op;               // for Kind::Binary: + - * / < > <= >= == != && ||
     std::unique_ptr<Expr> left;   // for Kind::Binary
     std::unique_ptr<Expr> right;  // for Kind::Binary
     std::string callName;               // for Kind::Call
@@ -119,6 +127,7 @@ struct Expr {
 
     Expr() = default;
     explicit Expr(Kind k) : kind(k) {}
+    Expr(Kind k, std::string o) : kind(k), op(std::move(o)) {}
 };
 
 struct FuncDef {
@@ -210,14 +219,18 @@ private:
     std::unique_ptr<Stmt> parseStatement();
     std::unique_ptr<Stmt> parseIf();
     std::unique_ptr<Stmt> parseLoop();
+    std::vector<std::unique_ptr<Stmt>> parseBlock();
     std::unique_ptr<FuncDef> parseFuncDef();
     std::unique_ptr<Stmt> parseSimple();
     std::vector<std::string> parseStringArgs();
     std::vector<float> parseNumbers();
     std::vector<std::string> parseParams();
 
-    // Expression parsing (precedence: * / then + -)
+    // Expression parsing (full precedence: || && comparison + - * /)
     std::unique_ptr<Expr> parseExpression();
+    std::unique_ptr<Expr> parseLogicalOr();
+    std::unique_ptr<Expr> parseLogicalAnd();
+    std::unique_ptr<Expr> parseComparison();
     std::unique_ptr<Expr> parseTerm();
     std::unique_ptr<Expr> parseFactor();
 };
@@ -278,7 +291,8 @@ inline std::vector<Token> Lexer::tokenize() {
     static const std::vector<std::string> keywords = {
         "start", "stop", "create", "set", "get", "run",
         "if", "then", "else", "end",
-        "repeat", "while", "func", "return"
+        "repeat", "while", "func", "return",
+        "print", "array", "length"
     };
     std::vector<Token> tokens;
 
@@ -352,14 +366,47 @@ inline std::vector<Token> Lexer::tokenize() {
         }
 
         // Punctuation
-        if (c == '(' || c == ')' || c == ',' || c == ':') {
+        if (c == '(' || c == ')' || c == ',' || c == ':' ||
+            c == '[' || c == ']') {
             tokens.push_back(Token(TokenType::Punctuation, std::string(1, c),
                                    line_, col_));
             advance();
             continue;
         }
 
-        // Operators: + - * / < >
+        // Multi-char operators: <= >= == != && ||
+        if (c == '<' && peek(1) == '=') {
+            tokens.push_back(Token(TokenType::Operator, "<=", line_, col_));
+            advance(); advance();
+            continue;
+        }
+        if (c == '>' && peek(1) == '=') {
+            tokens.push_back(Token(TokenType::Operator, ">=", line_, col_));
+            advance(); advance();
+            continue;
+        }
+        if (c == '=' && peek(1) == '=') {
+            tokens.push_back(Token(TokenType::Operator, "==", line_, col_));
+            advance(); advance();
+            continue;
+        }
+        if (c == '!' && peek(1) == '=') {
+            tokens.push_back(Token(TokenType::Operator, "!=", line_, col_));
+            advance(); advance();
+            continue;
+        }
+        if (c == '&' && peek(1) == '&') {
+            tokens.push_back(Token(TokenType::Operator, "&&", line_, col_));
+            advance(); advance();
+            continue;
+        }
+        if (c == '|' && peek(1) == '|') {
+            tokens.push_back(Token(TokenType::Operator, "||", line_, col_));
+            advance(); advance();
+            continue;
+        }
+
+        // Single-char operators: + - * / < >
         if (c == '+' || c == '-' || c == '*' || c == '/' ||
             c == '<' || c == '>') {
             tokens.push_back(Token(TokenType::Operator, std::string(1, c),
@@ -426,16 +473,18 @@ inline std::unique_ptr<Stmt> Parser::parseIf() {
     auto stmt = std::make_unique<Stmt>(Stmt::Type::If);
     acceptKeyword("if");
 
-    // if <identifier> <number>  →  if (var > value)
-    if (peek().type != TokenType::Identifier) {
-        return nullptr;
+    // Legacy: if <identifier> <number>  →  if (var > value)
+    if (peek().type == TokenType::Identifier &&
+        peek(1).type == TokenType::Number) {
+        stmt->conditionVar = advance().text;
+        stmt->conditionValue = std::stof(advance().text);
+    } else {
+        // if <expr> then ...  — expression can be a comparison
+        stmt->conditionExpr = parseExpression();
+        if (!stmt->conditionExpr) {
+            return nullptr;
+        }
     }
-    stmt->conditionVar = advance().text;
-
-    if (peek().type != TokenType::Number) {
-        return nullptr;
-    }
-    stmt->conditionValue = std::stof(advance().text);
 
     // "then" may be on the same line or the next line.
     while (match(TokenType::Newline)) {}
@@ -444,19 +493,36 @@ inline std::unique_ptr<Stmt> Parser::parseIf() {
     }
     while (match(TokenType::Newline)) {}
 
-    stmt->thenBody = parseStatement();
-    if (!stmt->thenBody) return nullptr;
+    stmt->thenBody = parseBlock();
 
     // Optional else
     while (match(TokenType::Newline)) {}
     if (acceptKeyword("else")) {
         while (match(TokenType::Newline)) {}
-        stmt->elseBody = parseStatement();
+        stmt->elseBody = parseBlock();
     }
 
     while (match(TokenType::Newline)) {}
     acceptKeyword("end");
     return stmt;
+}
+
+inline std::vector<std::unique_ptr<Stmt>> Parser::parseBlock() {
+    // Parse statements until "end" keyword
+    std::vector<std::unique_ptr<Stmt>> block;
+    while (!atEnd() && !checkKeyword("end")) {
+        if (match(TokenType::Newline)) continue;
+        if (atEnd()) break;
+        auto stmt = parseStatement();
+        if (!stmt) {
+            while (!atEnd() && peek().type != TokenType::Newline &&
+                   peek().type != TokenType::Eof && !checkKeyword("end")) advance();
+            continue;
+        }
+        block.push_back(std::move(stmt));
+        match(TokenType::Newline);
+    }
+    return block;
 }
 
 inline std::unique_ptr<Stmt> Parser::parseLoop() {
@@ -466,38 +532,20 @@ inline std::unique_ptr<Stmt> Parser::parseLoop() {
         if (peek().type != TokenType::Number) return nullptr;
         stmt->repeatCount = static_cast<int>(std::stof(advance().text));
         while (match(TokenType::Newline)) {}
-        stmt->repeatBody = parseStatement();
-        if (!stmt->repeatBody) return nullptr;
+        stmt->repeatBody = parseBlock();
         while (match(TokenType::Newline)) {}
         acceptKeyword("end");
         return stmt;
     }
 
     if (acceptKeyword("while")) {
-        // while <var> <op> <value> <body> end
+        // while <expr> <body> end  — expr is a comparison or logical expression
         auto stmt = std::make_unique<Stmt>(Stmt::Type::While);
-        if (peek().type != TokenType::Identifier) return nullptr;
-        std::string var = advance().text;
-        if (peek().type != TokenType::Operator ||
-            (peek().text != "<" && peek().text != ">")) return nullptr;
-        std::string op = advance().text;
-        if (peek().type != TokenType::Number) return nullptr;
-        float val = std::stof(advance().text);
-
-        // Build a binary expression for the condition
-        auto left = std::make_unique<Expr>(Expr::Kind::Variable);
-        left->variable = var;
-        auto right = std::make_unique<Expr>(Expr::Kind::Number);
-        right->number = val;
-        auto cond = std::make_unique<Expr>(Expr::Kind::Binary);
-        cond->op = op[0];
-        cond->left = std::move(left);
-        cond->right = std::move(right);
-        stmt->whileCond = std::move(cond);
+        stmt->whileCond = parseExpression();
+        if (!stmt->whileCond) return nullptr;
 
         while (match(TokenType::Newline)) {}
-        stmt->whileBody = parseStatement();
-        if (!stmt->whileBody) return nullptr;
+        stmt->whileBody = parseBlock();
         while (match(TokenType::Newline)) {}
         acceptKeyword("end");
         return stmt;
@@ -600,6 +648,51 @@ inline std::unique_ptr<Stmt> Parser::parseSimple() {
         }
         return stmt;
     }
+    if (acceptKeyword("print")) {
+        // print <expr>  or  print "text"
+        auto stmt = std::make_unique<Stmt>(Stmt::Type::Print);
+        if (peek().type == TokenType::String) {
+            // String literal — store as a variable for codegen
+            auto e = std::make_unique<Expr>(Expr::Kind::Variable);
+            e->variable = "\"" + advance().text + "\"";
+            stmt->printExpr = std::move(e);
+        } else {
+            stmt->printExpr = parseExpression();
+            if (!stmt->printExpr) return nullptr;
+        }
+        return stmt;
+    }
+    if (acceptKeyword("array")) {
+        // array <name> [index] = <expr>   or   array <name> <expr> (set)
+        auto stmt = std::make_unique<Stmt>(Stmt::Type::Array);
+        if (peek().type != TokenType::Identifier) return nullptr;
+        stmt->arrayName = advance().text;
+        // Check for index: array name [ expr ] value
+        if (peek().type == TokenType::Punctuation && peek().text == "[") {
+            advance(); // skip "["
+            stmt->arrayIndex = parseExpression();
+            if (!stmt->arrayIndex) return nullptr;
+            if (peek().type != TokenType::Punctuation || peek().text != "]") {
+                return nullptr;
+            }
+            advance(); // skip "]"
+            // Expect "=" then value (or just value)
+            if (peek().type == TokenType::Operator && peek().text == "=") {
+                advance();
+            }
+            stmt->arrayValue = parseExpression();
+            if (!stmt->arrayValue) return nullptr;
+        } else if (peek().type == TokenType::Operator && peek().text == "=") {
+            // array <name> = <expr> — set index 0
+            advance();
+            stmt->arrayIndex = std::make_unique<Expr>(Expr::Kind::Number);
+            stmt->arrayIndex->number = 0.0f;
+            stmt->arrayValue = parseExpression();
+            if (!stmt->arrayValue) return nullptr;
+        }
+        // else: bare declaration "array scores" — no value, just declare
+        return stmt;
+    }
     if (acceptKeyword("return")) {
         // return <expr>
         auto stmt = std::make_unique<Stmt>(Stmt::Type::Return);
@@ -650,6 +743,14 @@ inline std::unique_ptr<Expr> Parser::parseFactor() {
         e->number = std::stof(advance().text);
         return e;
     }
+    if (peek().type == TokenType::String) {
+        auto e = std::make_unique<Expr>(Expr::Kind::Number);
+        // String literal used as a number-expression — store 0, keep string in variable
+        // Actually, strings are handled separately in Print. For expressions, treat as 0.
+        e->number = 0.0f;
+        advance();
+        return e;
+    }
     if (peek().type == TokenType::Identifier) {
         // Check for function call: name ( ... )
         if (peek(1).type == TokenType::Punctuation && peek(1).text == "(") {
@@ -675,6 +776,21 @@ inline std::unique_ptr<Expr> Parser::parseFactor() {
             advance(); // skip ")"
             return e;
         }
+        // Check for array access: name [ expr ]
+        if (peek(1).type == TokenType::Punctuation && peek(1).text == "[") {
+            auto e = std::make_unique<Expr>(Expr::Kind::Binary);
+            e->op = "INDEX";
+            e->variable = advance().text;
+            advance(); // skip "["
+            auto idx = parseExpression();
+            if (!idx) return nullptr;
+            e->left = std::move(idx);
+            if (peek().type != TokenType::Punctuation || peek().text != "]") {
+                return nullptr;
+            }
+            advance(); // skip "]"
+            return e;
+        }
         auto e = std::make_unique<Expr>(Expr::Kind::Variable);
         e->variable = advance().text;
         return e;
@@ -688,12 +804,45 @@ inline std::unique_ptr<Expr> Parser::parseTerm() {
 
     while (peek().type == TokenType::Operator &&
            (peek().text == "*" || peek().text == "/")) {
-        char op = peek().text[0];
-        advance();
+        std::string op = advance().text;
         auto right = parseFactor();
         if (!right) return nullptr;
-        auto bin = std::make_unique<Expr>(Expr::Kind::Binary);
-        bin->op = op;
+        auto bin = std::make_unique<Expr>(Expr::Kind::Binary, op);
+        bin->left = std::move(left);
+        bin->right = std::move(right);
+        left = std::move(bin);
+    }
+    return left;
+}
+
+inline std::unique_ptr<Expr> Parser::parseComparison() {
+    auto left = parseTerm();
+    if (!left) return nullptr;
+
+    while (peek().type == TokenType::Operator &&
+           (peek().text == "<" || peek().text == ">" ||
+            peek().text == "<=" || peek().text == ">=" ||
+            peek().text == "==" || peek().text == "!=")) {
+        std::string op = advance().text;
+        auto right = parseTerm();
+        if (!right) return nullptr;
+        auto bin = std::make_unique<Expr>(Expr::Kind::Binary, op);
+        bin->left = std::move(left);
+        bin->right = std::move(right);
+        left = std::move(bin);
+    }
+    return left;
+}
+
+inline std::unique_ptr<Expr> Parser::parseLogicalAnd() {
+    auto left = parseComparison();
+    if (!left) return nullptr;
+
+    while (peek().type == TokenType::Operator && peek().text == "&&") {
+        std::string op = advance().text;
+        auto right = parseComparison();
+        if (!right) return nullptr;
+        auto bin = std::make_unique<Expr>(Expr::Kind::Binary, op);
         bin->left = std::move(left);
         bin->right = std::move(right);
         left = std::move(bin);
@@ -702,17 +851,31 @@ inline std::unique_ptr<Expr> Parser::parseTerm() {
 }
 
 inline std::unique_ptr<Expr> Parser::parseExpression() {
-    auto left = parseTerm();
+    auto left = parseLogicalOr();
     if (!left) return nullptr;
 
     while (peek().type == TokenType::Operator &&
            (peek().text == "+" || peek().text == "-")) {
-        char op = peek().text[0];
-        advance();
-        auto right = parseTerm();
+        std::string op = advance().text;
+        auto right = parseLogicalOr();
         if (!right) return nullptr;
-        auto bin = std::make_unique<Expr>(Expr::Kind::Binary);
-        bin->op = op;
+        auto bin = std::make_unique<Expr>(Expr::Kind::Binary, op);
+        bin->left = std::move(left);
+        bin->right = std::move(right);
+        left = std::move(bin);
+    }
+    return left;
+}
+
+inline std::unique_ptr<Expr> Parser::parseLogicalOr() {
+    auto left = parseLogicalAnd();
+    if (!left) return nullptr;
+
+    while (peek().type == TokenType::Operator && peek().text == "||") {
+        std::string op = advance().text;
+        auto right = parseLogicalAnd();
+        if (!right) return nullptr;
+        auto bin = std::make_unique<Expr>(Expr::Kind::Binary, op);
         bin->left = std::move(left);
         bin->right = std::move(right);
         left = std::move(bin);
@@ -759,6 +922,9 @@ inline std::string CodeGen::genExpr(const Expr& expr) const {
     case Expr::Kind::Variable:
         return expr.variable;
     case Expr::Kind::Binary:
+        if (expr.op == "INDEX") {
+            return expr.variable + "[" + genExpr(*expr.left) + "]";
+        }
         return "(" + genExpr(*expr.left) + " " + expr.op + " " +
                genExpr(*expr.right) + ")";
     case Expr::Kind::Call: {
@@ -828,16 +994,35 @@ inline void CodeGen::genStmt(const Stmt& stmt, std::string& out) {
         out += "    " + stmt.varName + " = " + genExpr(*stmt.expr) + ";\n";
         break;
     }
+    case Stmt::Type::Print: {
+        std::string val = stmt.printExpr ? genExpr(*stmt.printExpr) : "0";
+        // If it's a string literal (variable contains quoted text), use %s
+        if (val.front() == '"') {
+            out += "    std::printf(\"%s\\n\", " + val + ");\n";
+        } else {
+            out += "    std::printf(\"%f\\n\", " + val + ");\n";
+        }
+        break;
+    }
+    case Stmt::Type::Array: {
+        if (stmt.arrayValue) {
+            std::string idx = stmt.arrayIndex ? genExpr(*stmt.arrayIndex) : "0";
+            std::string val = genExpr(*stmt.arrayValue);
+            out += "    " + stmt.arrayName + "[" + idx + "] = " + val + ";\n";
+        }
+        // else: bare declaration — already declared at top of main
+        break;
+    }
     case Stmt::Type::Repeat: {
         out += "    for (int _i = 0; _i < " + std::to_string(stmt.repeatCount) +
                "; ++_i)\n    {\n";
-        if (stmt.repeatBody) genStmt(*stmt.repeatBody, out);
+        for (const auto& b : stmt.repeatBody) genStmt(*b, out);
         out += "    }\n";
         break;
     }
     case Stmt::Type::While: {
         out += "    while (" + genExpr(*stmt.whileCond) + ")\n    {\n";
-        if (stmt.whileBody) genStmt(*stmt.whileBody, out);
+        for (const auto& b : stmt.whileBody) genStmt(*b, out);
         out += "    }\n";
         break;
     }
@@ -850,22 +1035,27 @@ inline void CodeGen::genStmt(const Stmt& stmt, std::string& out) {
         break;
     }
     case Stmt::Type::If: {
-        auto fmtF = [](float v) {
-            std::string s = std::to_string(v);
-            if (s.find('.') != std::string::npos) {
-                while (!s.empty() && s.back() == '0') s.pop_back();
-                if (!s.empty() && s.back() == '.') s.pop_back();
-            }
-            return s;
-        };
-        out += "    if (" + stmt.conditionVar + " > " +
-               fmtF(stmt.conditionValue) + ")\n";
+        std::string cond;
+        if (stmt.conditionExpr) {
+            cond = genExpr(*stmt.conditionExpr);
+        } else {
+            auto fmtF = [](float v) {
+                std::string s = std::to_string(v);
+                if (s.find('.') != std::string::npos) {
+                    while (!s.empty() && s.back() == '0') s.pop_back();
+                    if (!s.empty() && s.back() == '.') s.pop_back();
+                }
+                return s;
+            };
+            cond = stmt.conditionVar + " > " + fmtF(stmt.conditionValue);
+        }
+        out += "    if (" + cond + ")\n";
         out += "    {\n";
-        if (stmt.thenBody) genStmt(*stmt.thenBody, out);
+        for (const auto& b : stmt.thenBody) genStmt(*b, out);
         out += "    }\n";
-        if (stmt.elseBody) {
+        if (!stmt.elseBody.empty()) {
             out += "    else\n    {\n";
-            genStmt(*stmt.elseBody, out);
+            for (const auto& b : stmt.elseBody) genStmt(*b, out);
             out += "    }\n";
         }
         break;
@@ -913,20 +1103,22 @@ inline std::string CodeGen::generate() {
                 out += "    float " + stmt.varName + " = 0.0f;\n";
             }
         }
+        if (stmt.type == Stmt::Type::Array && !stmt.arrayName.empty()) {
+            if (declared.find(stmt.arrayName) == declared.end()) {
+                declared.insert(stmt.arrayName);
+                out += "    std::vector<float> " + stmt.arrayName + "(10);\n";
+            }
+        }
         if (stmt.type == Stmt::Type::If && !stmt.conditionVar.empty()) {
             if (declared.find(stmt.conditionVar) == declared.end()) {
                 declared.insert(stmt.conditionVar);
                 out += "    float " + stmt.conditionVar + " = 0.0f;\n";
             }
-            if (stmt.thenBody) self(*stmt.thenBody, self);
-            if (stmt.elseBody) self(*stmt.elseBody, self);
+            for (const auto& b : stmt.thenBody) self(*b, self);
+            for (const auto& b : stmt.elseBody) self(*b, self);
         }
-        if (stmt.type == Stmt::Type::Repeat && stmt.repeatBody) {
-            self(*stmt.repeatBody, self);
-        }
-        if (stmt.type == Stmt::Type::While && stmt.whileBody) {
-            self(*stmt.whileBody, self);
-        }
+        for (const auto& b : stmt.repeatBody) self(*b, self);
+        for (const auto& b : stmt.whileBody) self(*b, self);
     };
     for (const auto& stmt : script_.statements) {
         collectVars(*stmt, collectVars);

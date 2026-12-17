@@ -355,6 +355,223 @@ int main(){
       std::string src = "func\n  return 1\n  end\n";
       CHECK(!comp.compile(src), "script: func: syntax error on missing name"); }
 
+    // === Comparisons & Logical ===
+
+    // 34. if with <= comparison
+    { fm::ScriptCompiler comp;
+      std::string src =
+          "set x 5\n"
+          "if x <= 10\n"
+          "then\n"
+          "  set y 1\n"
+          "end\n";
+      CHECK(comp.compile(src), "script: cmp: if x <= 10 compiles");
+      CHECK(comp.cppSource().find("if ((x <= 10))") != std::string::npos,
+            "script: cmp: <= generates comparison"); }
+
+    // 35. if with >= comparison
+    { fm::ScriptCompiler comp;
+      std::string src =
+          "set x 10\n"
+          "if x >= 5\n"
+          "then\n"
+          "  set y 1\n"
+          "end\n";
+      CHECK(comp.compile(src), "script: cmp: if x >= 5 compiles");
+      CHECK(comp.cppSource().find("if ((x >= 5))") != std::string::npos,
+            "script: cmp: >= generates comparison"); }
+
+    // 36. if with == comparison
+    { fm::ScriptCompiler comp;
+      std::string src =
+          "set x 10\n"
+          "if x == 10\n"
+          "then\n"
+          "  set y 1\n"
+          "end\n";
+      CHECK(comp.compile(src), "script: cmp: if x == 10 compiles");
+      CHECK(comp.cppSource().find("if ((x == 10))") != std::string::npos,
+            "script: cmp: == generates comparison"); }
+
+    // 37. if with != comparison
+    { fm::ScriptCompiler comp;
+      std::string src =
+          "set x 5\n"
+          "if x != 10\n"
+          "then\n"
+          "  set y 1\n"
+          "end\n";
+      CHECK(comp.compile(src), "script: cmp: if x != 10 compiles");
+      CHECK(comp.cppSource().find("if ((x != 10))") != std::string::npos,
+            "script: cmp: != generates comparison"); }
+
+    // 38. if with && logical
+    { fm::ScriptCompiler comp;
+      std::string src =
+          "set x 5\n"
+          "if x >= 0 && x <= 10\n"
+          "then\n"
+          "  set y 1\n"
+          "end\n";
+      CHECK(comp.compile(src), "script: cmp: if with && compiles");
+      CHECK(comp.cppSource().find("if (((x >= 0) && (x <= 10)))") != std::string::npos,
+            "script: cmp: && generates logical and"); }
+
+    // 39. if with || logical
+    { fm::ScriptCompiler comp;
+      std::string src =
+          "set x 5\n"
+          "if x < 0 || x > 10\n"
+          "then\n"
+          "  set y 1\n"
+          "end\n";
+      CHECK(comp.compile(src), "script: cmp: if with || compiles");
+      CHECK(comp.cppSource().find("if (((x < 0) || (x > 10)))") != std::string::npos,
+            "script: cmp: || generates logical or"); }
+
+    // 40. while with <= comparison
+    { fm::ScriptCompiler comp;
+      std::string src =
+          "set x 0\n"
+          "while x <= 10\n"
+          "  set x x + 1\n"
+          "end\n";
+      CHECK(comp.compile(src), "script: cmp: while x <= 10 compiles");
+      CHECK(comp.cppSource().find("while ((x <= 10))") != std::string::npos,
+            "script: cmp: while <= generates comparison"); }
+
+    // 41. while with == and &&
+    { fm::ScriptCompiler comp;
+      std::string src =
+          "set x 0\n"
+          "while x < 5 && x != 3\n"
+          "  set x x + 1\n"
+          "end\n";
+      CHECK(comp.compile(src), "script: cmp: while with && and != compiles");
+      CHECK(comp.cppSource().find("while (((x < 5) && (x != 3)))") != std::string::npos,
+            "script: cmp: while compound condition"); }
+
+    // === Print ===
+
+    // 42. print string
+    { fm::ScriptCompiler comp;
+      std::string src = "print \"Hello\"\n";
+      CHECK(comp.compile(src), "script: print: string compiles");
+      CHECK(comp.cppSource().find("std::printf(\"%s\\n\", \"Hello\");") != std::string::npos,
+            "script: print: string generates printf %s"); }
+
+    // 43. print expression
+    { fm::ScriptCompiler comp;
+      std::string src =
+          "set x 42\n"
+          "print x\n";
+      CHECK(comp.compile(src), "script: print: expression compiles");
+      CHECK(comp.cppSource().find("std::printf(\"%f\\n\", x);") != std::string::npos,
+            "script: print: expression generates printf %f"); }
+
+    // 44. print in function
+    { fm::ScriptCompiler comp;
+      std::string src =
+          "func greet()\n"
+          "  print \"hi\"\n"
+          "  return 0\n"
+          "end\n";
+      CHECK(comp.compile(src), "script: print: in function compiles");
+      CHECK(comp.cppSource().find("std::printf(\"%s\\n\", \"hi\");") != std::string::npos,
+            "script: print: in function generates printf"); }
+
+    // === Arrays ===
+
+    // 45. array declaration
+    { fm::ScriptCompiler comp;
+      std::string src = "array scores\n";
+      CHECK(comp.compile(src), "script: array: declaration compiles");
+      CHECK(comp.cppSource().find("std::vector<float> scores(10);") != std::string::npos,
+            "script: array: declaration generates vector"); }
+
+    // 46. array set index
+    { fm::ScriptCompiler comp;
+      std::string src = "array scores\narray scores[0] 42\n";
+      CHECK(comp.compile(src), "script: array: set index compiles");
+      CHECK(comp.cppSource().find("scores[0] = 42;") != std::string::npos,
+            "script: array: set index generates assignment"); }
+
+    // 47. array set index with expression
+    { fm::ScriptCompiler comp;
+      std::string src =
+          "set x 10\n"
+          "array data\n"
+          "array data[1] x + 5\n";
+      CHECK(comp.compile(src), "script: array: set index expr compiles");
+      CHECK(comp.cppSource().find("data[1] = (x + 5);") != std::string::npos,
+            "script: array: set index expr generates"); }
+
+    // 48. array access in expression
+    { fm::ScriptCompiler comp;
+      std::string src =
+          "array scores\n"
+          "array scores[0] 10\n"
+          "array scores[1] 20\n"
+          "set total scores[0] + scores[1]\n";
+      CHECK(comp.compile(src), "script: array: access in expr compiles");
+      CHECK(comp.cppSource().find("total = (scores[0] + scores[1]);") != std::string::npos,
+            "script: array: access generates index expression"); }
+
+    // 49. array in loop
+    { fm::ScriptCompiler comp;
+      std::string src =
+          "array data\n"
+          "set i 0\n"
+          "while i < 5\n"
+          "  array data[i] i * 2\n"
+          "  set i i + 1\n"
+          "end\n";
+      CHECK(comp.compile(src), "script: array: in loop compiles");
+      CHECK(comp.cppSource().find("data[i] = (i * 2);") != std::string::npos,
+            "script: array: in loop generates index expr"); }
+
+    // 50. array in function
+    { fm::ScriptCompiler comp;
+      std::string src =
+          "func sumArr(arr)\n"
+          "  return arr[0] + arr[1]\n"
+          "end\n"
+          "array nums\n"
+          "array nums[0] 10\n"
+          "array nums[1] 20\n"
+          "set r sumArr(nums)\n";
+      CHECK(comp.compile(src), "script: array: in function compiles");
+      CHECK(comp.cppSource().find("return (arr[0] + arr[1]);") != std::string::npos,
+            "script: array: in function generates index expr"); }
+
+    // 51. Full script with all features compiles
+    { fm::ScriptCompiler comp;
+      std::string src =
+          "func check(x)\n"
+          "  if x <= 5 && x >= 0\n"
+          "  then\n"
+          "    return 1\n"
+          "  else\n"
+          "    return 0\n"
+          "  end\n"
+          "end\n"
+          "print \"Start\"\n"
+          "array scores\n"
+          "array scores[0] 42\n"
+          "set x 10\n"
+          "if x == 10\n"
+          "then\n"
+          "  print \"match\"\n"
+          "end\n"
+          "set total scores[0] + 5\n"
+          "print total\n";
+      CHECK(comp.compile(src), "script: all: full feature script compiles");
+      std::ofstream out("/tmp/generated_all.cpp");
+      out << comp.cppSource();
+      out.close();
+      int rc = system("g++ -std=c++17 -I engine -I engine/core /tmp/generated_all.cpp -o /tmp/generated_all 2>/tmp/gen_all_err.txt");
+      CHECK(rc == 0, "script: all: generated C++ compiles"); }
+
     std::printf("\n%d passed, %d failed\n", gPass, gFail);
     return gFail==0?0:1;
 }
