@@ -9,28 +9,28 @@
 
 ## Phase 1: Foundation & Core Architecture (C++)
 - [x] **Step 01:** Create `GOAL.md` and `ARCHITECTURE.md` with layer boundaries and agent rules.
-- [ ] **Step 02:** Add CMake build skeleton and directory structure (`engine/core`, `engine/platform`, `engine/rhi`, `engine/ecs`, `engine/physics`, `editor`, `shared`, `archive`).
-- [ ] **Step 03:** Implement `Logger` (`engine/core`) — severity levels (`Trace`, `Info`, `Warn`, `Error`, `Fatal`) and formatted console output.
-- [ ] **Step 04:** Implement `Assert` & error-handling macros (`engine/core`) integrated with `Logger`.
-- [ ] **Step 05:** Implement core `Math` types (`Vec2`, `Vec3`, `Vec4`, `Mat4`, `Quat`) in `engine/core`.
-- [ ] **Step 06:** Implement custom `Memory` allocators (e.g., Linear/Arena allocator) in `engine/core`.
-- [ ] **Step 07:** Implement fixed-timestep `EngineLoop` / `Clock` (delta time, frame counter, shutdown flag) in `engine/core`.
+  - [x] **Step 02:** Add CMake build skeleton and directory structure (`engine/core`, `engine/platform`, `engine/rhi`, `engine/ecs`, `engine/physics`, `editor`, `shared`) — done (CMakeLists, module dirs).
+  - [x] **Step 03:** Implement `Logger` (`engine/core`) — severity levels (`Trace`, `Info`, `Warn`, `Error`, `Fatal`) and formatted console output — done (`engine/core/Logger.h`).
+  - [x] **Step 04:** Implement `Assert` & error-handling macros (`engine/core`) integrated with `Logger` — done (`engine/core/Assert.h`).
+  - [x] **Step 05:** Implement core `Math` types (`Vec2`, `Vec3`, `Vec4`, `Mat4`, `Quat`) in `engine/core` — done (`engine/core/Math.h`, scalar helpers added in 18f).
+  - [x] **Step 06:** Implement custom `Memory` allocators (e.g., Linear/Arena allocator) in `engine/core` — done (`engine/core/Memory.h`).
+  - [x] **Step 07:** Implement fixed-timestep `EngineLoop` / `Clock` (delta time, frame counter, shutdown flag) in `engine/core` — done (`engine/core/EngineLoop.h`, `FMEngine.h`).
 
 ## Phase 2: Platform & Windowing Abstraction
-- [ ] **Step 08:** Define `Window` interface and lifecycle hooks in `engine/platform`.
-- [ ] **Step 09:** Define `Input` state system (keyboard, mouse/touch, action mapping) in `engine/platform`.
-- [ ] **Step 10:** Implement `FileSystem` read/write/exists utilities in `engine/platform`.
+  - [x] **Step 08:** Define `Window` interface and lifecycle hooks in `engine/platform` — done (`engine/platform/Window.h`).
+  - [x] **Step 09:** Define `Input` state system (keyboard, mouse/touch, action mapping) in `engine/platform` — done (`engine/platform/Input.h`).
+  - [x] **Step 10:** Implement `FileSystem` read/write/exists utilities in `engine/platform` — done (`engine/platform/FileSystem.h`).
 
 ## Phase 3: Data-Oriented ECS & Scene Model
-- [ ] **Step 11:** Design `Entity` ID and `Component` storage layout in `engine/ecs`.
-- [ ] **Step 12:** Implement `TransformComponent` (`Position`, `Rotation`, `Scale`) and hierarchy/parenting support.
-- [ ] **Step 13:** Implement `Scene` container (create/destroy entities, query components, serialize/deserialize JSON in `shared/`).
+  - [x] **Step 11:** Design `Entity` ID and `Component` storage layout in `engine/ecs` — done (`engine/ecs/Entity.h`).
+  - [x] **Step 12:** Implement `TransformComponent` (`Position`, `Rotation`, `Scale`) and hierarchy/parenting support — done (`engine/ecs/Transform.h`).
+  - [x] **Step 13:** Implement `Scene` container (create/destroy entities, query components, serialize/deserialize JSON in `shared/`) — done (`engine/ecs/Scene.h`, `shared/SceneFormat.h`).
 
 ## Phase 4: Render Hardware Interface (RHI) & Rendering Pipeline
-- [ ] **Step 14:** Design abstract `RHI` interface (`Device`, `Buffer`, `Shader`, `Pipeline`, `CommandList`) in `engine/rhi`.
-- [ ] **Step 15:** Choose and integrate first graphics backend (e.g., **WebGPU** for Web/cross-platform preview or **Vulkan** for Native PC).
-- [ ] **Step 16:** Render a clear screen, camera matrices, and a basic 3D mesh/triangle through the `RHI`.
-- [ ] **Step 17:** Add material/shader system, directional/point lighting, and shadow mapping foundation.
+  - [x] **Step 14:** Design abstract `RHI` interface (`Device`, `Buffer`, `Shader`, `Pipeline`, `CommandList`) in `engine/rhi` — done (`engine/rhi/RHI.h`).
+  - [x] **Step 15:** Choose and integrate first graphics backend (WebGPU/Vulkan/OpenGL/Null) — done (all four backends + `BackendFactory`).
+  - [x] **Step 16:** Render a clear screen, camera matrices, and a basic 3D mesh/triangle through the `RHI` — done (backends + mesh upload + drawIndexed).
+  - [x] **Step 17:** Add material/shader system, directional/point lighting, and shadow mapping foundation — done (`engine/rhi/Lighting.h`, `DeferredRenderer`; full shadow passes deferred to 18c).
 - [ ] **Step 18:** AAA rendering features incrementally (PBR materials, post-processing, culling/LOD, asset streaming).
   - [x] **18a:** Rendering infrastructure — multi-backend (WebGPU/Vulkan/OpenGL/Null), mesh/texture upload, asset manager
   - [x] **18b:** PBR materials (albedo, metallic/roughness, normal maps) + G-buffer
