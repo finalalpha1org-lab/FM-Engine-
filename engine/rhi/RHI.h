@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -313,5 +314,14 @@ BackendType selectBackend();
 // never returns nullptr.
 std::unique_ptr<RHIDevice> createDefaultBackend(
     BackendType type = BackendType::Null);
+
+// Kicks off async WebGPU device creation (WebGPU instance → adapter →
+// device) and invokes onReady with the created device, or onError with
+// a message. Only available when the engine is built with
+// FM_ENABLE_WEBGPU and a WebGPU runtime (browser/Dawn) provides the
+// wgpu* implementation.
+void createWebGPUBackendAsync(
+    std::function<void(std::unique_ptr<RHIDevice>)> onReady,
+    std::function<void(std::string)> onError);
 
 } // namespace fm

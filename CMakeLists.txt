@@ -152,6 +152,12 @@ add_executable(backend_bootstrap_test tests/backend_bootstrap_test.cpp
                engine/rhi/BackendFactory.cpp)
 target_link_libraries(backend_bootstrap_test PRIVATE FMEngineCore)
 
+# WebGPU backend structural test: validates the WGSL shader sources and
+# class hierarchy from the header without a GPU (the wgpu* runtime is
+# provided by the browser/Dawn at link time in a real app).
+add_executable(webgpu_backend_test tests/webgpu_backend_test.cpp)
+target_link_libraries(webgpu_backend_test PRIVATE FMEngineCore)
+
 # Math helpers + noise library tests (Step 18f foundation).
 add_executable(noise_math_test tests/noise_math_test.cpp)
 
@@ -207,4 +213,7 @@ if(FM_ASAN)
     target_link_options(camera_test PRIVATE -fsanitize=address,undefined)
     target_link_options(instanced_renderer_test PRIVATE -fsanitize=address,undefined)
     target_link_options(backend_bootstrap_test PRIVATE -fsanitize=address,undefined)
+    target_link_options(webgpu_backend_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(webgpu_backend_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
 endif()

@@ -103,4 +103,25 @@ std::unique_ptr<RHIDevice> createDefaultBackend(BackendType type) {
     return std::make_unique<nullrhi::NullBackend>();
 }
 
+void createWebGPUBackendAsync(
+    std::function<void(std::unique_ptr<RHIDevice>)> onReady,
+    std::function<void(std::string)> onError) {
+#if defined(FM_ENABLE_WEBGPU)
+    // WebGPU device creation is async: instance → adapter → device
+    // requests complete through callbacks. Forward to the backend's
+    // createAsync and adapt the WebGPUBackend to the RHIDevice interface.
+    WebGPUBackend::createAsync(
+        [onReady = std::move(onReady)](std::unique_ptr<WebGPUBackend> backend) {
+            onReady(std::move(backend));
+        },
+        [onError = std::move(onError)](std::string message) {
+            onError(std::move(message));
+        });
+#else
+    (void)onReady;
+    (void)onError;
+    onError("WebGPU backend is not compiled in (define FM_ENABLE_WEBGPU)");
+#endif
+}
+
 } // namespace fm
