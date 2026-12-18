@@ -243,8 +243,9 @@ struct Mat4 {
         r.m[0][0] = f / aspect;
         r.m[1][1] = f;
         r.m[2][2] = (far + near) * nf;
-        r.m[3][2] = -1.0f;
-        r.m[2][3] = 2.0f * far * near * nf;
+        r.m[2][3] = -1.0f;
+        r.m[3][2] = 2.0f * far * near * nf;
+        r.m[3][3] = 0.0f;  // w = -z (perspective divide)
         return r;
     }
 
