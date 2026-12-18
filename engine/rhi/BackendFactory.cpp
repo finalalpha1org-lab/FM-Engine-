@@ -26,6 +26,10 @@
 #include "vulkan/VulkanBackend.h"
 #endif
 
+#if defined(FM_ENABLE_OPENGL)
+#include "opengl/OpenGLBackend.h"
+#endif
+
 namespace fm {
 
 std::unique_ptr<RHIDevice> createBackend(BackendType type) {
@@ -50,6 +54,17 @@ std::unique_ptr<RHIDevice> createBackend(BackendType type) {
             // return nullptr (async creation is handled separately
             // via VulkanBackend::createAsync). In a full engine
             // bootstrap, the async path is used to obtain the device.
+            return nullptr;
+#else
+            return nullptr;
+#endif
+
+        case BackendType::OpenGL:
+#if defined(FM_ENABLE_OPENGL)
+            // OpenGL requires an active GL context. The backend
+            // is constructed when a context is available; the
+            // factory returns nullptr here and the full engine
+            // bootstrap creates it after context initialization.
             return nullptr;
 #else
             return nullptr;

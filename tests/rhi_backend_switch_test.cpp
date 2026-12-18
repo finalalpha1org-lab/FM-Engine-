@@ -39,7 +39,8 @@ using namespace fm;
 static void test_backend_type_values() {
     assert(static_cast<int>(BackendType::WebGPU) == 0);
     assert(static_cast<int>(BackendType::Vulkan) == 1);
-    assert(static_cast<int>(BackendType::Null) == 2);
+    assert(static_cast<int>(BackendType::OpenGL) == 2);
+    assert(static_cast<int>(BackendType::Null) == 3);
     std::cout << "  [PASS] test_backend_type_values\n";
 }
 
@@ -67,6 +68,14 @@ static void test_create_backend_vulkan_unavailable() {
     auto backend = createBackend(BackendType::Vulkan);
     assert(backend == nullptr);
     std::cout << "  [PASS] test_create_backend_vulkan_unavailable\n";
+}
+
+static void test_create_backend_opengl_unavailable() {
+    // Without OpenGL headers in sandbox, createBackend(OpenGL)
+    // should return nullptr gracefully.
+    auto backend = createBackend(BackendType::OpenGL);
+    assert(backend == nullptr);
+    std::cout << "  [PASS] test_create_backend_opengl_unavailable\n";
 }
 
 // ============================================================
@@ -502,6 +511,7 @@ int main() {
     test_create_backend_null();
     test_create_backend_webgpu_unavailable();
     test_create_backend_vulkan_unavailable();
+    test_create_backend_opengl_unavailable();
 
     // NullBackend resource creation
     test_null_backend_create_buffer();

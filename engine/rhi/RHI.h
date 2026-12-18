@@ -31,6 +31,7 @@ class RHICommandList;
 enum class BackendType {
     WebGPU,    // WebGPU C API — web / cross-platform
     Vulkan,    // Vulkan — PC (Windows, Linux, Android)
+    OpenGL,    // OpenGL — PC (Windows, Linux, macOS)
     Null,      // Headless / no-GPU (testing, offscreen)
 };
 
