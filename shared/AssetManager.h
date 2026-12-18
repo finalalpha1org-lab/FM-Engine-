@@ -18,12 +18,16 @@
 
 #include "rhi/RHI.h"
 #include "editor/AssetInspector.h"
+#include "rendering/MaterialNodes.h"
+#include "scripting/Flow.h"
+#include "platform/FileSystem.h"
 #include "shared/Mesh.h"
 #include "shared/Texture.h"
 #include "shared/MeshUpload.h"
 #include "shared/TextureUpload.h"
 
 #include <memory>
+#include <sstream>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -81,7 +85,39 @@ struct TextureAsset {
 };
 
 // ============================================================================
-// AssetManager — lifecycle manager for mesh and texture assets
+// MaterialAsset — a material graph asset (Step 18f, slice 2)
+// ============================================================================
+// A material graph (FlowGraph of material nodes) plus its baked PBR
+// result and generated WGSL. Materials are CPU-baked (no GPU resource
+// ownership), so this asset holds the graph JSON, the PBRMaterial
+// snapshot, and the emitted shader source.
+struct MaterialAsset {
+    uint32_t registryId = 0;        // AssetRegistry id
+    std::string name;
+    std::string sourcePath;
+
+    // Serialized material graph (FlowGraph JSON) — the source of truth.
+    std::string graphJson;
+
+    // Baked PBR result (snapshot from the last bake).
+    PBRMaterial material;
+
+    // Generated WGSL shader source.
+    std::string wgslSource;
+
+    bool isValid() const {
+        return !graphJson.empty();
+    }
+
+    // Returns the graph deserialized into a FlowGraph. Returns false if
+    // the graph JSON is invalid.
+    bool toGraph(FlowGraph& out) const {
+        return out.deserialize(graphJson);
+    }
+};
+
+// ============================================================================
+// AssetManager — lifecycle manager for mesh, texture, and material assets
 // ============================================================================
 class AssetManager {
 public:
@@ -319,6 +355,157 @@ public:
         return out;
     }
 
+    // ---- Material asset lifecycle (Step 18f, slice 2) ----
+
+    // Creates a material asset from a material FlowGraph: bakes the
+    // graph, emits the WGSL shader, and registers in the registry.
+    // Materials are CPU-baked (no GPU resources owned).
+    MaterialAsset createMaterialAsset(const std::string& name,
+                                       FlowGraph& graph) {
+        MaterialAsset asset;
+        asset.name = name;
+        asset.graphJson = graph.serialize();
+
+        // Bake + emit WGSL (both are pure CPU operations).
+        asset.material = bakeMaterial(graph);
+        asset.wgslSource = emitMaterialShader(graph);
+
+        std::string extra = "materials graph nodes=" +
+                            std::to_string(graph.nodeCount()) +
+                            " wires=" + std::to_string(graph.wireCount());
+        asset.registryId = registry_->registerAsset(
+            asset.name, AssetType::Material, asset.graphJson.size(),
+            "" /* no source path */, extra);
+
+        materialAssets_[asset.registryId] = asset;
+        return asset;
+    }
+
+    // Creates a material asset from an already-serialized graph JSON
+    // (e.g. loaded from disk). Bakes and emits on construction.
+    MaterialAsset createMaterialAssetFromJson(const std::string& name,
+                                               const std::string& graphJson) {
+        MaterialAsset asset;
+        asset.name = name;
+        asset.graphJson = graphJson;
+
+        FlowGraph graph;
+        if (graph.deserialize(graphJson)) {
+            asset.material = bakeMaterial(graph);
+            asset.wgslSource = emitMaterialShader(graph);
+        }
+
+        std::string extra = "material graph loaded from JSON";
+        asset.registryId = registry_->registerAsset(
+            asset.name, AssetType::Material, asset.graphJson.size(),
+            "" /* no source path */, extra);
+
+        materialAssets_[asset.registryId] = asset;
+        return asset;
+    }
+
+    // Releases (unregisters) a material asset. Materials own no GPU
+    // resources, so release is purely registry + map cleanup.
+    bool releaseMaterialAsset(uint32_t registryId) {
+        auto it = materialAssets_.find(registryId);
+        if (it == materialAssets_.end()) return false;
+        registry_->unregisterAsset(registryId);
+        materialAssets_.erase(it);
+        return true;
+    }
+
+    // Looks up a material asset by registry id.
+    MaterialAsset* findMaterialAsset(uint32_t registryId) {
+        auto it = materialAssets_.find(registryId);
+        return it == materialAssets_.end() ? nullptr : &it->second;
+    }
+
+    // Looks up a material asset by name.
+    MaterialAsset* findMaterialAssetByName(const std::string& name) {
+        auto* meta = registry_->findByName(name);
+        if (!meta) return nullptr;
+        return findMaterialAsset(meta->id);
+    }
+
+    // Lists all material assets.
+    std::vector<MaterialAsset> listMaterialAssets() const {
+        std::vector<MaterialAsset> out;
+        out.reserve(materialAssets_.size());
+        for (const auto& [id, asset] : materialAssets_) {
+            out.push_back(asset);
+        }
+        return out;
+    }
+
+    std::size_t materialAssetCount() const { return materialAssets_.size(); }
+
+    // ---- Material export / import (JSON file) ----
+
+    // Exports a material asset to a JSON file. The file contains the
+    // serialized graph, the baked PBR values, and the WGSL source.
+    // Returns true on success.
+    bool exportMaterialAsset(uint32_t registryId,
+                             const std::string& filePath) {
+        auto* asset = findMaterialAsset(registryId);
+        if (!asset) return false;
+
+        JsonValue root = JsonValue::makeObject({
+            {"format", JsonValue::makeString("fm-material")},
+            {"version", JsonValue::makeNumber(1)},
+            {"name", JsonValue::makeString(asset->name)},
+            {"graph", JsonValue::makeString(asset->graphJson)},
+            {"material", JsonValue::makeObject({
+                {"albedo", JsonValue::makeArray({
+                    JsonValue::makeNumber(asset->material.albedo.x),
+                    JsonValue::makeNumber(asset->material.albedo.y),
+                    JsonValue::makeNumber(asset->material.albedo.z),
+                    JsonValue::makeNumber(asset->material.albedo.w)})},
+                {"metallic", JsonValue::makeNumber(asset->material.metallic)},
+                {"roughness", JsonValue::makeNumber(asset->material.roughness)},
+                {"normalScale", JsonValue::makeNumber(asset->material.normalScale)},
+                {"ao", JsonValue::makeNumber(asset->material.ao)},
+            })},
+            {"wgsl", JsonValue::makeString(asset->wgslSource)},
+        });
+
+        return FileSystem::writeFile(filePath, serializeJson(root));
+    }
+
+    // Imports a material asset from a JSON file exported by
+    // exportMaterialAsset. Returns the asset, or an invalid one on
+    // failure. The asset is registered in the registry.
+    MaterialAsset importMaterialAsset(const std::string& filePath) {
+        MaterialAsset asset;
+        std::string text = FileSystem::readFile(filePath);
+        if (text.empty()) return asset;
+
+        JsonValue root;
+        if (!parseJson(text, root)) return asset;
+
+        auto* format = root.find("format");
+        if (!format || format->asString() != "fm-material") return asset;
+        auto* name = root.find("name");
+        auto* graph = root.find("graph");
+        if (!name || !graph) return asset;
+
+        asset.name = name->asString();
+        asset.graphJson = graph->asString();
+
+        // Re-bake from the graph to ensure consistency.
+        FlowGraph g;
+        if (g.deserialize(asset.graphJson)) {
+            asset.material = bakeMaterial(g);
+            asset.wgslSource = emitMaterialShader(g);
+        }
+
+        std::string extra = "material imported from " + filePath;
+        asset.registryId = registry_->registerAsset(
+            asset.name, AssetType::Material, asset.graphJson.size(),
+            filePath, extra);
+        materialAssets_[asset.registryId] = asset;
+        return asset;
+    }
+
     // ---- Aggregate stats ----
 
     std::size_t meshAssetCount() const { return meshAssets_.size(); }
@@ -331,6 +518,7 @@ public:
         out += "=== Asset Manager Report ===\n";
         out += "Mesh assets:  " + std::to_string(meshAssets_.size()) + "\n";
         out += "Texture assets: " + std::to_string(textureAssets_.size()) + "\n";
+        out += "Material assets: " + std::to_string(materialAssets_.size()) + "\n";
 
         if (!meshAssets_.empty()) {
             out += "\nMesh Assets:\n";
@@ -354,15 +542,45 @@ public:
             }
         }
 
+        if (!materialAssets_.empty()) {
+            out += "\nMaterial Assets:\n";
+            for (const auto& [id, asset] : materialAssets_) {
+                out += "  [id=" + std::to_string(id) + "] " + asset.name;
+                out += " nodes=" + std::to_string(countGraphNodes(asset.graphJson));
+                out += " wgsl=" + std::to_string(asset.wgslSource.size()) + "b";
+                out += " metallic=" + trimNum(asset.material.metallic);
+                out += " roughness=" + trimNum(asset.material.roughness);
+                out += "\n";
+            }
+        }
+
         return out;
     }
 
 private:
+    // Counts nodes in a serialized graph JSON (best-effort, for reports).
+    static int countGraphNodes(const std::string& graphJson) {
+        JsonValue root;
+        if (!parseJson(graphJson, root)) return 0;
+        auto* nodes = root.find("nodes");
+        if (!nodes || nodes->type() != JsonValue::Type::Array) return 0;
+        return static_cast<int>(nodes->asArray().size());
+    }
+
+    static std::string trimNum(double v) {
+        std::ostringstream os;
+        os.setf(std::ios::fixed);
+        os.precision(3);
+        os << v;
+        return os.str();
+    }
+
     AssetRegistry* registry_ = nullptr;
     RHIDevice* device_ = nullptr;
 
     std::unordered_map<uint32_t, MeshAsset> meshAssets_;
     std::unordered_map<uint32_t, TextureAsset> textureAssets_;
+    std::unordered_map<uint32_t, MaterialAsset> materialAssets_;
 };
 
 } // namespace fm

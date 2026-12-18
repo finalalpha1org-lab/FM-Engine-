@@ -43,6 +43,7 @@ enum class AssetType {
     Texture,
     Buffer,
     Shader,
+    Material,
     Custom,
 };
 
@@ -56,6 +57,7 @@ inline std::string assetTypeName(AssetType t) {
         case AssetType::Texture:     return "Texture";
         case AssetType::Buffer:      return "Buffer";
         case AssetType::Shader:      return "Shader";
+        case AssetType::Material:    return "Material";
         case AssetType::Custom:      return "Custom";
         case AssetType::Unknown:     return "Unknown";
     }
@@ -71,6 +73,7 @@ inline AssetType assetTypeFromString(const std::string& s) {
     if (s == "Texture") return AssetType::Texture;
     if (s == "Buffer") return AssetType::Buffer;
     if (s == "Shader") return AssetType::Shader;
+    if (s == "Material") return AssetType::Material;
     if (s == "Custom") return AssetType::Custom;
     return AssetType::Unknown;
 }
