@@ -44,16 +44,30 @@
   - [ ] **18f-ext2:** GPU bake path — thumbnail bake via WGSL (mirrors CPU bake; after 18g)
   - [ ] **18i:** Material binding contract — lock TextureSample bindings to a PipelineLayout/BindGroup layout (multi-material safety)
   - [ ] **26i:** Test isolation hardening — timing/state isolation for flaky integration tests
+  - [ ] **18j:** Camera system — Camera component in ECS, orbit/first-person controls, view-projection integration
+  - [ ] **18k:** Skeletal animation & skinning — animation clips, bone/skin transforms, GPU skinning
+  - [ ] **18l:** Instanced rendering — instanced draw data, instancing for repeated geometry (RHI drawInstanced)
+  - [ ] **18m:** 2D / sprite rendering — orthographic 2D pipeline, sprite atlas
+  - [ ] **18n:** Terrain rendering — heightfield terrain + LOD
+  - [ ] **18o:** Compute shaders — GPU compute pipeline over the RHI
+  - [ ] **18p:** Image-based lighting (IBL) — environment map, irradiance, reflections
+  - [ ] **18q:** Occlusion culling — depth prepass / Hi-Z culling (complements 18d frustum)
+  - [ ] **18r:** Prefab serialization & instantiation — full prefab round-trip (Scene.h has a basic registry)
 
 ## Phase 5: Physics, Audio, Scripting & Editor
 - [ ] **Step 19:** Integrate or build `Physics` step (`RigidBody`, `Collider`, broad/narrow collision) in `engine/physics`.
 - [ ] **Step 20:** Add `Audio` subsystem interface and basic playback.
+  - [ ] **19a:** Navigation & pathfinding — NavMesh generation, agent movement
+  - [ ] **20a:** 3D audio — spatialization, distance attenuation, audio buses/mixing
 - [ ] **Step 21:** Add gameplay scripting/visual graph layer on top of C++ core & ECS.
 - [ ] **Step 22:** Build `FM Studio` Editor UI (Viewport, Hierarchy, Inspector, Asset Browser) synced with `shared/` scene format.
+  - [ ] **22a:** Editor gizmos & viewport picking — transform gizmos, click-select ray picking
 
 ## Phase 6: Production Hardening & AAAA Scaling
 - [ ] **Step 23:** Multi-threading / Job system for ECS, rendering command recording, and asset loading.
 - [ ] **Step 24:** Profiling, memory/GPU budget tracking, packaging/cook pipeline, and release builds.
+  - [ ] **24a:** Hot-reload — asset & script hot-reload during editing
+  - [ ] **24b:** Reflection system — type reflection for editor property editing & serialization
 
 
 ## Phase 7: Asset & Content Pipeline (Steps 25–26)
@@ -73,3 +87,5 @@
 - [x] **Step 26f:** Asset Manager with RHI Integration (MeshAsset, TextureAsset, lifecycle)
 - [ ] **Step 26g:** PNG/GLTF loading (requires zlib for PNG, glTF binary parser)
 - [ ] **Step 26h:** Asset Browser UI (drag-drop, preview, import pipeline)
+  - [ ] **26j:** glTF animation loading — animation clips in glTF assets
+  - [ ] **26k:** Sprite atlas / texture packing — atlas generation for 2D
