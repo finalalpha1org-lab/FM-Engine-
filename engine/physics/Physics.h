@@ -989,7 +989,8 @@ inline void applyImpulseAtPoint(RigidBody& body, const fm::Vec3& r,
 // the accumulated impulse is maintained so loaded stacks keep their support.
 inline void resolveContact(RigidBody& a, RigidBody& b, const Contact& c,
                            Manifold& m, bool warmStart,
-                           float unloadThreshold = 0.5f) {
+                           float unloadThreshold = 0.5f,
+                           float bounceThreshold = 0.5f) {
     float invMassSum = a.invMass + b.invMass;
 
     fm::Vec3 rA = c.point - a.position;
@@ -1031,7 +1032,11 @@ inline void resolveContact(RigidBody& a, RigidBody& b, const Contact& c,
     // (vn > threshold, e.g. a hard landing) the accumulated impulse unloads
     // excess; when approaching or near-rest it only grows, so a loaded stack
     // keeps the impulse that counteracts gravity and stays supported.
+    // Bounce threshold: below this approach velocity, restitution is
+    // treated as 0 (perfectly inelastic). This prevents persistent
+    // micro-bounces that prevent bodies from settling to sleep.
     float e = std::min(a.restitution, b.restitution);
+    if (std::abs(vn) < bounceThreshold) e = 0.0f;
     float jn = -(1.0f + e) * vn / invSum;
     if (vn > unloadThreshold) {
         // Clearly separating: unload accumulated impulse (clamp >= 0).
@@ -1083,7 +1088,7 @@ inline void resolveContact(RigidBody& a, RigidBody& b, const Contact& c,
 
     // Positional correction (split by inverse mass, biased with slop).
     const float slop = 0.01f;
-    const float bias = 0.8f;
+    const float bias = 0.2f;
     float corr = (std::max(c.depth - slop, 0.0f) / invMassSum) * bias;
     fm::Vec3 posCorr = c.normal * corr;
     a.position -= posCorr * a.invMass;
@@ -1132,6 +1137,19 @@ public:
     // stiffer stacks and resting contacts; costs more CPU. Default 8.
     void setSolverIterations(int n) { solverIterations_ = n < 1 ? 1 : n; }
     int solverIterations() const { return solverIterations_; }
+
+    // Bounce threshold: below this approach velocity, restitution is
+    // treated as 0 (perfectly inelastic). Prevents persistent micro-bounces
+    // that prevent bodies from settling to sleep. Box2D/Bullet/Jolt use
+    // this technique. Default 0.5 (m/s).
+    void setBounceThreshold(float v) { bounceThreshold_ = v; }
+    float bounceThreshold() const { return bounceThreshold_; }
+
+    // Linear velocity damping: applied each substep to gradually bleed
+    // off residual velocity so bodies come to rest more reliably.
+    // 0 = no damping, 1 = full damping (velocity zeroed each step).
+    void setLinearDamping(float d) { linearDamping_ = d; }
+    float linearDamping() const { return linearDamping_; }
 
     // ---- Constraints / joints (Step 20 gap-fill) ----------------------
     // The world solves registered constraints inside the substep loop (after
@@ -1283,7 +1301,8 @@ public:
                         uint64_t key = pairKey(a.id, b.id);
                         Manifold& m = manifolds_[key];
                         phys::resolveContact(a, b, contact, m, pass == 0,
-                                             unloadThreshold_);
+                                             unloadThreshold_,
+                                             bounceThreshold_);
                         // Fire contact event once per pair per substep (pass 0).
                         if (pass == 0 && onContact) onContact(a, b, contact);
                         refreshAABBs(a);
@@ -1502,6 +1521,10 @@ private:
             b.force += gravity_ * b.mass;
             // Linear (semi-implicit Euler).
             b.velocity += b.force * b.invMass * dt;
+            // Linear velocity damping: bleed off residual velocity so
+            // bodies settle to rest more reliably (helps sleeping).
+            if (linearDamping_ > 0.0f)
+                b.velocity *= (1.0f - linearDamping_);
             // CCD: clamp the displacement so the body cannot tunnel through
             // a shape in one step. Sweep along the velocity and stop at the
             // first contact (leaving a radius of clearance).
@@ -1824,6 +1847,8 @@ private:
     int solverIterations_ = 8;
     std::vector<Solver> solvers_;
     float unloadThreshold_ = 0.5f;
+    float bounceThreshold_ = 0.5f;
+    float linearDamping_ = 0.0f;
     float accumulator_ = 0.0f;
 
     // Warm-start manifold cache, keyed by normalized body-pair id.
