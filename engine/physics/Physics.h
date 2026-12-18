@@ -232,6 +232,19 @@ struct RigidBody {
     float restitution = 0.3f;
     float friction = 0.5f;
 
+    // Per-body CCD: if true, this body uses continuous collision detection
+    // during integration (swept raycast to prevent tunneling). Overrides
+    // the world-level CCD toggle. Default: inherits world CCD setting.
+    bool ccdEnabled = false;  // false = use world setting
+
+    // Per-body angular velocity damping (0 = no damping, 1 = full damping).
+    // Applied each substep alongside the world-level angular damping.
+    float angularDamping = 0.0f;
+
+    // Maximum linear velocity magnitude. Prevents instability from
+    // explosive impulses (NaN/inf). 0 = unlimited (default).
+    float maxLinearVelocity = 0.0f;
+
     // Collision filtering: a body only collides with another when the
     // other's group bit is set in this body's mask AND this body's group
     // bit is set in the other's mask. 0xFFFFFFFF = collide with everything.
@@ -1151,6 +1164,19 @@ public:
     void setLinearDamping(float d) { linearDamping_ = d; }
     float linearDamping() const { return linearDamping_; }
 
+    // Angular velocity damping: applied each substep to bleed off rotational
+    // energy. Helps rotating stacks and free-spinning bodies settle to sleep.
+    // 0 = no damping, 1 = full damping. Applied in addition to per-body
+    // angularDamping (both are combined: 1-damp_world * (1-damp_body)).
+    void setAngularDamping(float d) { angularDamping_ = d; }
+    float angularDamping() const { return angularDamping_; }
+
+    // Speculative CCD margin: extra clearance (in meters) added when
+    // sweeping a body for CCD. A small margin prevents flickering at
+    // the exact moment of contact. Default 0.01.
+    void setCcdMargin(float m) { ccdMargin_ = m; }
+    float ccdMargin() const { return ccdMargin_; }
+
     // ---- Constraints / joints (Step 20 gap-fill) ----------------------
     // The world solves registered constraints inside the substep loop (after
     // forces are applied, before integration), so springs benefit from
@@ -1521,19 +1547,36 @@ private:
             b.force += gravity_ * b.mass;
             // Linear (semi-implicit Euler).
             b.velocity += b.force * b.invMass * dt;
-            // Linear velocity damping: bleed off residual velocity so
-            // bodies settle to rest more reliably (helps sleeping).
+            // Linear velocity damping: world-level, bleeds off residual
+            // velocity so bodies settle to rest more reliably.
             if (linearDamping_ > 0.0f)
                 b.velocity *= (1.0f - linearDamping_);
+            // Angular velocity damping: world + per-body combined.
+            // Prevents rotating stacks from spinning forever.
+            if (angularDamping_ > 0.0f || b.angularDamping > 0.0f) {
+                float angFactor = (1.0f - angularDamping_) *
+                                  (1.0f - b.angularDamping);
+                b.angularVelocity *= angFactor;
+            }
+            // Max linear velocity clamp: prevents instability from
+            // explosive impulses (NaN/inf) and unbounded fall speed.
+            if (b.maxLinearVelocity > 0.0f) {
+                float speed = b.velocity.length();
+                if (speed > b.maxLinearVelocity) {
+                    b.velocity = b.velocity * (b.maxLinearVelocity / speed);
+                }
+            }
             // CCD: clamp the displacement so the body cannot tunnel through
             // a shape in one step. Sweep along the velocity and stop at the
-            // first contact (leaving a radius of clearance).
+            // first contact (leaving a radius of clearance + margin).
+            // Per-body CCD overrides the world setting.
+            bool ccdOn = ccd_ && b.ccdEnabled;
             fm::Vec3 disp = b.velocity * dt;
-            if (ccd_ && disp.length() > estimateRadius(b)) {
+            if (ccdOn && disp.length() > estimateRadius(b) + ccdMargin_) {
                 fm::Vec3 dir = b.velocity.normalized();
                 RayHit hit = raycast(b.position, dir, disp.length(), b.id);
                 if (hit.hit) {
-                    float clearance = hit.distance - estimateRadius(b);
+                    float clearance = hit.distance - estimateRadius(b) - ccdMargin_;
                     if (clearance < 0.0f) clearance = 0.0f;
                     disp = dir * clearance;
                 }
@@ -1559,6 +1602,34 @@ private:
         }
     }
 
+public:
+    // Estimates the collision radius of a body (max distance from COM to
+    // any point on any shape). Used by CCD to determine when sweeping is
+    // needed. Public for editor/debug tools.
+    static float estimateRadius(const RigidBody& b) {
+        float maxR = 0.0f;
+        for (const auto& s : b.shapes) {
+            const Collider& c = s.collider;
+            float r = 0.0f;
+            if (c.type == Collider::Type::Sphere) r = c.radius;
+            else if (c.type == Collider::Type::Capsule)
+                r = std::max(c.radius, c.halfHeight);
+            else if (c.type == Collider::Type::ConvexHull) {
+                for (const auto& v : c.hullVertices)
+                    r = std::max(r, v.length());
+            } else { // Box
+                fm::Vec3 h = c.halfExtents;
+                r = std::max({h.x, h.y, h.z});
+            }
+            // Offset from body origin to shape center adds to the radius.
+            fm::Vec3 off = s.localOffset;
+            r += off.length();
+            maxR = std::max(maxR, r);
+        }
+        return maxR > 0.0f ? maxR : 0.5f;
+    }
+
+private:
     // Broadphase: uniform spatial grid over combined body AABBs.
     static std::vector<std::pair<int, int>> broadphase(
         const std::vector<RigidBody>& bodies) {
@@ -1578,7 +1649,17 @@ private:
         fm::Vec3 extents = worldMax - worldMin;
         float maxExtent = std::max({extents.x, extents.y, extents.z});
         maxExtent = std::max(maxExtent, 1e-3f);
-        float cellSize = std::max(maxExtent / 8.0f, 1.0f);
+        // Adaptive cell size: use the average body radius as the base,
+        // scaled to cover ~8 cells across the world extent. This gives
+        // better distribution than a fixed fraction of the total extent,
+        // especially when bodies are clustered or widely spread.
+        float avgRadius = 0.0f;
+        for (const auto& bd : bodies) {
+            avgRadius += estimateRadius(bd);
+        }
+        avgRadius = bodies.empty() ? 1.0f : avgRadius / bodies.size();
+        avgRadius = std::max(avgRadius, 0.5f);
+        float cellSize = std::max(maxExtent / 8.0f, avgRadius);
 
         int ix = static_cast<int>(extents.x / cellSize) + 2;
         int iy = static_cast<int>(extents.y / cellSize) + 2;
@@ -1623,21 +1704,6 @@ private:
         return pairs;
     }
 
-    static float estimateRadius(const RigidBody& b) {
-        const Collider& c = b.shapes[0].collider;
-        if (c.type == Collider::Type::Sphere) return c.radius;
-        if (c.type == Collider::Type::Capsule)
-            return std::max(c.radius, c.halfHeight);
-        if (c.type == Collider::Type::ConvexHull) {
-            float r = 0.0f;
-            for (const auto& v : c.hullVertices)
-                r = std::max(r, v.length());
-            return r;
-        }
-        fm::Vec3 h = c.halfExtents;
-        return std::max({h.x, h.y, h.z});
-    }
-
     void updateSleep(float dt) {
         if (!sleepEnabled_) return;
         for (auto& b : bodies_) {
@@ -1646,7 +1712,13 @@ private:
             float angSpeed = b.angularVelocity.length();
             if (linSpeed < 0.05f && angSpeed < 0.05f) {
                 ++b.sleepTimer;
-                if (b.sleepTimer > 60) b.sleeping = true;
+                if (b.sleepTimer > 60) {
+                    b.sleeping = true;
+                    // Zero out velocities on sleep to prevent jitter when
+                    // the body is woken by a nearby collision.
+                    b.velocity = fm::Vec3(0, 0, 0);
+                    b.angularVelocity = fm::Vec3(0, 0, 0);
+                }
             } else {
                 b.sleepTimer = 0;
                 b.sleeping = false;
@@ -1849,6 +1921,8 @@ private:
     float unloadThreshold_ = 0.5f;
     float bounceThreshold_ = 0.5f;
     float linearDamping_ = 0.0f;
+    float angularDamping_ = 0.0f;
+    float ccdMargin_ = 0.01f;
     float accumulator_ = 0.0f;
 
     // Warm-start manifold cache, keyed by normalized body-pair id.

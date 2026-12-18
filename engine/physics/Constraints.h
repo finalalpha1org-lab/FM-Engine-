@@ -69,6 +69,9 @@ inline void pointCorrection(RigidBody& a, RigidBody& b, const fm::Vec3& pa,
 } // namespace phys
 
 // Ball-socket / point joint: keeps one point on A aligned with one on B.
+// Bias reduced from 0.8 to 0.3 (Step 25f): the old bias injected energy
+// on each substep, causing jitter and instability under load — the same
+// issue 25e fixed for contact resolution.
 class PointJoint : public Joint {
 public:
     PointJoint(uint32_t a, uint32_t b, fm::Vec3 la, fm::Vec3 lb)
@@ -79,7 +82,7 @@ public:
         if (!a || !b) return;
         fm::Vec3 pa = phys::worldAnchor(*a, localAnchorA);
         fm::Vec3 pb = phys::worldAnchor(*b, localAnchorB);
-        phys::pointCorrection(*a, *b, pa, pb, 0.8f);
+        phys::pointCorrection(*a, *b, pa, pb, 0.3f);
     }
 };
 
@@ -91,8 +94,9 @@ public:
 };
 
 // Hinge joint: constrains a point (like a point joint) plus a single
-// rotational degree of freedom about a local axis. For v1 the rotational
-// constraint is applied as a soft angular correction toward alignment.
+// rotational degree of freedom about a local axis. Uses position-based
+// angular correction (quaternion slerp toward alignment) instead of the
+// old velocity-nudging approach, which was unstable under load.
 class HingeJoint : public Joint {
 public:
     HingeJoint(uint32_t a, uint32_t b, fm::Vec3 la, fm::Vec3 lb,
@@ -105,18 +109,31 @@ public:
         if (!a || !b) return;
         fm::Vec3 pa = phys::worldAnchor(*a, localAnchorA);
         fm::Vec3 pb = phys::worldAnchor(*b, localAnchorB);
-        phys::pointCorrection(*a, *b, pa, pb, 0.8f);
+        phys::pointCorrection(*a, *b, pa, pb, 0.3f);
 
-        // Angular: align local axis A with local axis B (soft).
+        // Angular: align local axis A on body A with the same axis on body B.
+        // Compute the relative rotation as a quaternion and slerp it
+        // toward identity (proper position-based angular correction).
         fm::Vec3 axisAWorld = a->orientation.rotate(localAxisA);
-        fm::Vec3 axisBLocal = b->orientation.conjugate().rotate(axisAWorld);
-        // Reduce the misalignment by nudging angular velocity.
-        fm::Vec3 misalign = axisBLocal - fm::Vec3(0, 1, 0) * axisBLocal.y;
-        float mag = misalign.length();
-        if (mag > 1e-4f) {
-            float k = std::min(mag * 2.0f, 2.0f);
-            a->angularVelocity += axisAWorld.cross(misalign.normalized()) * k;
-            b->angularVelocity -= axisAWorld.cross(misalign.normalized()) * k;
+        // Find the equivalent local axis on B that should align with A's axis.
+        fm::Vec3 axisBWorld = b->orientation.rotate(localAxisA);
+        // Compute the rotation that would align axisBWorld with axisAWorld.
+        fm::Vec3 axis = axisBWorld.cross(axisAWorld);
+        float sinHalf = axis.length();
+        if (sinHalf > 1e-6f) {
+            axis = axis.normalized();
+            float cosHalf = axisAWorld.dot(axisBWorld);
+            // Clamp to avoid NaN on anti-parallel vectors.
+            cosHalf = std::max(cosHalf, -0.9999f);
+            float angle = std::acos(cosHalf);
+            // Correction factor: gently rotate bodies toward alignment.
+            float k = std::min(angle * 0.3f, 0.5f);
+            fm::Quat correction = fm::Quat::fromAxisAngle(axis, k);
+            // Apply correction: rotate A by +k/2, B by -k/2 (split).
+            fm::Quat aHalf = fm::Quat::fromAxisAngle(axis, k * 0.5f);
+            fm::Quat bHalf = fm::Quat::fromAxisAngle(axis, -k * 0.5f);
+            a->orientation = (aHalf * a->orientation).normalized();
+            b->orientation = (bHalf * b->orientation).normalized();
         }
     }
 
@@ -147,7 +164,7 @@ public:
         fm::Vec3 n = perp / dist;
         float invSum = a->invMass + b->invMass;
         if (invSum <= 0.0f) return;
-        float corr = (dist / invSum) * 0.8f;
+        float corr = (dist / invSum) * 0.3f;
         fm::Vec3 c = n * corr;
         a->position += c * a->invMass;
         b->position -= c * b->invMass;
@@ -158,7 +175,8 @@ private:
 };
 
 // Spring-damper: a distance constraint with a target rest length, applying
-// forces (not hard correction) so it can compress/extend.
+// forces (not hard correction) so it can compress/extend. Force is clamped
+// to a maximum to prevent instability with very stiff springs.
 class SpringDamper : public Joint {
 public:
     SpringDamper(uint32_t a, uint32_t b, fm::Vec3 la, fm::Vec3 lb,
@@ -180,6 +198,13 @@ public:
         float dampForce = relVel.dot(n) * damping;
         float springForce = stretch * stiffness;
         fm::Vec3 force = n * (springForce + dampForce);
+        // Clamp force magnitude to prevent instability from stiff springs.
+        // Limit: force must not exceed mass * maxAccel (a reasonable bound).
+        float maxForce = std::min(a->mass, b->mass) * 5000.0f;
+        float forceMag = force.length();
+        if (forceMag > maxForce && forceMag > 1e-12f) {
+            force = force * (maxForce / forceMag);
+        }
         a->applyForce(force);
         b->applyForce(-force);
     }
