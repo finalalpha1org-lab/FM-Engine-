@@ -420,6 +420,58 @@ std::unique_ptr<RHICommandList> WebGPUBackend::createCommandList() {
     return std::make_unique<WebGPUCommandList>(device_, encoder, renderTargetView_);
 }
 
+std::unique_ptr<RHITexture> WebGPUBackend::createTexture(
+    int width, int height, RHITextureFormat format) {
+
+    WGPUTextureFormat wgpuFormat;
+    switch (format) {
+        case RHITextureFormat::RGBA8:
+            wgpuFormat = WGPUTextureFormat_RGBA8Unorm;
+            break;
+        case RHITextureFormat::RGB8:
+            wgpuFormat = WGPUTextureFormat_RGBA8Unorm;  // expanded to RGBA
+            break;
+        case RHITextureFormat::R8:
+            wgpuFormat = WGPUTextureFormat_R8Unorm;
+            break;
+        case RHITextureFormat::Depth24Plus:
+            wgpuFormat = WGPUTextureFormat_Depth24Plus;
+            break;
+        default:
+            return nullptr;
+    }
+
+    WGPUTextureDescriptor texDesc = WGPU_TEXTURE_DESCRIPTOR_INIT;
+    texDesc.usage = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
+    texDesc.dimension = WGPUTextureDimension_2D;
+    texDesc.size.width = static_cast<std::uint32_t>(width);
+    texDesc.size.height = static_cast<std::uint32_t>(height);
+    texDesc.size.depthOrArrayLayers = 1;
+    texDesc.format = wgpuFormat;
+    texDesc.sampleCount = 1;
+    texDesc.mipLevelCount = 1;
+
+    WGPUTexture texture = wgpuDeviceCreateTexture(device_, &texDesc);
+    if (!texture)
+        return nullptr;
+
+    return std::make_unique<WebGPUTexture>(device_, texture, width, height, format);
+}
+
+std::unique_ptr<RHISampler> WebGPUBackend::createSampler() {
+    WGPUSamplerDescriptor sampDesc = WGPU_SAMPLER_DESCRIPTOR_INIT;
+    sampDesc.addressModeU = WGPUAddressMode_ClampToEdge;
+    sampDesc.addressModeV = WGPUAddressMode_ClampToEdge;
+    sampDesc.magFilter = WGPUFilterMode_Linear;
+    sampDesc.minFilter = WGPUFilterMode_Linear;
+
+    WGPUSampler sampler = wgpuDeviceCreateSampler(device_, &sampDesc);
+    if (!sampler)
+        return nullptr;
+
+    return std::make_unique<WebGPUSampler>(device_, sampler);
+}
+
 void WebGPUBackend::createAsync(
     std::function<void(std::unique_ptr<WebGPUBackend>)> onReady,
     std::function<void(std::string)> onError) {
@@ -512,6 +564,32 @@ void WebGPUBuffer::upload(const void* data, std::size_t size,
         return;  // don't overflow the buffer
     WGPUQueue queue = wgpuDeviceGetQueue(device_);
     wgpuQueueWriteBuffer(queue, buffer_, offset, data, size);
+}
+
+// ---------------------------------------------------------------------------
+// WebGPUTexture
+// ---------------------------------------------------------------------------
+
+WebGPUTexture::~WebGPUTexture() {
+    if (texture_)
+        wgpuTextureRelease(texture_);
+}
+
+void WebGPUTexture::upload(const void* data, std::size_t size,
+                           std::size_t offset) {
+    if (!texture_ || !data || size == 0)
+        return;
+    WGPUQueue queue = wgpuDeviceGetQueue(device_);
+    wgpuQueueWriteTexture(queue, texture_, offset, data, size);
+}
+
+// ---------------------------------------------------------------------------
+// WebGPUSampler
+// ---------------------------------------------------------------------------
+
+WebGPUSampler::~WebGPUSampler() {
+    if (sampler_)
+        wgpuSamplerRelease(sampler_);
 }
 
 // ---------------------------------------------------------------------------
@@ -738,6 +816,23 @@ void WebGPUCommandList::setIndexBuffer(RHIBuffer* buffer, std::uint32_t slot) {
     if (wbuf)
         wgpuRenderPassEncoderSetIndexBuffer(pass_, wbuf->wgpuHandle(),
                                             WGPUIndexFormat_Uint32, 0, wbuf->size());
+}
+
+void WebGPUCommandList::setTexture(RHITexture* texture, std::uint32_t slot) {
+    if (!pass_ || !texture)
+        return;
+    auto* wtex = dynamic_cast<WebGPUTexture*>(texture);
+    if (wtex)
+        wgpuRenderPassEncoderSetTexture(pass_, wtex->wgpuHandle(),
+                                        wtex->width(), wtex->height(), slot);
+}
+
+void WebGPUCommandList::setSampler(RHISampler* sampler, std::uint32_t slot) {
+    if (!pass_ || !sampler)
+        return;
+    auto* wsamp = dynamic_cast<WebGPUSampler*>(sampler);
+    if (wsamp)
+        wgpuRenderPassEncoderSetSampler(pass_, wsamp->wgpuHandle(), slot);
 }
 
 void WebGPUCommandList::drawIndexed(std::uint32_t indexCount,

@@ -53,6 +53,7 @@ inline const char* defaultShaderSource() {
         "@group(0) @binding(0) var<uniform> g: Globals;\n"
         "@group(0) @binding(1) var shadowTex: texture_2d<f32>;\n"
         "@group(0) @binding(2) var samp: sampler;\n"
+        "@group(0) @binding(3) var diffuseTex: texture_2d<f32>;\n"
         "@vertex\n"
         "fn vs_main(@location(0) position: vec3f,\n"
         "           @location(1) normal: vec3f,\n"
@@ -85,7 +86,9 @@ inline const char* defaultShaderSource() {
         "    var shadowCoord = in.shadowPos.xy / in.shadowPos.w * 0.5 + 0.5;\n"
         "    var shadowDepth = textureSample(shadowTex, samp, shadowCoord.xy).r;\n"
         "    var shadow = in.shadowPos.z / in.shadowPos.w <= shadowDepth + 0.001 ? 1.0 : 0.25;\n"
-        "    return in.color * lighting * shadow;\n"
+        "    // Diffuse texture modulation.\n"
+        "    var texColor = textureSample(diffuseTex, samp, in.uv);\n"
+        "    return in.color * texColor.rgb * lighting * shadow;\n"
         "}\n";
 }
 
@@ -115,6 +118,9 @@ public:
     std::unique_ptr<RHIPipeline> createMeshPipeline(
         const VertexFormat& format) override;
     std::unique_ptr<RHICommandList> createCommandList() override;
+    std::unique_ptr<RHITexture> createTexture(int width, int height,
+                                              RHITextureFormat format) override;
+    std::unique_ptr<RHISampler> createSampler() override;
 
     // Access to the underlying WebGPU handles (for surface creation,
     // queue submission, etc. in later steps).
@@ -158,6 +164,48 @@ private:
     WGPUDevice device_;
     WGPUBuffer buffer_;
     std::size_t size_;
+};
+
+// GPU texture backed by a WGPUTexture.
+class WebGPUTexture final : public RHITexture {
+public:
+    WebGPUTexture(WGPUDevice device, WGPUTexture texture, int width,
+                  int height, RHITextureFormat format)
+        : device_(device), texture_(texture), width_(width), height_(height),
+          format_(format) {}
+    ~WebGPUTexture() override;
+
+    bool isValid() const override { return texture_ != nullptr; }
+    int width() const override { return width_; }
+    int height() const override { return height_; }
+    RHITextureFormat format() const override { return format_; }
+    void upload(const void* data, std::size_t size,
+                std::size_t offset = 0) override;
+
+    WGPUTexture wgpuHandle() const { return texture_; }
+
+private:
+    WGPUDevice device_;
+    WGPUTexture texture_;
+    int width_;
+    int height_;
+    RHITextureFormat format_;
+};
+
+// GPU sampler backed by a WGPUSampler.
+class WebGPUSampler final : public RHISampler {
+public:
+    WebGPUSampler(WGPUDevice device, WGPUSampler sampler)
+        : device_(device), sampler_(sampler) {}
+    ~WebGPUSampler() override;
+
+    bool isValid() const override { return sampler_ != nullptr; }
+
+    WGPUSampler wgpuHandle() const { return sampler_; }
+
+private:
+    WGPUDevice device_;
+    WGPUSampler sampler_;
 };
 
 // Shader backed by a WGPUShaderModule compiled from WGSL.
@@ -236,6 +284,8 @@ public:
     void setPipeline(RHIPipeline* pipeline) override;
     void setVertexBuffer(RHIBuffer* buffer, std::uint32_t slot = 0) override;
     void setIndexBuffer(RHIBuffer* buffer, std::uint32_t slot = 0) override;
+    void setTexture(RHITexture* texture, std::uint32_t slot = 0) override;
+    void setSampler(RHISampler* sampler, std::uint32_t slot = 0) override;
     void draw(std::uint32_t vertexCount, std::uint32_t instanceCount = 1) override;
     void drawIndexed(std::uint32_t indexCount,
                      std::uint32_t instanceCount = 1,

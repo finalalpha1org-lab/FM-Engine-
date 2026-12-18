@@ -61,6 +61,40 @@ struct VertexFormat {
     }
 };
 
+// Texture pixel format for RHI-side textures.
+enum class RHITextureFormat {
+    RGBA8,        // 32-bit RGBA, 4 bytes/pixel
+    RGB8,         // 24-bit RGB, 3 bytes/pixel
+    R8,           // 8-bit luminance, 1 byte/pixel
+    Depth24Plus,  // 24-bit depth + 8-bit stencil
+};
+
+// A GPU-side texture: holds pixel data on the GPU.
+class RHITexture {
+public:
+    virtual ~RHITexture() = default;
+
+    virtual bool isValid() const = 0;
+
+    // Texture dimensions in texels.
+    virtual int width() const = 0;
+    virtual int height() const = 0;
+
+    // Texture pixel format.
+    virtual RHITextureFormat format() const = 0;
+
+    // Uploads CPU pixel data to the texture. Copies `size` bytes from
+    // `data` into the texture's pixel region at the given byte offset.
+    virtual void upload(const void* data, std::size_t size,
+                        std::size_t offset = 0) = 0;
+};
+
+class RHISampler {
+public:
+    virtual ~RHISampler() = default;
+    virtual bool isValid() const = 0;
+};
+
 // The rendering device: creates and owns GPU resources.
 class RHIDevice {
 public:
@@ -82,6 +116,13 @@ public:
 
     // Creates a command list for recording draw commands.
     virtual std::unique_ptr<RHICommandList> createCommandList() = 0;
+
+    // Creates a GPU texture with the given dimensions and format.
+    virtual std::unique_ptr<RHITexture> createTexture(int width, int height,
+                                                      RHITextureFormat format) = 0;
+
+    // Creates a GPU sampler with default (linear/clamp) settings.
+    virtual std::unique_ptr<RHISampler> createSampler() = 0;
 };
 
 // A GPU-side buffer (vertices, indices, uniforms...).
@@ -175,16 +216,7 @@ public:
 };
 
 // Forward declarations for texture/sampler resources.
-class RHITexture {
-public:
-    virtual ~RHITexture() = default;
-    virtual bool isValid() const = 0;
-};
-
-class RHISampler {
-public:
-    virtual ~RHISampler() = default;
-    virtual bool isValid() const = 0;
-};
+class RHITexture;
+class RHISampler;
 
 } // namespace fm

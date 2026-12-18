@@ -142,6 +142,15 @@ struct MockDevice : public RHIDevice {
         commandLists.push_back(std::move(cmd));
         return std::move(commandLists.back());
     }
+
+    std::unique_ptr<RHITexture> createTexture(int, int,
+                                              RHITextureFormat) override {
+        return nullptr;
+    }
+
+    std::unique_ptr<RHISampler> createSampler() override {
+        return nullptr;
+    }
 };
 
 // ============================================================
