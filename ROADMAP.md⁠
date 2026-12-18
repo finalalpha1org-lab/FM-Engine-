@@ -57,6 +57,7 @@
   - [ ] **18o:** Compute shaders — GPU compute pipeline over the RHI
   - [ ] **18p:** Image-based lighting (IBL) — environment map, irradiance, reflections
   - [x] **18q:** Occlusion culling — depth prepass / Hi-Z culling (complements 18d frustum) — done (`engine/rendering/Occlusion.h` DepthBuffer (CPU-simulated NDC depth, min-depth write), projectToScreen, Occluder, OcclusionCuller (depth-prepass rasterize + AABB isOccluded test), `cullWithOcclusion` full frustum+LOD+occlusion pipeline; `AABB::corner(int)` added; `CullResult.occludedCount`; `tests/culling_streaming_test.cpp` +5 occlusion tests)
+  - [x] **18s:** FERNITE virtualized geometry (Nanite-style) — done (`engine/rendering/Fernite.h/.cpp` spatial-grid triangle clustering into meshlets, bottom-up tournament-tree cluster hierarchy with contiguous merged index ranges, **screen-space-error LOD** (projected error = radius/distance * viewportHeight/(2*tan(fov/2)) vs pixel threshold — near→fine clusters, far→coarse nodes, no distance-band popping), per-node frustum culling, `FerniteRenderer` one indexed draw per selected node; `toLODGroup()` adapts the hierarchy into the 18d LODGroup scheme so FERNITE also works as an additional LOD method with the existing Culler, `renderFerniteLevel()` draws a whole level; `tests/fernite_test.cpp` 8 tests / 55 checks)
   - [ ] **18r:** Prefab serialization & instantiation — full prefab round-trip (Scene.h has a basic registry)
 
 ## Phase 5: Physics, Audio, Scripting & Editor
