@@ -93,6 +93,12 @@ add_executable(flow_groups_test tests/flow_groups_test.cpp
                engine/rhi/BackendFactory.cpp)
 target_link_libraries(flow_groups_test PRIVATE FMEngineCore)
 
+# Step 18h: Custom / Script nodes.
+add_executable(script_node_test tests/script_node_test.cpp
+               engine/rhi/null/NullBackend.cpp
+               engine/rhi/BackendFactory.cpp)
+target_link_libraries(script_node_test PRIVATE FMEngineCore)
+
 # Math helpers + noise library tests (Step 18f foundation).
 add_executable(noise_math_test tests/noise_math_test.cpp)
 
@@ -120,6 +126,8 @@ if(FM_ASAN)
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_compile_options(flow_groups_test PRIVATE
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_compile_options(script_node_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(leak_stress_test PRIVATE -fsanitize=address,undefined)
     target_link_options(full_audit_test PRIVATE -fsanitize=address,undefined)
     target_link_options(native_test PRIVATE -fsanitize=address,undefined)
@@ -130,4 +138,5 @@ if(FM_ASAN)
     target_link_options(material_graph_test PRIVATE -fsanitize=address,undefined)
     target_link_options(material_inspector_test PRIVATE -fsanitize=address,undefined)
     target_link_options(flow_groups_test PRIVATE -fsanitize=address,undefined)
+    target_link_options(script_node_test PRIVATE -fsanitize=address,undefined)
 endif()
