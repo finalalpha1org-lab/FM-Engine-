@@ -146,6 +146,13 @@ add_executable(instanced_renderer_test tests/instanced_renderer_test.cpp
                engine/rhi/BackendFactory.cpp)
 target_link_libraries(instanced_renderer_test PRIVATE FMEngineCore)
 
+# Step 18s: FERNITE virtualized geometry (Nanite-style).
+add_executable(fernite_test tests/fernite_test.cpp
+               engine/rendering/Fernite.cpp
+               engine/rhi/null/NullBackend.cpp
+               engine/rhi/BackendFactory.cpp)
+target_link_libraries(fernite_test PRIVATE FMEngineCore)
+
 # Cross-platform backend bootstrap (selectBackend / createDefaultBackend).
 add_executable(backend_bootstrap_test tests/backend_bootstrap_test.cpp
                engine/rhi/null/NullBackend.cpp
@@ -212,6 +219,9 @@ if(FM_ASAN)
     target_link_options(culling_streaming_test PRIVATE -fsanitize=address,undefined)
     target_link_options(camera_test PRIVATE -fsanitize=address,undefined)
     target_link_options(instanced_renderer_test PRIVATE -fsanitize=address,undefined)
+    target_link_options(fernite_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(fernite_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(backend_bootstrap_test PRIVATE -fsanitize=address,undefined)
     target_link_options(webgpu_backend_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(webgpu_backend_test PRIVATE
