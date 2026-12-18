@@ -638,4 +638,81 @@ inline Quat Mat4::getRotation() const {
     return q.normalized();
 }
 
+// ---------------------------------------------------------------------------
+// Scalar math helpers (Step 18f foundation — material node math).
+// ---------------------------------------------------------------------------
+
+inline float clamp(float v, float minVal, float maxVal) {
+    return v < minVal ? minVal : (v > maxVal ? maxVal : v);
+}
+
+inline float lerp(float a, float b, float t) {
+    return a + (b - a) * t;
+}
+
+// Alias of lerp (matches shader terminology).
+inline float mix(float a, float b, float t) {
+    return lerp(a, b, t);
+}
+
+inline float smoothstep(float edge0, float edge1, float x) {
+    if (edge0 == edge1)
+        return x < edge0 ? 0.0f : 1.0f;
+    float t = clamp((x - edge0) / (edge1 - edge0), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+
+inline float step(float edge, float x) {
+    return x < edge ? 0.0f : 1.0f;
+}
+
+inline float sign(float x) {
+    return (x > 0.0f) ? 1.0f : ((x < 0.0f) ? -1.0f : 0.0f);
+}
+
+// Vector variants (component-wise).
+
+inline Vec2 clamp(const Vec2& v, const Vec2& minVal, const Vec2& maxVal) {
+    return Vec2(clamp(v.x, minVal.x, maxVal.x),
+                clamp(v.y, minVal.y, maxVal.y));
+}
+
+inline Vec2 lerp(const Vec2& a, const Vec2& b, float t) {
+    return Vec2(lerp(a.x, b.x, t), lerp(a.y, b.y, t));
+}
+
+inline Vec2 mix(const Vec2& a, const Vec2& b, float t) {
+    return lerp(a, b, t);
+}
+
+inline Vec3 clamp(const Vec3& v, const Vec3& minVal, const Vec3& maxVal) {
+    return Vec3(clamp(v.x, minVal.x, maxVal.x),
+                clamp(v.y, minVal.y, maxVal.y),
+                clamp(v.z, minVal.z, maxVal.z));
+}
+
+inline Vec3 lerp(const Vec3& a, const Vec3& b, float t) {
+    return Vec3(lerp(a.x, b.x, t), lerp(a.y, b.y, t), lerp(a.z, b.z, t));
+}
+
+inline Vec3 mix(const Vec3& a, const Vec3& b, float t) {
+    return lerp(a, b, t);
+}
+
+inline Vec4 clamp(const Vec4& v, const Vec4& minVal, const Vec4& maxVal) {
+    return Vec4(clamp(v.x, minVal.x, maxVal.x),
+                clamp(v.y, minVal.y, maxVal.y),
+                clamp(v.z, minVal.z, maxVal.z),
+                clamp(v.w, minVal.w, maxVal.w));
+}
+
+inline Vec4 lerp(const Vec4& a, const Vec4& b, float t) {
+    return Vec4(lerp(a.x, b.x, t), lerp(a.y, b.y, t),
+                lerp(a.z, b.z, t), lerp(a.w, b.w, t));
+}
+
+inline Vec4 mix(const Vec4& a, const Vec4& b, float t) {
+    return lerp(a, b, t);
+}
+
 } // namespace fm
