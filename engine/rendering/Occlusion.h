@@ -30,7 +30,6 @@
 #include "Culling.h"
 
 #include <algorithm>
-#include <cstdint>
 #include <vector>
 
 namespace fm {
@@ -132,6 +131,49 @@ inline ProjectedPoint projectToScreen(const Mat4& viewProjection,
 }
 
 // ---------------------------------------------------------------------------
+// Aggregated result of projecting an AABB's 8 corners to screen space.
+// Used by both the depth-prepass rasterizer and the occlusion test to
+// avoid duplicating the projection + bounding-rect logic.
+// ---------------------------------------------------------------------------
+struct ProjectedCorners {
+    bool anyValid = false;   // at least one corner in front of the camera
+    bool allValid = true;    // every corner in front of the camera
+    float minNdcZ = 1.0f;    // nearest (smallest) corner NDC depth
+    int minPx = 0, minPy = 0;
+    int maxPx = 0, maxPy = 0;
+
+    // True when the projected corners span a non-empty screen rect.
+    bool hasFootprint() const {
+        return maxPx >= minPx && maxPy >= minPy;
+    }
+};
+
+// Projects an AABB's 8 corners through a view-projection and aggregates
+// the validity flags, nearest NDC depth, and screen-space bounding rect.
+inline ProjectedCorners projectCorners(const AABB& box,
+                                       const Mat4& viewProjection,
+                                       int screenW, int screenH) {
+    ProjectedCorners out;
+    out.minPx = screenW;
+    out.minPy = screenH;
+    for (int i = 0; i < 8; ++i) {
+        ProjectedPoint p =
+            projectToScreen(viewProjection, box.corner(i), screenW, screenH);
+        if (!p.valid) {
+            out.allValid = false;
+            continue;
+        }
+        out.anyValid = true;
+        if (p.ndcZ < out.minNdcZ) out.minNdcZ = p.ndcZ;
+        out.minPx = std::min(out.minPx, p.px);
+        out.minPy = std::min(out.minPy, p.py);
+        out.maxPx = std::max(out.maxPx, p.px);
+        out.maxPy = std::max(out.maxPy, p.py);
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------------------
 // Occluder: geometry rasterized into the depth buffer during the prepass.
 // ---------------------------------------------------------------------------
 struct Occluder {
@@ -152,30 +194,13 @@ public:
                    const Mat4& viewProjection,
                    int screenW, int screenH) {
         for (const Occluder& occ : occluders) {
-            // Project all 8 corners.
-            ProjectedPoint corners[8];
-            bool anyValid = false;
-            float minNdcZ = 1.0f;
-            int minPx = screenW, minPy = screenH;
-            int maxPx = 0, maxPy = 0;
-            for (int i = 0; i < 8; ++i) {
-                Vec3 c = occ.bounds.corner(i);
-                corners[i] = projectToScreen(viewProjection, c,
-                                             screenW, screenH);
-                if (corners[i].valid) {
-                    anyValid = true;
-                    if (corners[i].ndcZ < minNdcZ) minNdcZ = corners[i].ndcZ;
-                    minPx = std::min(minPx, corners[i].px);
-                    minPy = std::min(minPy, corners[i].py);
-                    maxPx = std::max(maxPx, corners[i].px);
-                    maxPy = std::max(maxPy, corners[i].py);
-                }
-            }
-            if (!anyValid) continue;  // fully behind the camera
+            ProjectedCorners pc =
+                projectCorners(occ.bounds, viewProjection, screenW, screenH);
+            if (!pc.anyValid || !pc.hasFootprint()) continue;  // behind camera
             // Fill the screen rect with the occluder's nearest depth.
-            for (int y = minPy; y <= maxPy; ++y) {
-                for (int x = minPx; x <= maxPx; ++x) {
-                    db.writePixel(x, y, minNdcZ);
+            for (int y = pc.minPy; y <= pc.maxPy; ++y) {
+                for (int x = pc.minPx; x <= pc.maxPx; ++x) {
+                    db.writePixel(x, y, pc.minNdcZ);
                 }
             }
         }
@@ -191,35 +216,18 @@ public:
                     const AABB& box,
                     const Mat4& viewProjection,
                     int screenW, int screenH) const {
-        ProjectedPoint corners[8];
-        bool allValid = true;
-        float minNdcZ = 1.0f;   // box's nearest-corner depth
-        int minPx = screenW, minPy = screenH;
-        int maxPx = 0, maxPy = 0;
-        for (int i = 0; i < 8; ++i) {
-            Vec3 c = box.corner(i);
-            corners[i] = projectToScreen(viewProjection, c,
-                                         screenW, screenH);
-            if (!corners[i].valid) {
-                allValid = false;
-                continue;
-            }
-            if (corners[i].ndcZ < minNdcZ) minNdcZ = corners[i].ndcZ;
-            minPx = std::min(minPx, corners[i].px);
-            minPy = std::min(minPy, corners[i].py);
-            maxPx = std::max(maxPx, corners[i].px);
-            maxPy = std::max(maxPy, corners[i].py);
-        }
+        ProjectedCorners pc =
+            projectCorners(box, viewProjection, screenW, screenH);
         // Straddles the camera plane → visible.
-        if (!allValid) return false;
+        if (!pc.allValid) return false;
         // No screen footprint → visible.
-        if (maxPx < minPx || maxPy < minPy) return false;
+        if (!pc.hasFootprint()) return false;
 
         // A box is occluded only if EVERY sampled pixel is closer than
-        // the box's nearest corner. Sample on a grid across the rect.
-        for (int y = minPy; y <= maxPy; ++y) {
-            for (int x = minPx; x <= maxPx; ++x) {
-                if (db.readPixel(x, y) >= minNdcZ) {
+        // the box's nearest corner.
+        for (int y = pc.minPy; y <= pc.maxPy; ++y) {
+            for (int x = pc.minPx; x <= pc.maxPx; ++x) {
+                if (db.readPixel(x, y) >= pc.minNdcZ) {
                     return false;  // a pixel sees the box → not occluded
                 }
             }

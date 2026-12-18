@@ -20,11 +20,11 @@
 
 #include <algorithm>
 #include <chrono>
+#include <condition_variable>
 #include <cstdint>
 #include <functional>
 #include <mutex>
 #include <string>
-#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -65,12 +65,12 @@ public:
         std::lock_guard<std::mutex> lock(mutex_);
         auto it = assets_.find(id);
         if (it != assets_.end()) {
-            if (it->second.state == AssetState::Ready)
-                return;
-            if (it->second.state == AssetState::Loading ||
+            // Ready or already in flight → nothing to do. A Failed
+            // request falls through and is retried (replaced).
+            if (it->second.state == AssetState::Ready ||
+                it->second.state == AssetState::Loading ||
                 it->second.state == AssetState::Pending)
-                return;  // already in flight
-            // Failed → allow retry: replace.
+                return;
         }
         AssetRequest req;
         req.id = id;
@@ -135,6 +135,10 @@ public:
                     it->second.error = error;
                     it->second.state = AssetState::Failed;
                 }
+                // Wake any waiter blocked in waitReady. Notified under
+                // the lock so a waiter between predicate-check and wait
+                // cannot miss the signal.
+                cv_.notify_all();
             });
         }
     }
@@ -162,19 +166,23 @@ public:
     }
 
     // Waits (blocks the calling thread) for a specific asset to finish.
-    // Returns true if it became Ready, false on timeout/failure.
+    // Returns true if it became Ready, false on timeout/failure/unknown.
+    // Uses a condition variable (not busy-polling) so the caller sleeps
+    // until the worker signals completion.
     bool waitReady(const std::string& id) {
-        // Poll with a short sleep; the worker pool does the real work.
-        for (int i = 0; i < 10000; ++i) {
-            if (isReady(id))
-                return true;
-            AssetState s = state(id);
-            if (s == AssetState::Failed)
-                return false;
-            // Brief yield to let workers progress.
-            std::this_thread::sleep_for(std::chrono::microseconds(100));
-        }
-        return isReady(id);
+        std::unique_lock<std::mutex> lock(mutex_);
+        // Wait until the asset reaches a terminal state (Ready/Failed)
+        // or the timeout elapses. The predicate is re-checked on every
+        // notify and on timeout, so a state set before we wait is caught.
+        cv_.wait_for(lock, std::chrono::seconds(1), [this, &id] {
+            auto it = assets_.find(id);
+            return it == assets_.end() ||
+                   it->second.state == AssetState::Ready ||
+                   it->second.state == AssetState::Failed;
+        });
+        auto it = assets_.find(id);
+        if (it == assets_.end()) return false;
+        return it->second.state == AssetState::Ready;
     }
 
     // Waits for all in-flight loads to complete.
@@ -195,6 +203,7 @@ public:
 private:
     JobSystem& jobs_;
     mutable std::mutex mutex_;
+    mutable std::condition_variable cv_;
     std::unordered_map<std::string, AssetRequest> assets_;
     std::vector<std::string> pending_;
 };

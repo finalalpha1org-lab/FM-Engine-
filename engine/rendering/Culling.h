@@ -47,8 +47,8 @@ struct LODGroup {
 
 // Selects the active LOD index for a given view distance.
 // Returns 0 (highest quality) if the distance is within the first
-// level, or levels.size()-1 for anything beyond the last level's
-// maxDistance. Empty group → 0.
+// level (viewDistance < maxDistance), or levels.size()-1 for anything
+// beyond the last level's maxDistance. Empty group → 0.
 inline std::size_t selectLOD(const LODGroup& group, float viewDistance) {
     if (group.empty())
         return 0;

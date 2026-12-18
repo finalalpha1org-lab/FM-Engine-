@@ -5,8 +5,10 @@
 //
 // A Frustum is the 6 planes (left, right, bottom, top, near, far) that
 // bound the camera's view volume. Planes are extracted from a
-// view-projection matrix (the standard Gribb/Hartmann method): each
-// plane is the combination of two rows of the matrix, normalized.
+// view-projection matrix by mapping the 8 corners of the unit NDC cube
+// through the inverse matrix and building each face plane from a
+// triangle (convention-independent, robust for any right-handed
+// perspective projection).
 //
 // Provides point, sphere and axis-aligned bounding-box (AABB) intersection
 // tests — the three queries a renderer needs to decide whether to draw
@@ -198,7 +200,7 @@ public:
         return true;
     }
 
-    static std::size_t planeCount() {
+    static constexpr std::size_t planeCount() {
         return static_cast<std::size_t>(FrustumPlane::Count);
     }
 };
