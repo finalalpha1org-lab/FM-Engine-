@@ -33,7 +33,7 @@
 - [ ] **Step 17:** Add material/shader system, directional/point lighting, and shadow mapping foundation.
 - [ ] **Step 18:** AAA rendering features incrementally (PBR materials, post-processing, culling/LOD, asset streaming).
   - [x] **18a:** Rendering infrastructure — multi-backend (WebGPU/Vulkan/OpenGL/Null), mesh/texture upload, asset manager
-  - [ ] **18b:** PBR materials (albedo, metallic/roughness, normal maps) + G-buffer
+  - [x] **18b:** PBR materials (albedo, metallic/roughness, normal maps) + G-buffer
   - [ ] **18c:** Post-processing (bloom, SSAO, tone mapping)
   - [ ] **18d:** Frustum culling + LOD system
   - [ ] **18e:** Asset streaming (chunk loading, async pipelines)
