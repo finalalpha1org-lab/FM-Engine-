@@ -1,0 +1,751 @@
+#pragma once
+// FM Engine — Material Maker: material node library (Step 18f, slice 1).
+//
+// Material graphs are ordinary Flow graphs whose nodes are material
+// operations (texture sampling, noise, math, swizzle, PBR output).
+// Two evaluation paths share one graph:
+//
+//   1. CPU bake  — FlowExecutor runs the graph on the CPU; the
+//      PBRMaterialOutput node writes a PBRMaterial into FlowContext.
+//      Used for thumbnails and the inspector preview.
+//
+//   2. WGSL emission — the same graph is walked in topological order
+//      and emitted as a WGSL function `materialEval(uv)` returning a
+//      MaterialOutput struct. Used for the live viewport shader.
+//
+// Both paths are kept consistent: the noise WGSL source mirrors the
+// CPU noise library (engine/rendering/Noise.h), and the CPU bake uses
+// the same math helpers (engine/core/Math.h).
+//
+// Node types:
+//   MaterialUVInput  — entry point, exposes the shader `uv` coordinate.
+//   TextureSample    — sample a texture at uv (fallback color on CPU).
+//   Noise2D         — value/perlin noise at a 2D position.
+//   NoiseFbm        — fractal Brownian motion (octaves).
+//   Voronoi         — Voronoi F1/F2 cell distances.
+//   MathNode        — add/sub/mul/div/min/max/pow.
+//   MixNode         — lerp(a, b, t).
+//   BlendNode       — normal/multiply/screen blend.
+//   SwizzleNode     — component selection on a vec4.
+//   ClampNode       — clamp(value, min, max).
+//   PBRMaterialOutput — writes albedo/metallic/roughness/normal/ao.
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <ostream>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "core/Math.h"
+#include "rendering/Noise.h"
+#include "rhi/Material.h"
+#include "scripting/Flow.h"
+
+namespace fm {
+
+// ============================================================================
+// Parameter helpers
+// ============================================================================
+// Material nodes store their editable parameters in FlowNode::params
+// (a JSON object). These helpers read them with defaults.
+
+inline double paramNumber(const FlowNode& node, const std::string& key,
+                          double fallback = 0.0) {
+    if (auto* p = node.params.find(key)) {
+        if (p->type() == JsonValue::Type::Number) return p->asNumber();
+    }
+    return fallback;
+}
+
+inline int paramInt(const FlowNode& node, const std::string& key,
+                    int fallback = 0) {
+    return static_cast<int>(paramNumber(node, key, fallback));
+}
+
+inline std::string paramString(const FlowNode& node, const std::string& key,
+                               const std::string& fallback = "") {
+    if (auto* p = node.params.find(key)) {
+        if (p->type() == JsonValue::Type::String) return p->asString();
+    }
+    return fallback;
+}
+
+inline Vec4 paramVec4(const FlowNode& node, const std::string& key,
+                      const Vec4& fallback) {
+    if (auto* p = node.params.find(key)) {
+        if (p->type() == JsonValue::Type::Array && p->asArray().size() == 4) {
+            const auto& a = p->asArray();
+            return Vec4{static_cast<float>(a[0].asNumber()),
+                        static_cast<float>(a[1].asNumber()),
+                        static_cast<float>(a[2].asNumber()),
+                        static_cast<float>(a[3].asNumber())};
+        }
+    }
+    return fallback;
+}
+
+// ============================================================================
+// Base class for material nodes
+// ============================================================================
+// Material nodes add a WGSL emission step on top of the CPU execute().
+// The emitter (emitMaterialWGSL) walks the graph topologically and calls
+// emitWgsl for each node, which writes `let` declarations for its outputs.
+
+class MaterialNode : public FlowNode {
+public:
+    // Emits WGSL for this node's outputs. `out` receives the emitted
+    // lines (one per output pin). `emit` resolves input pin references
+    // to their WGSL variable names, or nullptr when the pin is unwired.
+    using InputResolver = std::function<const std::string*(int pinIdx)>;
+    virtual void emitWgsl(std::ostream& out, int nodeIdx,
+                          const InputResolver& emit) const = 0;
+};
+
+// WGSL type name for a pin type.
+inline const char* wgslPinType(PinType t) {
+    switch (t) {
+        case PinType::Float: return "f32";
+        case PinType::Int:   return "i32";
+        case PinType::Vec2:  return "vec2<f32>";
+        case PinType::Vec3:  return "vec3<f32>";
+        case PinType::Vec4:  return "vec4<f32>";
+        case PinType::Bool:  return "bool";
+        default:             return "f32";
+    }
+}
+
+// Default WGSL literal for an unwired pin's value.
+inline std::string wgslDefault(const FlowPin& pin) {
+    switch (pin.type) {
+        case PinType::Float: {
+            std::ostringstream os;
+            os << pin.floatValue << "f";
+            return os.str();
+        }
+        case PinType::Int: {
+            std::ostringstream os;
+            os << pin.intValue;
+            return os.str();
+        }
+        case PinType::Vec2:
+            return "vec2<f32>(" + std::to_string(pin.vec2Value.x) + ", " +
+                   std::to_string(pin.vec2Value.y) + ")";
+        case PinType::Vec3:
+            return "vec3<f32>(" + std::to_string(pin.vec3Value.x) + ", " +
+                   std::to_string(pin.vec3Value.y) + ", " +
+                   std::to_string(pin.vec3Value.z) + ")";
+        case PinType::Vec4:
+            return "vec4<f32>(" + std::to_string(pin.vec4Value.x) + ", " +
+                   std::to_string(pin.vec4Value.y) + ", " +
+                   std::to_string(pin.vec4Value.z) + ", " +
+                   std::to_string(pin.vec4Value.w) + ")";
+        case PinType::Bool:
+            return pin.boolValue ? "true" : "false";
+        default:
+            return "0.0f";
+    }
+}
+
+// Output variable name for a node pin: o<nodeIdx>_<pinIdx>.
+inline std::string outVar(int nodeIdx, int pinIdx) {
+    return "o" + std::to_string(nodeIdx) + "_" + std::to_string(pinIdx);
+}
+
+// ============================================================================
+// Material node implementations
+// ============================================================================
+
+// UV entry point: exposes the shader uv coordinate.
+class UVInputNode : public MaterialNode {
+public:
+    UVInputNode() {
+        type = "MaterialUVInput";
+        label = "UV Input";
+        outputs.push_back({"uv", PinType::Vec2});
+    }
+    void execute(FlowContext&) override {
+        outputs[0].vec2Value = {0.5f, 0.5f};
+    }
+    void emitWgsl(std::ostream& out, int nodeIdx,
+                  const InputResolver&) const override {
+        out << "    var " << outVar(nodeIdx, 0)
+            << " : vec2<f32> = uv;\n";
+    }
+};
+
+// Samples a texture at uv. On the CPU bake no texture loading exists,
+// so the node returns its fallback color; the WGSL path emits a
+// textureSample against the bound texture/sampler.
+class TextureSampleNode : public MaterialNode {
+public:
+    TextureSampleNode() {
+        type = "TextureSample";
+        label = "Texture Sample";
+        inputs.push_back({"uv", PinType::Vec2});
+        outputs.push_back({"color", PinType::Vec4});
+        params = JsonValue::makeObject({
+            {"texture", JsonValue::makeString("")},
+            {"fallbackColor",
+             JsonValue::makeArray({JsonValue::makeNumber(0.8f),
+                                   JsonValue::makeNumber(0.8f),
+                                   JsonValue::makeNumber(0.8f),
+                                   JsonValue::makeNumber(1.0f)})}});
+    }
+    void execute(FlowContext&) override {
+        outputs[0].vec4Value = paramVec4(
+            *this, "fallbackColor", Vec4{0.8f, 0.8f, 0.8f, 1.0f});
+    }
+    void emitWgsl(std::ostream& out, int nodeIdx,
+                  const InputResolver& emit) const override {
+        const std::string tex = paramString(*this, "texture", "");
+        std::string uvRef = "uv";
+        if (auto* v = emit(0)) uvRef = *v;
+        if (tex.empty()) {
+            const Vec4 fb = paramVec4(*this, "fallbackColor",
+                                      Vec4{0.8f, 0.8f, 0.8f, 1.0f});
+            out << "    var " << outVar(nodeIdx, 0)
+                << " : vec4<f32> = vec4<f32>(" << fb.x << ", " << fb.y
+                << ", " << fb.z << ", " << fb.w << ");\n";
+        } else {
+            out << "    var " << outVar(nodeIdx, 0)
+                << " : vec4<f32> = textureSample(texture_" << nodeIdx
+                << "_" << tex << ", sampler_" << nodeIdx << "_" << tex
+                << ", " << uvRef << ");\n";
+        }
+    }
+};
+
+// 2D noise: value or perlin, with frequency/amplitude.
+class Noise2DNode : public MaterialNode {
+public:
+    Noise2DNode() {
+        type = "Noise2D";
+        label = "Noise 2D";
+        inputs.push_back({"position", PinType::Vec2});
+        outputs.push_back({"value", PinType::Float});
+        params = JsonValue::makeObject({
+            {"noiseType", JsonValue::makeString("value")},
+            {"seed", JsonValue::makeNumber(0)},
+            {"frequency", JsonValue::makeNumber(1.0)},
+            {"amplitude", JsonValue::makeNumber(1.0)}});
+    }
+    void execute(FlowContext&) override {
+        const Vec2 p = inputs[0].vec2Value;
+        const std::uint32_t seed =
+            static_cast<std::uint32_t>(paramInt(*this, "seed", 0));
+        const float freq = static_cast<float>(paramNumber(*this, "frequency", 1.0));
+        const float amp = static_cast<float>(paramNumber(*this, "amplitude", 1.0));
+        const std::string nt = paramString(*this, "noiseType", "value");
+        outputs[0].floatValue = (nt == "perlin"
+                                     ? noise::perlinNoise2D(p.x * freq, p.y * freq, seed)
+                                     : noise::valueNoise2D(p.x * freq, p.y * freq, seed))
+                                    * amp;
+    }
+    void emitWgsl(std::ostream& out, int nodeIdx,
+                  const InputResolver& emit) const override {
+        const std::string nt = paramString(*this, "noiseType", "value");
+        const int seed = paramInt(*this, "seed", 0);
+        const float freq = static_cast<float>(paramNumber(*this, "frequency", 1.0));
+        const float amp = static_cast<float>(paramNumber(*this, "amplitude", 1.0));
+        std::string p = "vec2<f32>(0.0, 0.0)";
+        if (auto* v = emit(0)) p = "(" + *v + ")";
+        const std::string fn = (nt == "perlin") ? "perlinNoise2D" : "valueNoise2D";
+        out << "    var " << outVar(nodeIdx, 0)
+            << " : f32 = " << fn << "(" << p << ".x * " << freq << ", "
+            << p << ".y * " << freq << ", u32(" << seed << ")) * " << amp
+            << ";\n";
+    }
+};
+
+// Fractal Brownian motion: layered noise over octaves.
+class NoiseFbmNode : public MaterialNode {
+public:
+    NoiseFbmNode() {
+        type = "NoiseFbm";
+        label = "Noise fBm";
+        inputs.push_back({"position", PinType::Vec2});
+        outputs.push_back({"value", PinType::Float});
+        params = JsonValue::makeObject({
+            {"seed", JsonValue::makeNumber(0)},
+            {"octaves", JsonValue::makeNumber(5)},
+            {"frequency", JsonValue::makeNumber(1.0)},
+            {"amplitude", JsonValue::makeNumber(1.0)}});
+    }
+    void execute(FlowContext&) override {
+        const Vec2 p = inputs[0].vec2Value;
+        const std::uint32_t seed =
+            static_cast<std::uint32_t>(paramInt(*this, "seed", 0));
+        const int octaves = paramInt(*this, "octaves", 5);
+        const float freq = static_cast<float>(paramNumber(*this, "frequency", 1.0));
+        const float amp = static_cast<float>(paramNumber(*this, "amplitude", 1.0));
+        outputs[0].floatValue =
+            noise::fbm2D(p.x * freq, p.y * freq, octaves, seed) * amp;
+    }
+    void emitWgsl(std::ostream& out, int nodeIdx,
+                  const InputResolver& emit) const override {
+        const int seed = paramInt(*this, "seed", 0);
+        const int octaves = paramInt(*this, "octaves", 5);
+        const float freq = static_cast<float>(paramNumber(*this, "frequency", 1.0));
+        const float amp = static_cast<float>(paramNumber(*this, "amplitude", 1.0));
+        std::string p = "vec2<f32>(0.0, 0.0)";
+        if (auto* v = emit(0)) p = "(" + *v + ")";
+        out << "    var " << outVar(nodeIdx, 0)
+            << " : f32 = fbm2D(" << p << ".x * " << freq << ", "
+            << p << ".y * " << freq << ", " << octaves << ", u32(" << seed
+            << ")) * " << amp << ";\n";
+    }
+};
+
+// Voronoi cell distances: F1 (nearest) and F2 (second nearest).
+class VoronoiNode : public MaterialNode {
+public:
+    VoronoiNode() {
+        type = "Voronoi";
+        label = "Voronoi";
+        inputs.push_back({"position", PinType::Vec2});
+        outputs.push_back({"F1", PinType::Float});
+        outputs.push_back({"F2", PinType::Float});
+        params = JsonValue::makeObject({
+            {"seed", JsonValue::makeNumber(0)},
+            {"frequency", JsonValue::makeNumber(1.0)}});
+    }
+    void execute(FlowContext&) override {
+        const Vec2 p = inputs[0].vec2Value;
+        const std::uint32_t seed =
+            static_cast<std::uint32_t>(paramInt(*this, "seed", 0));
+        const float freq = static_cast<float>(paramNumber(*this, "frequency", 1.0));
+        outputs[0].floatValue = noise::voronoiF1(p.x * freq, p.y * freq, seed);
+        outputs[1].floatValue = noise::voronoiF2(p.x * freq, p.y * freq, seed);
+    }
+    void emitWgsl(std::ostream& out, int nodeIdx,
+                  const InputResolver& emit) const override {
+        const int seed = paramInt(*this, "seed", 0);
+        const float freq = static_cast<float>(paramNumber(*this, "frequency", 1.0));
+        std::string p = "vec2<f32>(0.0, 0.0)";
+        if (auto* v = emit(0)) p = "(" + *v + ")";
+        out << "    var " << outVar(nodeIdx, 0)
+            << " : f32 = voronoiF1(" << p << ".x * " << freq << ", "
+            << p << ".y * " << freq << ", u32(" << seed << "));\n";
+        out << "    var " << outVar(nodeIdx, 1)
+            << " : f32 = voronoiF2(" << p << ".x * " << freq << ", "
+            << p << ".y * " << freq << ", u32(" << seed << "));\n";
+    }
+};
+
+// Binary math operation.
+class MathNode : public MaterialNode {
+public:
+    MathNode() {
+        type = "MaterialMath";
+        label = "Math";
+        inputs.push_back({"a", PinType::Float});
+        inputs.push_back({"b", PinType::Float});
+        outputs.push_back({"result", PinType::Float});
+        params = JsonValue::makeObject({
+            {"op", JsonValue::makeString("add")}});
+    }
+    void execute(FlowContext&) override {
+        const float a = inputs[0].floatValue;
+        const float b = inputs[1].floatValue;
+        const std::string op = paramString(*this, "op", "add");
+        float r = 0.0f;
+        if (op == "sub") r = a - b;
+        else if (op == "mul") r = a * b;
+        else if (op == "div") r = b != 0.0f ? a / b : 0.0f;
+        else if (op == "min") r = std::min(a, b);
+        else if (op == "max") r = std::max(a, b);
+        else if (op == "pow") r = std::pow(a, b);
+        else r = a + b;
+        outputs[0].floatValue = r;
+    }
+    void emitWgsl(std::ostream& out, int nodeIdx,
+                  const InputResolver& emit) const override {
+        const std::string op = paramString(*this, "op", "add");
+        std::string a = "0.0f", b = "0.0f";
+        if (auto* v = emit(0)) a = *v;
+        if (auto* v = emit(1)) b = *v;
+        const std::string expr =
+            (op == "sub") ? "(" + a + " - " + b + ")"
+            : (op == "mul") ? "(" + a + " * " + b + ")"
+            : (op == "div") ? "(" + a + " / " + b + ")"
+            : (op == "min") ? "min(" + a + ", " + b + ")"
+            : (op == "max") ? "max(" + a + ", " + b + ")"
+            : (op == "pow") ? "pow(" + a + ", " + b + ")"
+            : "(" + a + " + " + b + ")";
+        out << "    var " << outVar(nodeIdx, 0)
+            << " : f32 = " << expr << ";\n";
+    }
+};
+
+// Linear interpolation: lerp(a, b, t).
+class MixNode : public MaterialNode {
+public:
+    MixNode() {
+        type = "MaterialMix";
+        label = "Mix";
+        inputs.push_back({"a", PinType::Float});
+        inputs.push_back({"b", PinType::Float});
+        inputs.push_back({"t", PinType::Float});
+        outputs.push_back({"result", PinType::Float});
+    }
+    void execute(FlowContext&) override {
+        outputs[0].floatValue =
+            lerp(inputs[0].floatValue, inputs[1].floatValue, inputs[2].floatValue);
+    }
+    void emitWgsl(std::ostream& out, int nodeIdx,
+                  const InputResolver& emit) const override {
+        std::string a = "0.0f", b = "0.0f", t = "0.0f";
+        if (auto* v = emit(0)) a = *v;
+        if (auto* v = emit(1)) b = *v;
+        if (auto* v = emit(2)) t = *v;
+        out << "    var " << outVar(nodeIdx, 0)
+            << " : f32 = lerp(" << a << ", " << b << ", " << t << ");\n";
+    }
+};
+
+// Blend: normal (lerp), multiply, or screen.
+class BlendNode : public MaterialNode {
+public:
+    BlendNode() {
+        type = "MaterialBlend";
+        label = "Blend";
+        inputs.push_back({"a", PinType::Float});
+        inputs.push_back({"b", PinType::Float});
+        inputs.push_back({"t", PinType::Float});
+        outputs.push_back({"result", PinType::Float});
+        params = JsonValue::makeObject({
+            {"mode", JsonValue::makeString("normal")}});
+    }
+    void execute(FlowContext&) override {
+        const float a = inputs[0].floatValue;
+        const float b = inputs[1].floatValue;
+        const float t = inputs[2].floatValue;
+        const std::string mode = paramString(*this, "mode", "normal");
+        float r;
+        if (mode == "multiply") r = a * b;
+        else if (mode == "screen") r = a + b - a * b;
+        else r = lerp(a, b, t);
+        outputs[0].floatValue = r;
+    }
+    void emitWgsl(std::ostream& out, int nodeIdx,
+                  const InputResolver& emit) const override {
+        const std::string mode = paramString(*this, "mode", "normal");
+        std::string a = "0.0f", b = "0.0f", t = "0.0f";
+        if (auto* v = emit(0)) a = *v;
+        if (auto* v = emit(1)) b = *v;
+        if (auto* v = emit(2)) t = *v;
+        const std::string expr =
+            (mode == "multiply") ? "(" + a + " * " + b + ")"
+            : (mode == "screen") ? "(" + a + " + " + b + " - " + a + " * " + b + ")"
+            : "lerp(" + a + ", " + b + ", " + t + ")";
+        out << "    var " << outVar(nodeIdx, 0)
+            << " : f32 = " << expr << ";\n";
+    }
+};
+
+// Swizzle: component selection on a vec4 ("xyzw"/"rgba" style).
+class SwizzleNode : public MaterialNode {
+public:
+    SwizzleNode() {
+        type = "Swizzle";
+        label = "Swizzle";
+        inputs.push_back({"color", PinType::Vec4});
+        outputs.push_back({"result", PinType::Vec4});
+        params = JsonValue::makeObject({
+            {"swizzle", JsonValue::makeString("xyzw")}});
+    }
+    void execute(FlowContext&) override {
+        const Vec4 c = inputs[0].vec4Value;
+        const std::string sw = paramString(*this, "swizzle", "xyzw");
+        const auto sel = [&](char ch) -> float {
+            switch (ch) {
+                case 'x': case 'r': return c.x;
+                case 'y': case 'g': return c.y;
+                case 'z': case 'b': return c.z;
+                case 'w': case 'a': return c.w;
+                default: return 0.0f;
+            }
+        };
+        Vec4 r{0, 0, 0, 1};
+        float* comps[4] = {&r.x, &r.y, &r.z, &r.w};
+        for (std::size_t i = 0; i < 4 && i < sw.size(); ++i)
+            *comps[i] = sel(sw[i]);
+        outputs[0].vec4Value = r;
+    }
+    void emitWgsl(std::ostream& out, int nodeIdx,
+                  const InputResolver& emit) const override {
+        const std::string sw = paramString(*this, "swizzle", "xyzw");
+        std::string c = "vec4<f32>(0.0, 0.0, 0.0, 1.0)";
+        if (auto* v = emit(0)) c = "(" + *v + ")";
+        const auto comp = [](char ch) -> std::string {
+            switch (ch) {
+                case 'x': case 'r': return "x";
+                case 'y': case 'g': return "y";
+                case 'z': case 'b': return "z";
+                case 'w': case 'a': return "w";
+                default: return "x";
+            }
+        };
+        std::string args;
+        for (std::size_t i = 0; i < 4 && i < sw.size(); ++i) {
+            if (i) args += ", ";
+            args += c + "." + comp(sw[i]);
+        }
+        out << "    var " << outVar(nodeIdx, 0)
+            << " : vec4<f32> = vec4<f32>(" << args << ");\n";
+    }
+};
+
+// Clamp a value to [min, max].
+class ClampNode : public MaterialNode {
+public:
+    ClampNode() {
+        type = "MaterialClamp";
+        label = "Clamp";
+        inputs.push_back({"value", PinType::Float});
+        inputs.push_back({"min", PinType::Float});
+        inputs.push_back({"max", PinType::Float});
+        outputs.push_back({"result", PinType::Float});
+    }
+    void execute(FlowContext&) override {
+        outputs[0].floatValue = clamp(inputs[0].floatValue,
+                                      inputs[1].floatValue, inputs[2].floatValue);
+    }
+    void emitWgsl(std::ostream& out, int nodeIdx,
+                  const InputResolver& emit) const override {
+        std::string v = "0.0f", mn = "0.0f", mx = "0.0f";
+        if (auto* p = emit(0)) v = *p;
+        if (auto* p = emit(1)) mn = *p;
+        if (auto* p = emit(2)) mx = *p;
+        out << "    var " << outVar(nodeIdx, 0)
+            << " : f32 = clamp(" << v << ", " << mn << ", " << mx << ");\n";
+    }
+};
+
+// PBR material output: collects the graph's PBR parameters into the
+// FlowContext material slot (CPU bake) or a MaterialOutput struct
+// (WGSL emission).
+class PBRMaterialOutputNode : public MaterialNode {
+public:
+    PBRMaterialOutputNode() {
+        type = "PBRMaterialOutput";
+        label = "PBR Material Output";
+        inputs.push_back({"albedo", PinType::Vec4});
+        inputs.push_back({"metallic", PinType::Float});
+        inputs.push_back({"roughness", PinType::Float});
+        inputs.push_back({"normal", PinType::Vec3});
+        inputs.push_back({"ao", PinType::Float});
+        // Sensible defaults for unwired inputs.
+        inputs[0].vec4Value = {1, 1, 1, 1};
+        inputs[1].floatValue = 0.0f;
+        inputs[2].floatValue = 0.5f;
+        inputs[3].vec3Value = {0, 0, 1};
+        inputs[4].floatValue = 1.0f;
+    }
+    void execute(FlowContext& ctx) override {
+        ctx.material.albedo = inputs[0].vec4Value;
+        ctx.material.metallic = inputs[1].floatValue;
+        ctx.material.roughness = inputs[2].floatValue;
+        ctx.material.ao = inputs[4].floatValue;
+        // Normal is stored via normalScale on the material; a length-1
+        // normal contributes scale 1.
+        ctx.material.normalScale = 1.0f;
+    }
+    void emitWgsl(std::ostream& out, int nodeIdx,
+                  const InputResolver& emit) const override {
+        std::string albedo = wgslDefault(inputs[0]);
+        std::string metallic = wgslDefault(inputs[1]);
+        std::string roughness = wgslDefault(inputs[2]);
+        std::string normal = wgslDefault(inputs[3]);
+        std::string ao = wgslDefault(inputs[4]);
+        if (auto* v = emit(0)) albedo = *v;
+        if (auto* v = emit(1)) metallic = *v;
+        if (auto* v = emit(2)) roughness = *v;
+        if (auto* v = emit(3)) normal = *v;
+        if (auto* v = emit(4)) ao = *v;
+        const std::string outv = outVar(nodeIdx, 0);
+        // Declare a placeholder output pin so the emitter's uniform
+        // `let` loop stays consistent; the struct is returned directly.
+        out << "    var " << outv
+            << " : MaterialOutput = MaterialOutput(" << albedo << ", "
+            << normal << ", " << metallic << ", " << roughness << ", " << ao
+            << ");\n";
+    }
+};
+
+// ============================================================================
+// Registration
+// ============================================================================
+
+// Registers all material node types with the Flow node registry.
+// Idempotent — safe to call multiple times.
+inline void registerMaterialNodes() {
+    registerFlowNodeType("MaterialUVInput",
+                         []() { return std::make_unique<UVInputNode>(); });
+    registerFlowNodeType("TextureSample",
+                         []() { return std::make_unique<TextureSampleNode>(); });
+    registerFlowNodeType("Noise2D",
+                         []() { return std::make_unique<Noise2DNode>(); });
+    registerFlowNodeType("NoiseFbm",
+                         []() { return std::make_unique<NoiseFbmNode>(); });
+    registerFlowNodeType("Voronoi",
+                         []() { return std::make_unique<VoronoiNode>(); });
+    registerFlowNodeType("MaterialMath",
+                         []() { return std::make_unique<MathNode>(); });
+    registerFlowNodeType("MaterialMix",
+                         []() { return std::make_unique<MixNode>(); });
+    registerFlowNodeType("MaterialBlend",
+                         []() { return std::make_unique<BlendNode>(); });
+    registerFlowNodeType("Swizzle",
+                         []() { return std::make_unique<SwizzleNode>(); });
+    registerFlowNodeType("MaterialClamp",
+                         []() { return std::make_unique<ClampNode>(); });
+    registerFlowNodeType("PBRMaterialOutput",
+                         []() { return std::make_unique<PBRMaterialOutputNode>(); });
+}
+
+// ============================================================================
+// CPU bake
+// ============================================================================
+
+// Evaluates a material graph on the CPU. Returns the PBRMaterial written
+// by the PBRMaterialOutput node (defaults if the graph has none).
+inline PBRMaterial bakeMaterial(FlowGraph& graph) {
+    FlowContext ctx;
+    ctx.material = PBRMaterial();
+    FlowExecutor executor;
+    if (!executor.execute(graph, ctx))
+        return PBRMaterial();
+    return ctx.material;
+}
+
+// ============================================================================
+// WGSL emission
+// ============================================================================
+
+// Emits a WGSL module for a material graph:
+//
+//   struct MaterialOutput { albedo: vec4<f32>, normal: vec3<f32>,
+//                           metallic: f32, roughness: f32, ao: f32 }
+//   fn materialEval(uv: vec2<f32>) -> MaterialOutput { ... }
+//
+// The noise functions come from noise::wgslSource() (identical hashes
+// to the CPU library). TextureSample nodes declare texture/sampler
+// bindings; the runtime binds them by name.
+inline std::string emitMaterialWGSL(const FlowGraph& graph) {
+    std::ostringstream os;
+
+    // Texture bindings referenced by TextureSample nodes. Each texture
+    // node gets a unique binding pair (binding index allocated in graph
+    // order); the runtime binds textures/samplers accordingly.
+    int bindingIdx = 0;
+    for (int i = 0; i < graph.nodeCount(); ++i) {
+        const FlowNode* n = graph.node(i);
+        if (!n || n->type != "TextureSample") continue;
+        const std::string tex = paramString(*n, "texture", "");
+        if (tex.empty()) continue;
+        os << "@group(0) @binding(" << bindingIdx << ") var texture_" << i
+           << "_" << tex << ": texture_2d;\n";
+        os << "@group(0) @binding(" << (bindingIdx + 1) << ") var sampler_"
+           << i << "_" << tex << ": sampler;\n";
+        bindingIdx += 2;
+    }
+
+    os << "\n";
+    os << "struct MaterialOutput {\n"
+       << "    albedo: vec4<f32>,\n"
+       << "    normal: vec3<f32>,\n"
+       << "    metallic: f32,\n"
+       << "    roughness: f32,\n"
+       << "    ao: f32,\n"
+       << "}\n\n";
+
+    // Topological order (Kahn) over the material graph.
+    std::vector<std::vector<int>> adj(graph.nodeCount());
+    std::vector<int> inDegree(graph.nodeCount(), 0);
+    for (const auto& w : graph.wires()) {
+        if (w.sourceNode >= 0 && w.targetNode >= 0 &&
+            w.sourceNode != w.targetNode) {
+            adj[w.sourceNode].push_back(w.targetNode);
+            ++inDegree[w.targetNode];
+        }
+    }
+    std::vector<int> queue;
+    for (int i = 0; i < graph.nodeCount(); ++i)
+        if (inDegree[i] == 0) queue.push_back(i);
+    std::vector<int> order;
+    for (std::size_t q = 0; q < queue.size(); ++q) {
+        int n = queue[q];
+        order.push_back(n);
+        for (int dep : adj[n]) {
+            if (--inDegree[dep] == 0) queue.push_back(dep);
+        }
+    }
+
+    os << "fn materialEval(uv: vec2<f32>) -> MaterialOutput {\n";
+    if (order.size() != static_cast<std::size_t>(graph.nodeCount())) {
+        os << "    // ERROR: material graph contains a cycle\n";
+        os << "    return MaterialOutput(vec4<f32>(0.0), vec3<f32>(0.0, 0.0, 1.0), 0.0, 0.5, 1.0);\n";
+        os << "}\n";
+        return os.str();
+    }
+
+    // Map (nodeIdx, outputPinIdx) -> variable name, and (nodeIdx,
+    // inputPinIdx) -> the variable name of the connected output.
+    std::map<std::pair<int, int>, std::string> outVars;
+    std::map<std::pair<int, int>, std::string> inVars;
+    for (const auto& w : graph.wires()) {
+        if (w.sourceNode < 0 || w.targetNode < 0) continue;
+        inVars[{w.targetNode, w.targetPin}] =
+            outVar(w.sourceNode, w.sourcePin);
+    }
+
+    for (int idx : order) {
+        const FlowNode* n = graph.node(idx);
+        if (!n) continue;
+        auto* mat = dynamic_cast<const MaterialNode*>(n);
+        if (!mat) continue;
+
+        const MaterialNode::InputResolver resolve = [&](int pinIdx) -> const std::string* {
+            auto it = inVars.find({idx, pinIdx});
+            return it == inVars.end() ? nullptr : &it->second;
+        };
+        mat->emitWgsl(os, idx, resolve);
+
+        for (std::size_t p = 0; p < n->outputs.size(); ++p)
+            outVars[{idx, static_cast<int>(p)}] = outVar(idx, static_cast<int>(p));
+    }
+
+    // Find the material output node and return its struct.
+    int outIdx = -1;
+    for (int i = 0; i < graph.nodeCount(); ++i) {
+        if (graph.node(i) && graph.node(i)->type == "PBRMaterialOutput") {
+            outIdx = i;
+            break;
+        }
+    }
+    if (outIdx >= 0) {
+        os << "    return " << outVar(outIdx, 0) << ";\n";
+    } else {
+        os << "    // ERROR: no PBRMaterialOutput node in graph\n";
+        os << "    return MaterialOutput(vec4<f32>(1.0), vec3<f32>(0.0, 0.0, 1.0), 0.0, 0.5, 1.0);\n";
+    }
+    os << "}\n";
+    return os.str();
+}
+
+// Full WGSL module: noise library + material graph emission.
+inline std::string emitMaterialShader(const FlowGraph& graph) {
+    std::ostringstream os;
+    os << "// FM Engine — generated material shader (Step 18f)\n";
+    os << "// Binding layout: @group(0) binding(0)=texture, binding(1)=sampler\n";
+    os << "// per TextureSample node (in graph order).\n";
+    os << noise::wgslSource();
+    os << "\n";
+    os << emitMaterialWGSL(graph);
+    return os.str();
+}
+
+} // namespace fm

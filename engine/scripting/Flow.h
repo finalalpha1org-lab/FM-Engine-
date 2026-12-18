@@ -1225,10 +1225,33 @@ inline std::string FlowGraph::serialize() const {
     for (const auto& node : nodes_) {
         std::vector<JsonValue> inArr;
         for (const auto& pin : node->inputs) {
-            inArr.push_back(JsonValue::makeObject({
-                {"name", JsonValue::makeString(pin.name)},
-                {"type", JsonValue::makeString(pinTypeName(pin.type))},
-            }));
+            std::vector<std::pair<std::string, JsonValue>> valuePairs;
+            valuePairs.emplace_back("name", JsonValue::makeString(pin.name));
+            valuePairs.emplace_back("type", JsonValue::makeString(pinTypeName(pin.type)));
+            if (pin.type == PinType::Float)
+                valuePairs.emplace_back("value", JsonValue::makeNumber(pin.floatValue));
+            else if (pin.type == PinType::Int)
+                valuePairs.emplace_back("value", JsonValue::makeNumber(pin.intValue));
+            else if (pin.type == PinType::Vec2)
+                valuePairs.emplace_back("value", JsonValue::makeArray({
+                    JsonValue::makeNumber(pin.vec2Value.x),
+                    JsonValue::makeNumber(pin.vec2Value.y)}));
+            else if (pin.type == PinType::Vec3)
+                valuePairs.emplace_back("value", JsonValue::makeArray({
+                    JsonValue::makeNumber(pin.vec3Value.x),
+                    JsonValue::makeNumber(pin.vec3Value.y),
+                    JsonValue::makeNumber(pin.vec3Value.z)}));
+            else if (pin.type == PinType::Vec4)
+                valuePairs.emplace_back("value", JsonValue::makeArray({
+                    JsonValue::makeNumber(pin.vec4Value.x),
+                    JsonValue::makeNumber(pin.vec4Value.y),
+                    JsonValue::makeNumber(pin.vec4Value.z),
+                    JsonValue::makeNumber(pin.vec4Value.w)}));
+            else if (pin.type == PinType::Bool)
+                valuePairs.emplace_back("value", JsonValue::makeBool(pin.boolValue));
+            else if (pin.type == PinType::String)
+                valuePairs.emplace_back("value", JsonValue::makeString(pin.stringValue));
+            inArr.push_back(JsonValue::makeObject(std::move(valuePairs)));
         }
         std::vector<JsonValue> outArr;
         for (const auto& pin : node->outputs) {
@@ -1309,6 +1332,32 @@ inline bool FlowGraph::deserialize(const std::string& jsonText) {
                     else if (ts == "string") p.type = PinType::String;
                     else if (ts == "vec2") p.type = PinType::Vec2;
                     else if (ts == "vec4") p.type = PinType::Vec4;
+                }
+                // Restore the default value (if serialized).
+                if (auto* v = pj.find("value")) {
+                    if (p.type == PinType::Float)
+                        p.floatValue = static_cast<float>(v->asNumber());
+                    else if (p.type == PinType::Int)
+                        p.intValue = static_cast<int>(v->asNumber());
+                    else if (p.type == PinType::Vec2 &&
+                             v->asArray().size() == 2) {
+                        p.vec2Value.x = static_cast<float>(v->asArray()[0].asNumber());
+                        p.vec2Value.y = static_cast<float>(v->asArray()[1].asNumber());
+                    } else if (p.type == PinType::Vec3 &&
+                               v->asArray().size() == 3) {
+                        p.vec3Value.x = static_cast<float>(v->asArray()[0].asNumber());
+                        p.vec3Value.y = static_cast<float>(v->asArray()[1].asNumber());
+                        p.vec3Value.z = static_cast<float>(v->asArray()[2].asNumber());
+                    } else if (p.type == PinType::Vec4 &&
+                               v->asArray().size() == 4) {
+                        p.vec4Value.x = static_cast<float>(v->asArray()[0].asNumber());
+                        p.vec4Value.y = static_cast<float>(v->asArray()[1].asNumber());
+                        p.vec4Value.z = static_cast<float>(v->asArray()[2].asNumber());
+                        p.vec4Value.w = static_cast<float>(v->asArray()[3].asNumber());
+                    } else if (p.type == PinType::Bool)
+                        p.boolValue = v->asBool();
+                    else if (p.type == PinType::String)
+                        p.stringValue = v->asString();
                 }
                 pins.push_back(p);
             }
