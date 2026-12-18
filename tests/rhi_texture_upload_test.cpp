@@ -78,6 +78,7 @@ struct MockPipeline : public RHIPipeline {
     void setViewProjection(const Mat4&) override {}
     void setMaterial(const Material&) override {}
     void setLighting(const SceneLights&) override {}
+    void setPostProcessParams(const PostProcessParams&) override {}
 };
 
 struct MockCommandList : public RHICommandList {
@@ -170,6 +171,17 @@ struct MockDevice : public RHIDevice {
         auto p = std::make_unique<MockPipeline>();
         pipelines.push_back(std::move(p));
         return std::move(pipelines.back());
+    }
+
+    std::unique_ptr<RHIPipeline> createPostProcessPipeline() override {
+        auto p = std::make_unique<MockPipeline>();
+        pipelines.push_back(std::move(p));
+        return std::move(pipelines.back());
+    }
+
+    std::unique_ptr<RHIRenderTarget> createColorRenderTarget(
+        int, int, RHITextureFormat, bool) override {
+        return nullptr;
     }
 
     std::unique_ptr<RHICommandList> createCommandList() override {

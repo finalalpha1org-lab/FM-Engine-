@@ -2,6 +2,7 @@
 #include "../core/Math.h"
 #include "Material.h"
 #include "Lighting.h"
+#include "PostProcess.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -166,6 +167,20 @@ public:
     // G-buffer attachments into the active color target.
     virtual std::unique_ptr<RHIPipeline> createLightingPipeline() = 0;
 
+    // Creates a post-processing pipeline: renders a fullscreen quad
+    // applying one post-process effect (see PostProcess.h) to the
+    // bound input texture, writing the result to the active color
+    // target. Effect + parameters are set via
+    // RHIPipeline::setPostProcessParams().
+    virtual std::unique_ptr<RHIPipeline> createPostProcessPipeline() = 0;
+
+    // Creates a simple render target with a single color attachment
+    // (and optional depth attachment) for post-processing ping-pong
+    // passes. The target owns its attachment textures.
+    virtual std::unique_ptr<RHIRenderTarget> createColorRenderTarget(
+        int width, int height, RHITextureFormat colorFormat,
+        bool withDepth) = 0;
+
     // Creates a command list for recording draw commands.
     virtual std::unique_ptr<RHICommandList> createCommandList() = 0;
 
@@ -219,6 +234,11 @@ public:
 
     // Sets the scene lighting used by the pipeline's shader.
     virtual void setLighting(const SceneLights& lights) = 0;
+
+    // Sets the post-process effect + parameters used by a
+    // post-processing pipeline (see PostProcess.h). Ignored by
+    // non-post-process pipelines.
+    virtual void setPostProcessParams(const PostProcessParams& params) = 0;
 };
 
 // Records rendering commands (draw calls and resource binding).

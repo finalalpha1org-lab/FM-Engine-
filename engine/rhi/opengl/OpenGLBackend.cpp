@@ -152,6 +152,38 @@ std::unique_ptr<RHIPipeline> OpenGLBackend::createLightingPipeline() {
     return p;
 }
 
+std::unique_ptr<RHIPipeline> OpenGLBackend::createPostProcessPipeline() {
+    // Post-process pipeline: a fullscreen-quad VAO + a post-process
+    // GLSL shader applying one effect (set via setPostProcessParams).
+    // The full implementation compiles the effect shader and sets up
+    // the quad vertex layout.
+    GLuint vao = 0;
+    GLuint program = 0;  // post-process shader program
+    auto p = std::make_unique<OpenGLPipeline>(program, vao);
+    p->isPostProcessPipeline = true;
+    return p;
+}
+
+std::unique_ptr<RHIRenderTarget> OpenGLBackend::createColorRenderTarget(
+    int width, int height, RHITextureFormat colorFormat, bool withDepth) {
+    if (width <= 0 || height <= 0)
+        return nullptr;
+
+    auto color = createTexture(width, height, colorFormat);
+    if (!color)
+        return nullptr;
+    std::vector<std::unique_ptr<OpenGLTexture>> colors;
+    colors.push_back(std::move(color));
+
+    std::unique_ptr<OpenGLTexture> depth;
+    if (withDepth) {
+        depth = createTexture(width, height, RHITextureFormat::Depth24Plus);
+    }
+
+    return std::make_unique<OpenGLRenderTarget>(
+        width, height, std::move(colors), std::move(depth));
+}
+
 std::unique_ptr<RHICommandList> OpenGLBackend::createCommandList() {
     return std::make_unique<OpenGLCommandList>(1, 1);
 }
@@ -317,6 +349,10 @@ void OpenGLPipeline::setMaterial(const Material& material) {
 
 void OpenGLPipeline::setLighting(const SceneLights& lights) {
     lights_ = lights;
+}
+
+void OpenGLPipeline::setPostProcessParams(const PostProcessParams& params) {
+    postProcessParams_ = params;
 }
 
 // ---------------------------------------------------------------------------

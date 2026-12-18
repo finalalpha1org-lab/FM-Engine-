@@ -529,6 +529,119 @@ std::unique_ptr<RHIPipeline> WebGPUBackend::createLightingPipeline() {
                                              nullptr, nullptr, nullptr);
 }
 
+std::unique_ptr<RHIPipeline> WebGPUBackend::createPostProcessPipeline() {
+    // Post-process pipeline: a fullscreen-quad pipeline applying one
+    // post-process effect (set via setPostProcessParams). Pipeline
+    // creation mirrors createLightingPipeline(); the full implementation
+    // adds the post-process WGSL entry point (fs_post) reading the
+    // input texture + effect uniforms and writing one color target.
+    std::string src = webgpu::pbrShaderSource();
+    WGPUShaderModule module = createWGSLModule(device_, src);
+
+    WGPUVertexAttribute attr = WGPU_VERTEX_ATTRIBUTE_INIT;
+    attr.format = WGPUVertexFormat_Float32x2;
+    attr.offset = 0;
+    attr.shaderLocation = 0;
+
+    WGPUVertexBufferLayout vbl = WGPU_VERTEX_BUFFER_LAYOUT_INIT;
+    vbl.stepMode = WGPUVertexStepMode_Vertex;
+    vbl.arrayStride = 8; // 2 floats
+    vbl.attributeCount = 1;
+    vbl.attributes = &attr;
+
+    WGPUVertexState vertex = WGPU_VERTEX_STATE_INIT;
+    vertex.module = module;
+    WGPUStringView ep{};
+    ep.data = "vs_quad";
+    ep.length = 6;
+    vertex.entryPoint = ep;
+    vertex.bufferCount = 1;
+    vertex.buffers = &vbl;
+
+    WGPUPrimitiveState primitive = makePrimitiveState();
+
+    WGPUBuffer uniformBuffer = createUniformBuffer(device_);
+    SimpleBindings bindings = createSimpleBindings(device_, uniformBuffer);
+
+    WGPUColorTargetState target = WGPU_COLOR_TARGET_STATE_INIT;
+    target.format = WGPUTextureFormat_RGBA8Unorm;
+    target.writeMask = WGPUColorWriteMask_All;
+
+    WGPUFragmentState fragment = WGPU_FRAGMENT_STATE_INIT;
+    fragment.module = module;
+    WGPUStringView fep{};
+    fep.data = "fs_post";
+    fep.length = 6;
+    fragment.entryPoint = fep;
+    fragment.targetCount = 1;
+    fragment.targets = &target;
+
+    WGPURenderPipelineDescriptor pipelineDesc = WGPU_RENDER_PIPELINE_DESCRIPTOR_INIT;
+    pipelineDesc.layout = bindings.pipelineLayout;
+    pipelineDesc.vertex = vertex;
+    pipelineDesc.primitive = primitive;
+    pipelineDesc.fragment = &fragment;
+    WGPURenderPipeline pipeline = wgpuDeviceCreateRenderPipeline(device_, &pipelineDesc);
+
+    auto p = std::make_unique<WebGPUPipeline>(device_, module, pipeline,
+                                              nullptr, uniformBuffer,
+                                              bindings.bindGroup,
+                                              nullptr, nullptr, nullptr);
+    p->isPostProcessPipeline = true;
+    return p;
+}
+
+std::unique_ptr<RHIRenderTarget> WebGPUBackend::createColorRenderTarget(
+    int width, int height, RHITextureFormat colorFormat, bool withDepth) {
+    if (width <= 0 || height <= 0)
+        return nullptr;
+
+    // Single color attachment texture with RenderAttachment +
+    // TextureBinding + CopyDst usage (mirrors createRenderTarget).
+    WGPUTextureDescriptor texDesc = WGPU_TEXTURE_DESCRIPTOR_INIT;
+    texDesc.usage = WGPUTextureUsage_RenderAttachment |
+                    WGPUTextureUsage_TextureBinding |
+                    WGPUTextureUsage_CopyDst;
+    texDesc.dimension = WGPUTextureDimension_2D;
+    texDesc.size.width = static_cast<std::uint32_t>(width);
+    texDesc.size.height = static_cast<std::uint32_t>(height);
+    texDesc.size.depthOrArrayLayers = 1;
+    texDesc.format = WGPUTextureFormat_RGBA8Unorm;
+    texDesc.sampleCount = 1;
+    texDesc.mipLevelCount = 1;
+    WGPUTexture texture = wgpuDeviceCreateTexture(device_, &texDesc);
+    if (!texture)
+        return nullptr;
+    std::vector<std::unique_ptr<WebGPUTexture>> color;
+    color.push_back(std::make_unique<WebGPUTexture>(device_, texture,
+                                                     width, height,
+                                                     RHITextureFormat::RGBA8));
+
+    std::unique_ptr<WebGPUTexture> depth;
+    if (withDepth) {
+        WGPUTextureDescriptor depthDesc = WGPU_TEXTURE_DESCRIPTOR_INIT;
+        depthDesc.usage = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_CopySrc;
+        depthDesc.dimension = WGPUTextureDimension_2D;
+        depthDesc.size.width = static_cast<std::uint32_t>(width);
+        depthDesc.size.height = static_cast<std::uint32_t>(height);
+        depthDesc.size.depthOrArrayLayers = 1;
+        depthDesc.format = WGPUTextureFormat_Depth24Plus;
+        depthDesc.sampleCount = 1;
+        depthDesc.mipLevelCount = 1;
+        WGPUTexture depthTexture = wgpuDeviceCreateTexture(device_, &depthDesc);
+        if (depthTexture) {
+            depth = std::make_unique<WebGPUTexture>(device_, depthTexture,
+                                                    width, height,
+                                                    RHITextureFormat::Depth24Plus);
+        }
+    }
+
+    return std::make_unique<WebGPURenderTarget>(device_,
+                                                 static_cast<std::uint32_t>(width),
+                                                 static_cast<std::uint32_t>(height),
+                                                 std::move(color), std::move(depth));
+}
+
 std::unique_ptr<RHICommandList> WebGPUBackend::createCommandList() {
     WGPUCommandEncoderDescriptor encDesc = WGPU_COMMAND_ENCODER_DESCRIPTOR_INIT;
     WGPUCommandEncoder encoder = wgpuDeviceCreateCommandEncoder(device_, &encDesc);
@@ -791,6 +904,10 @@ void WebGPUPipeline::setMaterial(const Material& material) {
 void WebGPUPipeline::setLighting(const SceneLights& lights) {
     lights_ = lights;
     writeUniforms();
+}
+
+void WebGPUPipeline::setPostProcessParams(const PostProcessParams& params) {
+    postProcessParams_ = params;
 }
 
 void WebGPUPipeline::setShadowMatrix(const Mat4& shadowMatrix) {

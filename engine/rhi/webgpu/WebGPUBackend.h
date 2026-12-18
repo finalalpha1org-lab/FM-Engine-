@@ -519,6 +519,10 @@ public:
     std::unique_ptr<RHIPipeline> createGBufferPipeline(
         const VertexFormat& format) override;
     std::unique_ptr<RHIPipeline> createLightingPipeline() override;
+    std::unique_ptr<RHIPipeline> createPostProcessPipeline() override;
+    std::unique_ptr<RHIRenderTarget> createColorRenderTarget(
+        int width, int height, RHITextureFormat colorFormat,
+        bool withDepth) override;
     std::unique_ptr<RHICommandList> createCommandList() override;
     std::unique_ptr<RHITexture> createTexture(int width, int height,
                                               RHITextureFormat format) override;
@@ -689,6 +693,7 @@ public:
     void setViewProjection(const Mat4& viewProjection) override;
     void setMaterial(const Material& material) override;
     void setLighting(const SceneLights& lights) override;
+    void setPostProcessParams(const PostProcessParams& params) override;
 
     // Sets the shadow matrix (light view-projection) used by the shader.
     void setShadowMatrix(const Mat4& shadowMatrix);
@@ -696,6 +701,11 @@ public:
     // Renders the geometry's depth into the shadow map from the light's
     // perspective. Call before the main render pass.
     void renderShadowMap(RHIBuffer* geometry, std::uint32_t vertexCount);
+
+    // Pipeline kind (set by the factory method that created it).
+    bool isGBufferPipeline = false;
+    bool isLightingPipeline = false;
+    bool isPostProcessPipeline = false;
 
     WGPURenderPipeline wgpuHandle() const { return pipeline_; }
     WGPUBindGroup bindGroup() const { return bindGroup_; }
@@ -718,6 +728,7 @@ private:
     Material material_;
     SceneLights lights_;
     Mat4 shadowMatrix_;
+    PostProcessParams postProcessParams_;
 };
 
 // Command list backed by a WGPUCommandEncoder + an active render pass

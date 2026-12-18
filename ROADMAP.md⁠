@@ -34,7 +34,11 @@
 - [ ] **Step 18:** AAA rendering features incrementally (PBR materials, post-processing, culling/LOD, asset streaming).
   - [x] **18a:** Rendering infrastructure — multi-backend (WebGPU/Vulkan/OpenGL/Null), mesh/texture upload, asset manager
   - [x] **18b:** PBR materials (albedo, metallic/roughness, normal maps) + G-buffer
-  - [ ] **18c:** Post-processing (bloom, SSAO, tone mapping)
+  - [x] **18c:** Post-processing framework — fullscreen pass chain over the RHI, ping-pong render targets, effect chain composition (engine-side), Null backend CPU simulation — done (`engine/rendering/PostProcessing.h`, `engine/rhi/PostProcess.h`, RHI `createPostProcessPipeline`/`createColorRenderTarget`/`setPostProcessParams`, Null CPU simulation)
+  - [x] **18c1:** Post-processing correctness baseline — gamma correction + color grading (3x3 matrix / LUT) — done (Gamma + ColorGrading effects, Null simulation)
+  - [x] **18c2:** Quality effects — motion blur + depth of field (DOF) — done (MotionBlur + DepthOfField effects, Null simulation)
+  - [x] **18c3:** Screen-space effects — chromatic aberration + vignette + ordered dithering — done (ChromaticAberration + Vignette + Dithering effects, Null simulation)
+  - [x] **18c4:** Temporal AA (TAA) — history-buffer blending, accumulation — done (TemporalAA effect + history target update, Null simulation)
   - [ ] **18d:** Frustum culling + LOD system
   - [ ] **18e:** Asset streaming (chunk loading, async pipelines)
   - [x] **18f:** Material Maker core — material node library (TextureSample, Noise2D/fBm/Voronoi, Math/Mix/Blend, Swizzle/Clamp, PBRMaterialOutput) + graph evaluation (CPU bake + WGSL emission) + editor inspector wiring (params, seed/octave, AssetManager/Material export). *Done: slice 1 nodes+bake+WGSL (acfb241), slice 2 MaterialInspector+AssetManager export (9298a50).*

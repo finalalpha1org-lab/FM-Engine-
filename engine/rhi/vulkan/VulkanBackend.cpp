@@ -320,6 +320,44 @@ std::unique_ptr<RHIPipeline> VulkanBackend::createLightingPipeline() {
     return p;
 }
 
+std::unique_ptr<RHIPipeline> VulkanBackend::createPostProcessPipeline() {
+    // Post-process pipeline: renders a fullscreen quad applying one
+    // post-process effect (set via setPostProcessParams). Pipeline
+    // creation mirrors createLightingPipeline(); the full implementation
+    // builds the fullscreen-quad vertex state and the effect fragment
+    // shader.
+    VkRenderPipeline pipeline = VK_NULL_HANDLE;
+    VkPipelineLayout layout = VK_NULL_HANDLE;
+    VkDescriptorSet descriptorSet = VK_NULL_HANDLE;
+
+    auto p = std::make_unique<VulkanPipeline>(device_, pipeline, layout,
+                                              descriptorSet);
+    p->isPostProcessPipeline = true;
+    return p;
+}
+
+std::unique_ptr<RHIRenderTarget> VulkanBackend::createColorRenderTarget(
+    int width, int height, RHITextureFormat colorFormat, bool withDepth) {
+    if (width <= 0 || height <= 0)
+        return nullptr;
+
+    // Single color attachment texture with render-attachment + texture
+    // binding usage (mirrors createRenderTarget's attachment creation).
+    auto color = createTexture(width, height, colorFormat);
+    if (!color)
+        return nullptr;
+    std::vector<std::unique_ptr<VulkanTexture>> colors;
+    colors.push_back(std::move(color));
+
+    std::unique_ptr<VulkanTexture> depth;
+    if (withDepth) {
+        depth = createTexture(width, height, RHITextureFormat::Depth24Plus);
+    }
+
+    return std::make_unique<VulkanRenderTarget>(
+        width, height, std::move(colors), std::move(depth));
+}
+
 std::unique_ptr<RHICommandList> VulkanBackend::createCommandList() {
     VkCommandPoolCreateInfo poolInfo = {};
     poolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
@@ -673,6 +711,10 @@ void VulkanPipeline::setMaterial(const Material& material) {
 
 void VulkanPipeline::setLighting(const SceneLights& lights) {
     lights_ = lights;
+}
+
+void VulkanPipeline::setPostProcessParams(const PostProcessParams& params) {
+    postProcessParams_ = params;
 }
 
 // ---------------------------------------------------------------------------

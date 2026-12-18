@@ -139,6 +139,10 @@ public:
     std::unique_ptr<RHIPipeline> createGBufferPipeline(
         const VertexFormat& format) override;
     std::unique_ptr<RHIPipeline> createLightingPipeline() override;
+    std::unique_ptr<RHIPipeline> createPostProcessPipeline() override;
+    std::unique_ptr<RHIRenderTarget> createColorRenderTarget(
+        int width, int height, RHITextureFormat colorFormat,
+        bool withDepth) override;
     std::unique_ptr<RHICommandList> createCommandList() override;
     std::unique_ptr<RHITexture> createTexture(int width, int height,
                                               RHITextureFormat format) override;
@@ -290,10 +294,12 @@ public:
     void setViewProjection(const Mat4& viewProjection) override;
     void setMaterial(const Material& material) override;
     void setLighting(const SceneLights& lights) override;
+    void setPostProcessParams(const PostProcessParams& params) override;
 
     // Pipeline kind (set by the factory method that created it).
     bool isGBufferPipeline = false;
     bool isLightingPipeline = false;
+    bool isPostProcessPipeline = false;
 
     VkRenderPipeline vkHandle() const { return pipeline_; }
     VkPipelineLayout vkLayout() const { return layout_; }
@@ -308,6 +314,7 @@ private:
     Mat4 viewProjection_;
     Material material_;
     SceneLights lights_;
+    PostProcessParams postProcessParams_;
 };
 
 // Vulkan-backed command list (wraps a VkCommandBuffer).

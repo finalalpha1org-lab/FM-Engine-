@@ -137,19 +137,27 @@ public:
     void setLighting(const SceneLights& lights) override {
         lights_ = lights;
     }
+    void setPostProcessParams(const PostProcessParams& params) override {
+        postProcessParams_ = params;
+    }
 
     // Pipeline kind (set by the factory method that created it).
     bool isGBufferPipeline = false;
     bool isLightingPipeline = false;
+    bool isPostProcessPipeline = false;
 
     Mat4 viewProjection() const { return viewProjection_; }
     Material material() const { return material_; }
     SceneLights lighting() const { return lights_; }
 
+    // Post-process effect + parameters (set via setPostProcessParams).
+    PostProcessParams postProcessParams() const { return postProcessParams_; }
+
 private:
     Mat4 viewProjection_;
     Material material_;
     SceneLights lights_;
+    PostProcessParams postProcessParams_;
 };
 
 // A null command list: records draw commands and resource bindings.
@@ -162,6 +170,11 @@ public:
     RHIBuffer* boundIndexBuffer = nullptr;
     RHITexture* boundTexture = nullptr;
     RHISampler* boundSampler = nullptr;
+
+    // Per-slot texture bindings (post-process passes bind input texture
+    // at slot 0, depth at slot 1, history at slot 2). Slot 0 mirrors
+    // boundTexture for backward compatibility.
+    RHITexture* boundTextures[4] = {nullptr, nullptr, nullptr, nullptr};
 
     bool began = false;
     bool ended = false;
@@ -195,8 +208,10 @@ public:
     void setIndexBuffer(RHIBuffer* buffer, std::uint32_t = 0) override {
         boundIndexBuffer = buffer;
     }
-    void setTexture(RHITexture* texture, std::uint32_t = 0) override {
+    void setTexture(RHITexture* texture, std::uint32_t slot = 0) override {
         boundTexture = texture;
+        if (slot < 4)
+            boundTextures[slot] = texture;
     }
     void setSampler(RHISampler* sampler, std::uint32_t = 0) override {
         boundSampler = sampler;
@@ -206,6 +221,9 @@ public:
         // Simulate the G-buffer geometry pass: fill the bound target's
         // attachments with the pipeline's material values.
         simulateGBufferWrite();
+        // Simulate a post-process pass: apply the bound pipeline's
+        // effect to the bound input texture, writing into the target.
+        simulatePostProcess();
         draws.push_back({false, vertexCount, instanceCount, 0, 0, boundTarget});
     }
     void drawIndexed(std::uint32_t indexCount,
@@ -213,6 +231,7 @@ public:
                      std::uint32_t firstIndex = 0,
                      std::int32_t baseVertex = 0) override {
         simulateGBufferWrite();
+        simulatePostProcess();
         draws.push_back({true, indexCount, instanceCount, firstIndex,
                          baseVertex, boundTarget});
     }
@@ -222,6 +241,12 @@ private:
     // deterministic values from the bound pipeline's material, mimicking
     // what the geometry pass shader would write per pixel.
     void simulateGBufferWrite();
+
+    // Applies the bound post-process pipeline's effect to the input
+    // texture (slot 0) and writes the result into the bound target's
+    // color attachment 0. Mirrors what the fullscreen-quad post-process
+    // shader would compute per pixel.
+    void simulatePostProcess();
 };
 
 // A null RHIDevice: creates all null resources.
@@ -239,6 +264,10 @@ public:
     std::unique_ptr<RHIPipeline> createGBufferPipeline(
         const VertexFormat& format) override;
     std::unique_ptr<RHIPipeline> createLightingPipeline() override;
+    std::unique_ptr<RHIPipeline> createPostProcessPipeline() override;
+    std::unique_ptr<RHIRenderTarget> createColorRenderTarget(
+        int width, int height, RHITextureFormat colorFormat,
+        bool withDepth) override;
     std::unique_ptr<RHICommandList> createCommandList() override;
     std::unique_ptr<RHITexture> createTexture(int width, int height,
                                               RHITextureFormat format) override;
