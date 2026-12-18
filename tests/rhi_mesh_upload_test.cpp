@@ -78,6 +78,7 @@ struct MockCommandList : public RHICommandList {
     void setClearColor(const Vec4&) override {}
     void setViewport(float, float, float, float) override {}
     void setScissor(int, int, int, int) override {}
+    void setRenderTarget(RHIRenderTarget*) override {}
     void setPipeline(RHIPipeline*) override {}
     void setVertexBuffer(RHIBuffer* buffer, std::uint32_t slot = 0) override {
         vertexBuffer = buffer;
@@ -132,6 +133,26 @@ struct MockDevice : public RHIDevice {
         const VertexFormat& format) override {
         ++pipelineCreateCount;
         lastPipelineFormat = format;
+        auto p = std::make_unique<MockPipeline>();
+        pipelines.push_back(std::move(p));
+        return std::move(pipelines.back());
+    }
+
+    std::unique_ptr<RHIRenderTarget> createRenderTarget(
+        int, int, const GBufferLayout&) override {
+        return nullptr;
+    }
+
+    std::unique_ptr<RHIPipeline> createGBufferPipeline(
+        const VertexFormat&) override {
+        ++pipelineCreateCount;
+        auto p = std::make_unique<MockPipeline>();
+        pipelines.push_back(std::move(p));
+        return std::move(pipelines.back());
+    }
+
+    std::unique_ptr<RHIPipeline> createLightingPipeline() override {
+        ++pipelineCreateCount;
         auto p = std::make_unique<MockPipeline>();
         pipelines.push_back(std::move(p));
         return std::move(pipelines.back());

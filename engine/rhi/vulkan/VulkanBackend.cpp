@@ -14,6 +14,8 @@
 
 #include "VulkanBackend.h"
 
+#include "shared/MeshUpload.h"
+
 #include <cstring>
 #include <utility>
 
@@ -146,6 +148,176 @@ std::unique_ptr<RHIPipeline> VulkanBackend::createMeshPipeline(
 
     return std::make_unique<VulkanPipeline>(device_, pipeline, layout,
                                             descriptorSet);
+}
+
+std::unique_ptr<RHIRenderTarget> VulkanBackend::createRenderTarget(
+    int width, int height, const GBufferLayout& layout) {
+    if (width <= 0 || height <= 0)
+        return nullptr;
+
+    // One color attachment texture per G-buffer slot. Created with
+    // COLOR_ATTACHMENT + TEXTURE_BINDING usage so the lighting pass can
+    // sample them (mirrors createTexture with render-attachment usage).
+    std::vector<std::unique_ptr<VulkanTexture>> color;
+    color.reserve(static_cast<std::size_t>(layout.kAttachmentCount));
+    for (int i = 0; i < layout.kAttachmentCount; ++i) {
+        VkFormat vkFormat = VK_FORMAT_R8G8B8A8_UNORM;
+        VkImageCreateInfo imageInfo = {};
+        imageInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+        imageInfo.imageType = VK_IMAGE_TYPE_2D;
+        imageInfo.format = vkFormat;
+        imageInfo.extent.width = static_cast<std::uint32_t>(width);
+        imageInfo.extent.height = static_cast<std::uint32_t>(height);
+        imageInfo.extent.depth = 1;
+        imageInfo.mipLevels = 1;
+        imageInfo.arrayLayers = 1;
+        imageInfo.samples = VK_SAMPLE_COUNT_1_BIT;
+        imageInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
+        imageInfo.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT |
+                          VK_IMAGE_USAGE_TEXTURE_BINDING_BIT |
+                          VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        imageInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+        imageInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+
+        VkImage image = VK_NULL_HANDLE;
+        if (vkCreateImage(device_, &imageInfo, nullptr, &image) != VK_SUCCESS)
+            return nullptr;
+
+        VkMemoryRequirements memReqs;
+        vkGetImageMemoryRequirements(device_, image, &memReqs);
+
+        VkMemoryAllocateInfo allocInfo = {};
+        allocInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+        allocInfo.allocationSize = memReqs.size;
+        allocInfo.memoryTypeIndex = 0;
+
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+        if (vkAllocateMemory(device_, &allocInfo, nullptr, &memory) !=
+            VK_SUCCESS) {
+            vkDestroyImage(device_, image, nullptr);
+            return nullptr;
+        }
+        vkBindImageMemory(device_, image, memory, 0);
+
+        VkImageViewCreateInfo viewInfo = {};
+        viewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+        viewInfo.image = image;
+        viewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+        viewInfo.format = vkFormat;
+        viewInfo.subresourceRange.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        viewInfo.subresourceRange.baseMipLevel = 0;
+        viewInfo.subresourceRange.levelCount = 1;
+        viewInfo.subresourceRange.baseArrayLayer = 0;
+        viewInfo.subresourceRange.layerCount = 1;
+
+        VkImageView imageView = VK_NULL_HANDLE;
+        if (vkCreateImageView(device_, &viewInfo, nullptr, &imageView) !=
+            VK_SUCCESS) {
+            vkDestroyImage(device_, image, nullptr);
+            vkFreeMemory(device_, memory, nullptr);
+            return nullptr;
+        }
+
+        color.push_back(std::make_unique<VulkanTexture>(
+            device_, image, imageView, memory, width, height,
+            RHITextureFormat::RGBA8));
+    }
+
+    // Depth attachment.
+    VkFormat depthFormat = VK_FORMAT_D24_UNORM_S8_UINT;
+    VkImageCreateInfo depthInfo = {};
+    depthInfo.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO;
+    depthInfo.imageType = VK_IMAGE_TYPE_2D;
+    depthInfo.format = depthFormat;
+    depthInfo.extent.width = static_cast<std::uint32_t>(width);
+    depthInfo.extent.height = static_cast<std::uint32_t>(height);
+    depthInfo.extent.depth = 1;
+    depthInfo.mipLevels = 1;
+    depthInfo.arrayLayers = 1;
+    depthInfo.samples = VK_SAMPLE_COUNT_1_BIT;
+    depthInfo.tiling = VK_IMAGE_TILING_OPTIMAL;
+    depthInfo.usage = VK_IMAGE_USAGE_DEPTH_ATTACHMENT_BIT |
+                      VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    depthInfo.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    depthInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+
+    VkImage depthImage = VK_NULL_HANDLE;
+    std::unique_ptr<VulkanTexture> depth;
+    if (vkCreateImage(device_, &depthInfo, nullptr, &depthImage) ==
+        VK_SUCCESS) {
+        VkMemoryRequirements depthMemReqs;
+        vkGetImageMemoryRequirements(device_, depthImage, &depthMemReqs);
+
+        VkMemoryAllocateInfo depthAlloc = {};
+        depthAlloc.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+        depthAlloc.allocationSize = depthMemReqs.size;
+        depthAlloc.memoryTypeIndex = 0;
+
+        VkDeviceMemory depthMemory = VK_NULL_HANDLE;
+        if (vkAllocateMemory(device_, &depthAlloc, nullptr, &depthMemory) ==
+            VK_SUCCESS) {
+            vkBindImageMemory(device_, depthImage, depthMemory, 0);
+
+            VkImageViewCreateInfo depthViewInfo = {};
+            depthViewInfo.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO;
+            depthViewInfo.image = depthImage;
+            depthViewInfo.viewType = VK_IMAGE_VIEW_TYPE_2D;
+            depthViewInfo.format = depthFormat;
+            depthViewInfo.subresourceRange.aspectMask =
+                VK_IMAGE_ASPECT_DEPTH_BIT;
+            depthViewInfo.subresourceRange.baseMipLevel = 0;
+            depthViewInfo.subresourceRange.levelCount = 1;
+            depthViewInfo.subresourceRange.baseArrayLayer = 0;
+            depthViewInfo.subresourceRange.layerCount = 1;
+
+            VkImageView depthView = VK_NULL_HANDLE;
+            if (vkCreateImageView(device_, &depthViewInfo, nullptr,
+                                  &depthView) == VK_SUCCESS) {
+                depth = std::make_unique<VulkanTexture>(
+                    device_, depthImage, depthView, depthMemory, width,
+                    height, RHITextureFormat::Depth24Plus);
+            }
+        }
+    }
+
+    return std::make_unique<VulkanRenderTarget>(
+        width, height, std::move(color), std::move(depth));
+}
+
+std::unique_ptr<RHIPipeline> VulkanBackend::createGBufferPipeline(
+    const VertexFormat& format) {
+    if (!format.isValid())
+        return nullptr;
+
+    // G-buffer geometry-pass pipeline: writes albedo/normal/material
+    // into the render target's three color attachments. Pipeline
+    // creation mirrors createMeshPipeline(); the full implementation
+    // builds the 3-target fragment output + depth state and the
+    // G-buffer bind group (uniforms + sampler + textures).
+    VkRenderPipeline pipeline = VK_NULL_HANDLE;
+    VkPipelineLayout layout = VK_NULL_HANDLE;
+    VkDescriptorSet descriptorSet = VK_NULL_HANDLE;
+
+    auto p = std::make_unique<VulkanPipeline>(device_, pipeline, layout,
+                                              descriptorSet);
+    p->isGBufferPipeline = true;
+    return p;
+}
+
+std::unique_ptr<RHIPipeline> VulkanBackend::createLightingPipeline() {
+    // Deferred lighting-pass pipeline: renders a fullscreen quad and
+    // computes PBR lighting from the G-buffer attachments. Pipeline
+    // creation mirrors the WebGPU backend's createLightingPipeline();
+    // the full implementation builds the fullscreen-quad vertex state
+    // and the lighting fragment shader (GLSL, PBR BRDF).
+    VkRenderPipeline pipeline = VK_NULL_HANDLE;
+    VkPipelineLayout layout = VK_NULL_HANDLE;
+    VkDescriptorSet descriptorSet = VK_NULL_HANDLE;
+
+    auto p = std::make_unique<VulkanPipeline>(device_, pipeline, layout,
+                                              descriptorSet);
+    p->isLightingPipeline = true;
+    return p;
 }
 
 std::unique_ptr<RHICommandList> VulkanBackend::createCommandList() {
@@ -440,6 +612,17 @@ void VulkanTexture::upload(const void* data, std::size_t size,
 }
 
 // ---------------------------------------------------------------------------
+// VulkanRenderTarget
+// ---------------------------------------------------------------------------
+
+VulkanRenderTarget::VulkanRenderTarget(
+    int width, int height,
+    std::vector<std::unique_ptr<VulkanTexture>> colorAttachments,
+    std::unique_ptr<VulkanTexture> depthAttachment)
+    : width_(width), height_(height),
+      color_(std::move(colorAttachments)), depth_(std::move(depthAttachment)) {}
+
+// ---------------------------------------------------------------------------
 // VulkanSampler
 // ---------------------------------------------------------------------------
 
@@ -581,6 +764,14 @@ void VulkanCommandList::setScissor(int x, int y, int width, int height) {
     scissor.extent.width = width;
     scissor.extent.height = height;
     vkCmdSetScissor(commandBuffer_, 0, 1, &scissor);
+}
+
+void VulkanCommandList::setRenderTarget(RHIRenderTarget* target) {
+    boundTarget_ = target;
+    // In a full implementation, this swaps the render pass's framebuffer
+    // to the target's framebuffer (built from the target's attachment
+    // image views) for subsequent draws. nullptr restores the default
+    // framebuffer.
 }
 
 void VulkanCommandList::setPipeline(RHIPipeline* pipeline) {

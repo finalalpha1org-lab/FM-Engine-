@@ -71,6 +71,10 @@ target_link_libraries(script_test PRIVATE FMEngineCore)
 add_executable(flow_test tests/flow_test.cpp)
 target_link_libraries(flow_test PRIVATE FMEngineCore)
 
+# PBR materials + G-buffer (deferred rendering) tests (Step 18b).
+add_executable(pbr_gbuffer_test tests/pbr_gbuffer_test.cpp)
+target_link_libraries(pbr_gbuffer_test PRIVATE FMEngineCore)
+
 if(FM_ASAN)
     target_compile_options(leak_stress_test PRIVATE
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
@@ -82,9 +86,12 @@ if(FM_ASAN)
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_compile_options(flow_test PRIVATE
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_compile_options(pbr_gbuffer_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(leak_stress_test PRIVATE -fsanitize=address,undefined)
     target_link_options(full_audit_test PRIVATE -fsanitize=address,undefined)
     target_link_options(native_test PRIVATE -fsanitize=address,undefined)
     target_link_options(script_test PRIVATE -fsanitize=address,undefined)
     target_link_options(flow_test PRIVATE -fsanitize=address,undefined)
+    target_link_options(pbr_gbuffer_test PRIVATE -fsanitize=address,undefined)
 endif()

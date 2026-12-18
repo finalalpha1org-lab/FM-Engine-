@@ -108,6 +108,28 @@ public:
     virtual bool isValid() const = 0;
 };
 
+// A render target: a set of attachments that draw calls render into.
+// Used for the G-buffer (deferred rendering) and offscreen passes.
+// The target owns its attachment textures; the caller binds it with
+// RHICommandList::setRenderTarget().
+class RHIRenderTarget {
+public:
+    virtual ~RHIRenderTarget() = default;
+
+    // Render target dimensions in pixels.
+    virtual int width() const = 0;
+    virtual int height() const = 0;
+
+    // Number of color attachments.
+    virtual std::uint32_t colorAttachmentCount() const = 0;
+
+    // Texture of the i-th color attachment (nullptr if absent).
+    virtual RHITexture* colorAttachment(std::uint32_t index) const = 0;
+
+    // Depth attachment texture (may be nullptr).
+    virtual RHITexture* depthAttachment() const = 0;
+};
+
 // The rendering device: creates and owns GPU resources.
 class RHIDevice {
 public:
@@ -126,6 +148,23 @@ public:
     // The pipeline's shader expects the attributes described by `format`.
     virtual std::unique_ptr<RHIPipeline> createMeshPipeline(
         const VertexFormat& format) = 0;
+
+    // Creates a G-buffer render target with the given size and layout.
+    // Attachment 0 is albedo, 1 is normal, 2 is material (see
+    // GBufferLayout). The target owns its attachment textures.
+    virtual std::unique_ptr<RHIRenderTarget> createRenderTarget(
+        int width, int height, const GBufferLayout& layout) = 0;
+
+    // Creates a deferred G-buffer geometry-pass pipeline: renders meshes
+    // and writes albedo/normal/material into the bound render target's
+    // attachments. Uses the same vertex format as createMeshPipeline.
+    virtual std::unique_ptr<RHIPipeline> createGBufferPipeline(
+        const VertexFormat& format) = 0;
+
+    // Creates a deferred lighting-pass pipeline: renders a fullscreen
+    // quad and computes PBR lighting from the bound render target's
+    // G-buffer attachments into the active color target.
+    virtual std::unique_ptr<RHIPipeline> createLightingPipeline() = 0;
 
     // Creates a command list for recording draw commands.
     virtual std::unique_ptr<RHICommandList> createCommandList() = 0;
@@ -200,6 +239,10 @@ public:
     virtual void setViewport(float x, float y, float width, float height) = 0;
     // Sets the scissor rectangle.
     virtual void setScissor(int x, int y, int width, int height) = 0;
+
+    // Binds the render target used by subsequent draws. nullptr
+    // renders to the default framebuffer.
+    virtual void setRenderTarget(RHIRenderTarget* target) = 0;
 
     // Binds the pipeline used by subsequent draw calls.
     virtual void setPipeline(RHIPipeline* pipeline) = 0;

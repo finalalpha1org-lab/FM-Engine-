@@ -14,6 +14,8 @@
 
 #include "OpenGLBackend.h"
 
+#include "shared/MeshUpload.h"
+
 #include <cstring>
 #include <utility>
 
@@ -81,6 +83,73 @@ std::unique_ptr<RHIPipeline> OpenGLBackend::createMeshPipeline(
     // The pipeline uses the default shader program.
     GLuint program = 0;  // shader program from createShader()
     return std::make_unique<OpenGLPipeline>(program, vao);
+}
+
+std::unique_ptr<RHIRenderTarget> OpenGLBackend::createRenderTarget(
+    int width, int height, const GBufferLayout& layout) {
+    if (width <= 0 || height <= 0)
+        return nullptr;
+
+    // One color attachment texture per G-buffer slot. GL textures
+    // double as FBO attachments; the FBO itself is created in the full
+    // implementation.
+    std::vector<std::unique_ptr<OpenGLTexture>> color;
+    color.reserve(static_cast<std::size_t>(layout.kAttachmentCount));
+    for (int i = 0; i < layout.kAttachmentCount; ++i) {
+        auto tex = createTexture(width, height, RHITextureFormat::RGBA8);
+        if (!tex)
+            return nullptr;
+        color.push_back(std::move(tex));
+    }
+
+    // Depth attachment.
+    auto depth = createTexture(width, height, RHITextureFormat::Depth24Plus);
+
+    return std::make_unique<OpenGLRenderTarget>(
+        width, height, std::move(color), std::move(depth));
+}
+
+std::unique_ptr<RHIPipeline> OpenGLBackend::createGBufferPipeline(
+    const VertexFormat& format) {
+    if (!format.isValid())
+        return nullptr;
+
+    // G-buffer geometry-pass pipeline: a VAO defining the vertex
+    // layout, rendering into the target's three color attachments via
+    // a G-buffer fragment shader. Mirrors createMeshPipeline(); the
+    // full implementation compiles the G-buffer GLSL shader (albedo /
+    // normal / material outputs).
+    GLuint vao = 0;
+    glGenVertexArrays(1, &vao);
+    glBindVertexArray(vao);
+    for (std::size_t i = 0; i < format.attributes.size(); ++i) {
+        const auto& a = format.attributes[i];
+        glVertexAttribPointer(
+            static_cast<GLuint>(a.shaderLocation),
+            a.semantic == VertexAttribute::UV ? 2 : 3,
+            GL_FLOAT, GL_FALSE,
+            static_cast<GLsizei>(format.stride),
+            reinterpret_cast<void*>(a.offset));
+        glEnableVertexAttribArray(static_cast<GLuint>(a.shaderLocation));
+    }
+    glBindVertexArray(0);
+
+    GLuint program = 0;  // G-buffer shader program
+    auto p = std::make_unique<OpenGLPipeline>(program, vao);
+    p->isGBufferPipeline = true;
+    return p;
+}
+
+std::unique_ptr<RHIPipeline> OpenGLBackend::createLightingPipeline() {
+    // Deferred lighting-pass pipeline: a fullscreen-quad VAO + the
+    // lighting GLSL shader (PBR BRDF sampling the G-buffer
+    // attachments). The full implementation compiles the shader and
+    // sets up the quad vertex layout.
+    GLuint vao = 0;
+    GLuint program = 0;  // lighting shader program
+    auto p = std::make_unique<OpenGLPipeline>(program, vao);
+    p->isLightingPipeline = true;
+    return p;
 }
 
 std::unique_ptr<RHICommandList> OpenGLBackend::createCommandList() {
@@ -194,6 +263,17 @@ void OpenGLTexture::upload(const void* data, std::size_t size,
 }
 
 // ---------------------------------------------------------------------------
+// OpenGLRenderTarget
+// ---------------------------------------------------------------------------
+
+OpenGLRenderTarget::OpenGLRenderTarget(
+    int width, int height,
+    std::vector<std::unique_ptr<OpenGLTexture>> colorAttachments,
+    std::unique_ptr<OpenGLTexture> depthAttachment)
+    : width_(width), height_(height),
+      color_(std::move(colorAttachments)), depth_(std::move(depthAttachment)) {}
+
+// ---------------------------------------------------------------------------
 // OpenGLSampler
 // ---------------------------------------------------------------------------
 
@@ -274,6 +354,13 @@ void OpenGLCommandList::setViewport(float x, float y, float width,
 
 void OpenGLCommandList::setScissor(int x, int y, int width, int height) {
     glScissor(x, y, width, height);
+}
+
+void OpenGLCommandList::setRenderTarget(RHIRenderTarget* target) {
+    boundTarget_ = target;
+    // In a full implementation, this binds the target's framebuffer
+    // object (FBO) for subsequent draws; nullptr restores the default
+    // framebuffer (window surface).
 }
 
 void OpenGLCommandList::setPipeline(RHIPipeline* pipeline) {

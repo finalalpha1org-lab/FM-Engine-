@@ -1,5 +1,5 @@
 // ============================================================================
-// FM Engine — Null / Headless RHI Backend (Step 26d)
+// FM Engine — Null / Headless RHI Backend (Step 26d, extended Step 18b)
 // ----------------------------------------------------------------------------
 // A fully functional RHIDevice implementation that performs no actual GPU
 // work. Every resource is a lightweight in-memory object. Used for:
@@ -9,9 +9,16 @@
 //   - Backend switching system fallback
 //
 // This backend validates the full RHI contract path: buffers, textures,
-// samplers, pipelines, command lists, and draw calls — all tracked in
-// memory so tests can assert on what was created and what commands
-// were recorded.
+// samplers, pipelines, render targets, command lists, and draw calls —
+// all tracked in memory so tests can assert on what was created and what
+// commands were recorded.
+//
+// Deferred rendering (Step 18b): the G-buffer geometry pass is
+// simulated — when a G-buffer pipeline draws into a bound render target,
+// the target's attachment textures are filled with deterministic values
+// derived from the pipeline's material (albedo / encoded normal /
+// packed material params), so the deferred data flow is fully
+// exercisable and verifiable headless.
 //
 // ============================================================================
 #pragma once
@@ -79,6 +86,44 @@ public:
     bool isValid() const override { return true; }
 };
 
+// A null render target: a set of in-memory attachment textures
+// (G-buffer color attachments + depth). Owns its attachments.
+class NullRenderTarget final : public RHIRenderTarget {
+public:
+    NullRenderTarget(int width, int height,
+                     std::vector<std::unique_ptr<NullTexture>> colorAttachments,
+                     std::unique_ptr<NullTexture> depthAttachment);
+
+    int width() const override { return width_; }
+    int height() const override { return height_; }
+    std::uint32_t colorAttachmentCount() const override {
+        return static_cast<std::uint32_t>(color_.size());
+    }
+    RHITexture* colorAttachment(std::uint32_t index) const override {
+        if (index >= color_.size())
+            return nullptr;
+        return color_[index].get();
+    }
+    RHITexture* depthAttachment() const override {
+        return depth_.get();
+    }
+
+    // Direct access for tests / G-buffer fill simulation.
+    std::vector<std::unique_ptr<NullTexture>>& colorTextures() { return color_; }
+    NullTexture* nullColorAttachment(std::uint32_t index) const {
+        if (index >= color_.size())
+            return nullptr;
+        return color_[index].get();
+    }
+    NullTexture* nullDepthAttachment() const { return depth_.get(); }
+
+private:
+    int width_;
+    int height_;
+    std::vector<std::unique_ptr<NullTexture>> color_;
+    std::unique_ptr<NullTexture> depth_;
+};
+
 // A null pipeline: tracks state set by the application.
 class NullPipeline final : public RHIPipeline {
 public:
@@ -92,6 +137,10 @@ public:
     void setLighting(const SceneLights& lights) override {
         lights_ = lights;
     }
+
+    // Pipeline kind (set by the factory method that created it).
+    bool isGBufferPipeline = false;
+    bool isLightingPipeline = false;
 
     Mat4 viewProjection() const { return viewProjection_; }
     Material material() const { return material_; }
@@ -107,6 +156,7 @@ private:
 class NullCommandList final : public RHICommandList {
 public:
     // Recorded state for test assertions.
+    RHIRenderTarget* boundTarget = nullptr;
     RHIPipeline* boundPipeline = nullptr;
     RHIBuffer* boundVertexBuffer = nullptr;
     RHIBuffer* boundIndexBuffer = nullptr;
@@ -124,6 +174,7 @@ public:
         std::uint32_t instanceCount;
         std::uint32_t firstIndex;
         std::int32_t baseVertex;
+        RHIRenderTarget* target = nullptr;  // target active at draw time
     };
     std::vector<DrawRecord> draws;
 
@@ -132,6 +183,9 @@ public:
     void setClearColor(const Vec4& color) override { clearColor = color; }
     void setViewport(float, float, float, float) override {}
     void setScissor(int, int, int, int) override {}
+    void setRenderTarget(RHIRenderTarget* target) override {
+        boundTarget = target;
+    }
     void setPipeline(RHIPipeline* pipeline) override {
         boundPipeline = pipeline;
     }
@@ -149,15 +203,25 @@ public:
     }
     void draw(std::uint32_t vertexCount,
               std::uint32_t instanceCount = 1) override {
-        draws.push_back({false, vertexCount, instanceCount, 0, 0});
+        // Simulate the G-buffer geometry pass: fill the bound target's
+        // attachments with the pipeline's material values.
+        simulateGBufferWrite();
+        draws.push_back({false, vertexCount, instanceCount, 0, 0, boundTarget});
     }
     void drawIndexed(std::uint32_t indexCount,
                      std::uint32_t instanceCount = 1,
                      std::uint32_t firstIndex = 0,
                      std::int32_t baseVertex = 0) override {
+        simulateGBufferWrite();
         draws.push_back({true, indexCount, instanceCount, firstIndex,
-                         baseVertex});
+                         baseVertex, boundTarget});
     }
+
+private:
+    // Fills the bound render target's G-buffer attachments with
+    // deterministic values from the bound pipeline's material, mimicking
+    // what the geometry pass shader would write per pixel.
+    void simulateGBufferWrite();
 };
 
 // A null RHIDevice: creates all null resources.
@@ -170,6 +234,11 @@ public:
     std::unique_ptr<RHIPipeline> createPipeline() override;
     std::unique_ptr<RHIPipeline> createMeshPipeline(
         const VertexFormat& format) override;
+    std::unique_ptr<RHIRenderTarget> createRenderTarget(
+        int width, int height, const GBufferLayout& layout) override;
+    std::unique_ptr<RHIPipeline> createGBufferPipeline(
+        const VertexFormat& format) override;
+    std::unique_ptr<RHIPipeline> createLightingPipeline() override;
     std::unique_ptr<RHICommandList> createCommandList() override;
     std::unique_ptr<RHITexture> createTexture(int width, int height,
                                               RHITextureFormat format) override;
@@ -183,6 +252,9 @@ public:
     std::vector<std::unique_ptr<RHICommandList>>& commandLists() {
         return commandLists_;
     }
+    std::vector<std::unique_ptr<RHIRenderTarget>>& renderTargets() {
+        return renderTargets_;
+    }
 
 private:
     std::vector<std::unique_ptr<RHIBuffer>> buffers_;
@@ -190,6 +262,7 @@ private:
     std::vector<std::unique_ptr<RHISampler>> samplers_;
     std::vector<std::unique_ptr<RHIPipeline>> pipelines_;
     std::vector<std::unique_ptr<RHICommandList>> commandLists_;
+    std::vector<std::unique_ptr<RHIRenderTarget>> renderTargets_;
 };
 
 } // namespace nullrhi

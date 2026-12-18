@@ -126,6 +126,11 @@ public:
     std::unique_ptr<RHIPipeline> createPipeline() override;
     std::unique_ptr<RHIPipeline> createMeshPipeline(
         const VertexFormat& format) override;
+    std::unique_ptr<RHIRenderTarget> createRenderTarget(
+        int width, int height, const GBufferLayout& layout) override;
+    std::unique_ptr<RHIPipeline> createGBufferPipeline(
+        const VertexFormat& format) override;
+    std::unique_ptr<RHIPipeline> createLightingPipeline() override;
     std::unique_ptr<RHICommandList> createCommandList() override;
     std::unique_ptr<RHITexture> createTexture(int width, int height,
                                               RHITextureFormat format) override;
@@ -179,6 +184,36 @@ private:
     RHITextureFormat format_;
 };
 
+// OpenGL-backed render target: a framebuffer object (FBO) with a set
+// of attachment textures (G-buffer color attachments + depth). Owns
+// its attachments; the FBO is created in the full implementation.
+class OpenGLRenderTarget final : public RHIRenderTarget {
+public:
+    OpenGLRenderTarget(int width, int height,
+                       std::vector<std::unique_ptr<OpenGLTexture>> colorAttachments,
+                       std::unique_ptr<OpenGLTexture> depthAttachment);
+
+    int width() const override { return width_; }
+    int height() const override { return height_; }
+    std::uint32_t colorAttachmentCount() const override {
+        return static_cast<std::uint32_t>(color_.size());
+    }
+    RHITexture* colorAttachment(std::uint32_t index) const override {
+        if (index >= color_.size())
+            return nullptr;
+        return color_[index].get();
+    }
+    RHITexture* depthAttachment() const override {
+        return depth_.get();
+    }
+
+private:
+    int width_;
+    int height_;
+    std::vector<std::unique_ptr<OpenGLTexture>> color_;
+    std::unique_ptr<OpenGLTexture> depth_;
+};
+
 // OpenGL-backed sampler. In core GL 3.3+, samplers are bound with
 // textures via GL_TEXTURE_* units. This wraps the texture unit slot.
 class OpenGLSampler final : public RHISampler {
@@ -221,6 +256,10 @@ public:
     void setMaterial(const Material& material) override;
     void setLighting(const SceneLights& lights) override;
 
+    // Pipeline kind (set by the factory method that created it).
+    bool isGBufferPipeline = false;
+    bool isLightingPipeline = false;
+
     GLuint program() const { return program_; }
     GLuint vao() const { return vao_; }
 
@@ -246,6 +285,7 @@ public:
     void setClearColor(const Vec4& color) override;
     void setViewport(float x, float y, float width, float height) override;
     void setScissor(int x, int y, int width, int height) override;
+    void setRenderTarget(RHIRenderTarget* target) override;
     void setPipeline(RHIPipeline* pipeline) override;
     void setVertexBuffer(RHIBuffer* buffer, std::uint32_t slot = 0) override;
     void setIndexBuffer(RHIBuffer* buffer, std::uint32_t slot = 0) override;
@@ -265,6 +305,7 @@ private:
     Vec4 clearColor_{0.0f, 0.0f, 0.0f, 1.0f};
     bool inBeginEnd_ = false;
 
+    RHIRenderTarget* boundTarget_ = nullptr;
     RHIPipeline* boundPipeline_ = nullptr;
     RHIBuffer* boundVertexBuffer_ = nullptr;
     RHIBuffer* boundIndexBuffer_ = nullptr;
