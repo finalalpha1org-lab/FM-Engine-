@@ -14,6 +14,11 @@
 // The engine renders only through this abstract interface. Concrete
 // backends (Vulkan, DX12, WebGPU, ...) implement it; engine code never
 // depends on any specific graphics API.
+//
+// Backend switching: use BackendType + createBackend() to obtain a
+// concrete RHIDevice. The engine selects a backend at startup and
+// renders through the returned device; switching backends later only
+// requires creating a new device.
 
 namespace fm {
 
@@ -21,6 +26,13 @@ class RHIBuffer;
 class RShader;
 class RHIPipeline;
 class RHICommandList;
+
+// Identifies a concrete graphics backend implementation.
+enum class BackendType {
+    WebGPU,    // WebGPU C API — web / cross-platform
+    Vulkan,    // Vulkan — PC (Windows, Linux, Android)
+    Null,      // Headless / no-GPU (testing, offscreen)
+};
 
 // Vertex attribute semantic: what a vertex attribute represents.
 enum class VertexAttribute {
@@ -218,5 +230,10 @@ public:
 // Forward declarations for texture/sampler resources.
 class RHITexture;
 class RHISampler;
+
+// Creates a concrete RHIDevice for the given backend type.
+// Returns nullptr if the backend is unavailable on this platform or
+// initialization fails.
+std::unique_ptr<RHIDevice> createBackend(BackendType type);
 
 } // namespace fm
