@@ -5,8 +5,9 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <string>
 #include <memory>
+#include <string>
+#include <vector>
 
 // FM Engine Render Hardware Interface (RHI).
 //
@@ -21,6 +22,45 @@ class RShader;
 class RHIPipeline;
 class RHICommandList;
 
+// Vertex attribute semantic: what a vertex attribute represents.
+enum class VertexAttribute {
+    Position,  // vec3 — world/local position
+    Normal,    // vec3 — surface normal
+    UV,        // vec2 — texture coordinate
+};
+
+// Describes a single vertex attribute within a vertex format.
+struct VertexAttributeDesc {
+    VertexAttribute semantic;
+    std::uint32_t offset = 0;   // byte offset within the vertex stride
+    std::uint32_t shaderLocation = 0;  // shader input location
+};
+
+// Describes the layout of a vertex buffer: stride + attributes.
+struct VertexFormat {
+    std::uint32_t stride = 0;  // bytes per vertex
+    std::vector<VertexAttributeDesc> attributes;
+
+    // Adds an attribute and updates the stride.
+    void add(VertexAttribute semantic, std::uint32_t shaderLocation) {
+        VertexAttributeDesc desc;
+        desc.semantic = semantic;
+        desc.shaderLocation = shaderLocation;
+        desc.offset = stride;
+        attributes.push_back(desc);
+        // Stride grows by the component size of the semantic.
+        switch (semantic) {
+            case VertexAttribute::Position: stride += 12; break;  // vec3
+            case VertexAttribute::Normal:    stride += 12; break;  // vec3
+            case VertexAttribute::UV:        stride += 8;  break;  // vec2
+        }
+    }
+
+    bool isValid() const {
+        return stride > 0 && !attributes.empty();
+    }
+};
+
 // The rendering device: creates and owns GPU resources.
 class RHIDevice {
 public:
@@ -34,6 +74,11 @@ public:
 
     // Creates a render pipeline (vertex format, shader stages, state).
     virtual std::unique_ptr<RHIPipeline> createPipeline() = 0;
+
+    // Creates a mesh render pipeline with the given vertex format.
+    // The pipeline's shader expects the attributes described by `format`.
+    virtual std::unique_ptr<RHIPipeline> createMeshPipeline(
+        const VertexFormat& format) = 0;
 
     // Creates a command list for recording draw commands.
     virtual std::unique_ptr<RHICommandList> createCommandList() = 0;
@@ -50,6 +95,12 @@ public:
     // not supported for this buffer.
     virtual void* map() = 0;
     virtual void unmap() = 0;
+
+    // Uploads CPU data to the buffer. Copies `size` bytes from `data`
+    // into the buffer at the given byte offset. Used to fill vertex
+    // and index buffers after creation.
+    virtual void upload(const void* data, std::size_t size,
+                        std::size_t offset = 0) = 0;
 };
 
 // A compiled shader program.
@@ -102,6 +153,9 @@ public:
     // Binds a vertex buffer to the given input slot.
     virtual void setVertexBuffer(RHIBuffer* buffer, std::uint32_t slot = 0) = 0;
 
+    // Binds an index buffer to the given slot (default 0).
+    virtual void setIndexBuffer(RHIBuffer* buffer, std::uint32_t slot = 0) = 0;
+
     // Binds a texture to the given slot.
     virtual void setTexture(RHITexture* texture, std::uint32_t slot = 0) = 0;
     // Binds a sampler to the given slot.
@@ -110,6 +164,14 @@ public:
     // Records a draw call.
     virtual void draw(std::uint32_t vertexCount,
                       std::uint32_t instanceCount = 1) = 0;
+
+    // Records an indexed draw call. Draws `indexCount` indices from the
+    // bound index buffer, starting at `firstIndex`, with `baseVertex`
+    // added to each index to get the vertex offset.
+    virtual void drawIndexed(std::uint32_t indexCount,
+                             std::uint32_t instanceCount = 1,
+                             std::uint32_t firstIndex = 0,
+                             std::int32_t baseVertex = 0) = 0;
 };
 
 // Forward declarations for texture/sampler resources.

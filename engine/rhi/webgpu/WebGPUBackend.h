@@ -25,8 +25,8 @@ namespace fm {
 
 namespace webgpu {
 
-// Built-in default WGSL shader: a lit triangle transformed by a
-// view-projection matrix. Computes ambient + directional + point
+// Built-in default WGSL shader: a lit mesh with position, normal, and
+// UV attributes. Computes ambient + directional + point
 // lighting modulated by the material base color, and applies a basic
 // shadow-map test. Binding 0 is a uniform Globals block, binding 1 is
 // the shadow-map depth texture, binding 2 is a sampler.
@@ -48,17 +48,21 @@ inline const char* defaultShaderSource() {
         "    @location(0) color: vec4f,\n"
         "    @location(1) worldPos: vec3f,\n"
         "    @location(2) shadowPos: vec4f,\n"
+        "    @location(3) uv: vec2f,\n"
         "};\n"
         "@group(0) @binding(0) var<uniform> g: Globals;\n"
         "@group(0) @binding(1) var shadowTex: texture_2d<f32>;\n"
         "@group(0) @binding(2) var samp: sampler;\n"
         "@vertex\n"
-        "fn vs_main(@location(0) position: vec3f) -> VertexOut {\n"
+        "fn vs_main(@location(0) position: vec3f,\n"
+        "           @location(1) normal: vec3f,\n"
+        "           @location(2) uv: vec2f) -> VertexOut {\n"
         "    var out: VertexOut;\n"
         "    out.position = g.vp * vec4f(position, 1.0);\n"
         "    out.worldPos = position;\n"
         "    out.shadowPos = g.shadowMat * vec4f(position, 1.0);\n"
         "    out.color = g.baseColor;\n"
+        "    out.uv = uv;\n"
         "    return out;\n"
         "}\n"
         "@fragment\n"
@@ -108,6 +112,8 @@ public:
     std::unique_ptr<RHIBuffer> createBuffer(std::size_t size) override;
     std::unique_ptr<RShader> createShader() override;
     std::unique_ptr<RHIPipeline> createPipeline() override;
+    std::unique_ptr<RHIPipeline> createMeshPipeline(
+        const VertexFormat& format) override;
     std::unique_ptr<RHICommandList> createCommandList() override;
 
     // Access to the underlying WebGPU handles (for surface creation,
@@ -143,6 +149,8 @@ public:
     std::size_t size() const override { return size_; }
     void* map() override;
     void unmap() override;
+    void upload(const void* data, std::size_t size,
+                std::size_t offset = 0) override;
 
     WGPUBuffer wgpuHandle() const { return buffer_; }
 
@@ -227,7 +235,12 @@ public:
     void setClearColor(const Vec4& color) override;
     void setPipeline(RHIPipeline* pipeline) override;
     void setVertexBuffer(RHIBuffer* buffer, std::uint32_t slot = 0) override;
+    void setIndexBuffer(RHIBuffer* buffer, std::uint32_t slot = 0) override;
     void draw(std::uint32_t vertexCount, std::uint32_t instanceCount = 1) override;
+    void drawIndexed(std::uint32_t indexCount,
+                     std::uint32_t instanceCount = 1,
+                     std::uint32_t firstIndex = 0,
+                     std::int32_t baseVertex = 0) override;
 
 private:
     WGPUDevice device_;
