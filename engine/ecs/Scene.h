@@ -1,4 +1,5 @@
 #pragma once
+#include "Animator.h"
 #include "Camera.h"
 #include "Entity.h"
 #include "Transform.h"
@@ -33,6 +34,8 @@ public:
         transforms_.remove(entity);
         hierarchies_.remove(entity);
         cameras_.remove(entity);
+        skeletons_.remove(entity);
+        animators_.remove(entity);
         manager_.destroy(entity);
         cleanupTagAndNameReferences();
     }
@@ -54,6 +57,8 @@ public:
         clearComponentStorage(transforms_);
         clearComponentStorage(hierarchies_);
         clearComponentStorage(cameras_);
+        clearComponentStorage(skeletons_);
+        clearComponentStorage(animators_);
         tags_.clear();
         names_.clear();
         prefabs_.clear();
@@ -151,6 +156,62 @@ public:
         cameras_.forEach(std::forward<Fn>(fn));
     }
 
+    // ---- Skeleton component (optional) ----
+    // A skeleton is the bone hierarchy of a skinned mesh; add one to an
+    // entity to make it an animated character root.
+    void addSkeleton(const Entity& entity, const Skeleton& skeleton) {
+        skeletons_.add(entity, skeleton);
+    }
+    Skeleton& getSkeleton(const Entity& entity) { return skeletons_.get(entity); }
+    const Skeleton& getSkeleton(const Entity& entity) const {
+        return skeletons_.get(entity);
+    }
+    bool hasSkeleton(const Entity& entity) const {
+        return skeletons_.has(entity);
+    }
+    std::size_t skeletonCount() const { return skeletons_.size(); }
+    template <typename Fn>
+    void forEachSkeleton(Fn&& fn) const {
+        skeletons_.forEach(std::forward<Fn>(fn));
+    }
+
+    // ---- Animator component (optional) ----
+    // Plays an animation clip on a skeleton (referenced by entity).
+    void addAnimator(const Entity& entity, const Animator& animator) {
+        animators_.add(entity, animator);
+    }
+    Animator& getAnimator(const Entity& entity) { return animators_.get(entity); }
+    const Animator& getAnimator(const Entity& entity) const {
+        return animators_.get(entity);
+    }
+    bool hasAnimator(const Entity& entity) const {
+        return animators_.has(entity);
+    }
+    std::size_t animatorCount() const { return animators_.size(); }
+    template <typename Fn>
+    void forEachAnimator(Fn&& fn) const {
+        animators_.forEach(std::forward<Fn>(fn));
+    }
+
+    // Advances every animator by `dt` seconds: each playing animator
+    // advances its clip time and applies the resulting pose to its
+    // skeleton (which recomputes bone world matrices via forward
+    // kinematics).
+    void updateAnimations(float dt) {
+        animators_.forEach([this, dt](const Entity& e, Animator& animator) {
+            (void)e;
+            if (!animator.playing || !animator.clip)
+                return;
+            if (animator.skeletonEntity == nullEntity ||
+                !manager_.isAlive(animator.skeletonEntity))
+                return;
+            if (!skeletons_.has(animator.skeletonEntity))
+                return;
+            Skeleton& skeleton = skeletons_.get(animator.skeletonEntity);
+            updateAnimator(animator, skeleton, *animator.clip, dt);
+        });
+    }
+
     // Iterates over all (entity, transform) pairs.
     template <typename Fn>
     void forEachEntity(Fn&& fn) const {
@@ -165,6 +226,8 @@ public:
                 transforms_.remove(e);
                 hierarchies_.remove(e);
                 cameras_.remove(e);
+                skeletons_.remove(e);
+                animators_.remove(e);
                 manager_.destroy(e);
             }
         }
@@ -242,6 +305,8 @@ private:
     ComponentStorage<Transform> transforms_;
     ComponentStorage<Hierarchy> hierarchies_;
     ComponentStorage<Camera> cameras_;
+    ComponentStorage<Skeleton> skeletons_;
+    ComponentStorage<Animator> animators_;
     std::unordered_map<std::string, Entity> tags_;
     std::unordered_map<std::string, Entity> names_;
     std::unordered_map<std::string, Prefab> prefabs_;

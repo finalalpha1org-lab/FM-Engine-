@@ -140,7 +140,15 @@ public:
         lookup_.clear();
     }
 
-    // Iterates over all (entity, component) pairs.
+    // Iterates over all (entity, component) pairs (mutable components).
+    template <typename Fn>
+    void forEach(Fn&& fn) {
+        for (std::size_t i = 0; i < components_.size(); ++i) {
+            fn(entities_[i], components_[i]);
+        }
+    }
+
+    // Iterates over all (entity, component) pairs (const components).
     template <typename Fn>
     void forEach(Fn&& fn) const {
         for (std::size_t i = 0; i < components_.size(); ++i) {
