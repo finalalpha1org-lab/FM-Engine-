@@ -1,8 +1,9 @@
 // ============================================================================
-// FM Engine — Step 18d (Culling + LOD) & 18e (Asset/World Streaming) tests
+// FM Engine — Step 18d (Culling + LOD) & 18e (Asset/World Streaming) &
+// 18q (Occlusion culling) tests
 // ----------------------------------------------------------------------------
 // Covers:
-//   AABB: center/half/extents, expand, validity, fromCenterHalf
+//   AABB: center/half/extents, expand, corner, validity, fromCenterHalf
 //   Frustum: extractFromViewProjection, containsPoint, intersectsSphere,
 //     intersectsAABB (inside/outside/corner cases)
 //   LODGroup / selectLOD: thresholds, ordering, edge cases
@@ -11,12 +12,17 @@
 //     failure handling, waitReady
 //   WorldStreamer: addChunk, update loads/unloads by camera distance,
 //     resident list, chunk state transitions
+//   DepthBuffer: clear/write/read/sampleMin, min-depth write, bounds
+//   OcclusionCuller: depth-prepass rasterize, isOccluded (behind/front/
+//     offscreen), bulk cull
+//   cullWithOcclusion: full frustum + LOD + occlusion pipeline
 // ============================================================================
 
 #include "asset/AssetStreamer.h"
 #include "asset/WorldStreamer.h"
 #include "rendering/Culling.h"
 #include "rendering/Frustum.h"
+#include "rendering/Occlusion.h"
 
 #include <cassert>
 #include <cmath>
@@ -372,11 +378,149 @@ static void test_world_streamer_nearest_first() {
 }
 
 // ============================================================
+// Occlusion culling (18q)
+// ============================================================
+
+static Mat4 occlusionViewProjection() {
+    Mat4 view = Mat4::translation(Vec3(0.0f, 0.0f, 0.0f));
+    Mat4 proj = Mat4::perspective(90.0f * 3.14159265f / 180.0f,
+                                  1.0f, 0.1f, 100.0f);
+    return proj * view;
+}
+
+static void test_depth_buffer() {
+    DepthBuffer db(16, 16);
+    CHECK(db.width() == 16 && db.height() == 16);
+    CHECK(db.pixelCount() == 256);
+
+    db.clear();
+    // After clear, every pixel reads far (+1).
+    CHECK(db.readPixel(0, 0) > 0.99f);
+    CHECK(db.readPixel(15, 15) > 0.99f);
+
+    // Write a close (small NDC z) value; min-depth wins.
+    db.writePixel(5, 5, -0.5f);
+    db.writePixel(5, 5, 0.3f);   // farther — must be ignored
+    CHECK(db.readPixel(5, 5) < -0.49f);
+
+    // Out-of-bounds writes/reads are safe.
+    db.writePixel(-1, 0, -0.5f);
+    db.writePixel(100, 100, -0.5f);
+    CHECK(db.readPixel(-1, 0) > 0.99f);
+    CHECK(db.readPixel(100, 100) > 0.99f);
+
+    // sampleMin over a region containing the written pixel.
+    CHECK(db.sampleMin(4, 4, 6, 6) < -0.49f);
+    // Region with nothing written reads far.
+    CHECK(db.sampleMin(0, 0, 2, 2) > 0.99f);
+    std::cout << "  [PASS] test_depth_buffer\n";
+}
+
+static void test_occlusion_cull_behind() {
+    // Occluder A in front (z=-5), object B behind it (z=-10), object C
+    // in front of the occluder (z=-3). B must be culled; C must survive.
+    Mat4 vp = occlusionViewProjection();
+    const int W = 256, H = 256;
+
+    AABB occluder(Vec3(-1.0f, -1.0f, -6.0f), Vec3(1.0f, 1.0f, -4.0f));
+    AABB behind(Vec3(-1.0f, -1.0f, -11.0f), Vec3(1.0f, 1.0f, -9.0f));
+    AABB front(Vec3(-1.0f, -1.0f, -4.0f), Vec3(1.0f, 1.0f, -2.0f));
+
+    DepthBuffer db(W, H);
+    OcclusionCuller occlusion;
+    occlusion.rasterize(db, {Occluder{occluder}}, vp, W, H);
+
+    CHECK(occlusion.isOccluded(db, behind, vp, W, H));
+    CHECK(!occlusion.isOccluded(db, front, vp, W, H));
+    // The occluder itself is not occluded by its own depth.
+    CHECK(!occlusion.isOccluded(db, occluder, vp, W, H));
+    std::cout << "  [PASS] test_occlusion_cull_behind\n";
+}
+
+static void test_occlusion_cull_offscreen() {
+    // An object outside the frustum's screen footprint is never occluded
+    // by the depth buffer (its rect samples empty/far regions).
+    Mat4 vp = occlusionViewProjection();
+    const int W = 256, H = 256;
+
+    AABB occluder(Vec3(-1.0f, -1.0f, -6.0f), Vec3(1.0f, 1.0f, -4.0f));
+    AABB offscreen(Vec3(50.0f, 50.0f, -6.0f), Vec3(52.0f, 52.0f, -4.0f));
+
+    DepthBuffer db(W, H);
+    OcclusionCuller occlusion;
+    occlusion.rasterize(db, {Occluder{occluder}}, vp, W, H);
+    CHECK(!occlusion.isOccluded(db, offscreen, vp, W, H));
+    std::cout << "  [PASS] test_occlusion_cull_offscreen\n";
+}
+
+static void test_occlusion_culler_bulk() {
+    // Multiple candidates: only the one behind the occluder is removed.
+    Mat4 vp = occlusionViewProjection();
+    const int W = 256, H = 256;
+
+    AABB occluder(Vec3(-1.0f, -1.0f, -6.0f), Vec3(1.0f, 1.0f, -4.0f));
+    DepthBuffer db(W, H);
+    OcclusionCuller occlusion;
+    occlusion.rasterize(db, {Occluder{occluder}}, vp, W, H);
+
+    CullItem a; a.bounds = AABB(Vec3(-1,-1,-11), Vec3(1,1,-9)); a.distance = 10;
+    CullItem b; b.bounds = AABB(Vec3(-1,-1,-3),  Vec3(1,1,-1)); b.distance = 2;
+    CullItem c; c.bounds = AABB(Vec3(3,-1,-3),   Vec3(5,1,-1)); c.distance = 2;
+    std::vector<CullItem> items = {a, b, c};
+
+    auto visible = occlusion.cull(db, items, vp, W, H);
+    // 'a' (behind occluder) is removed; 'b' (in front) and 'c' (in front,
+    // offset to the side) survive.
+    CHECK(visible.size() == 2);
+    CHECK(visible[0].bounds.center() == Vec3(0,0,-2));
+    CHECK(visible[1].bounds.center() == Vec3(4,0,-2));
+    std::cout << "  [PASS] test_occlusion_culler_bulk\n";
+}
+
+static void test_cull_with_occlusion() {
+    // Full pipeline: frustum + LOD + occlusion.
+    Mat4 vp = occlusionViewProjection();
+    const int W = 256, H = 256;
+
+    Frustum frustum;
+    frustum.extractFromViewProjection(vp);
+
+    // Occluder in front.
+    AABB occluder(Vec3(-1.0f, -1.0f, -6.0f), Vec3(1.0f, 1.0f, -4.0f));
+    DepthBuffer db(W, H);
+    OcclusionCuller occlusion;
+
+    // Items: one behind the occluder (culled by occlusion), one in front,
+    // one outside the frustum (culled by frustum).
+    CullItem behind; behind.bounds = AABB(Vec3(-1,-1,-11), Vec3(1,1,-9));
+    behind.distance = 10; behind.lodGroup = 0;
+    CullItem front;  front.bounds  = AABB(Vec3(-1,-1,-4),  Vec3(1,1,-2));
+    front.distance = 3; front.lodGroup = 0;
+    CullItem offscreen; offscreen.bounds = AABB(Vec3(50,50,-6), Vec3(52,52,-4));
+    offscreen.distance = 50; offscreen.lodGroup = 0;
+    std::vector<CullItem> items = {behind, front, offscreen};
+
+    LODGroup group;
+    group.add(100.0f, 0);
+    std::vector<LODGroup> groups = {group};
+
+    CullResult result = cullWithOcclusion(frustum, occlusion, db,
+                                          {Occluder{occluder}},
+                                          items, groups, vp, W, H);
+    CHECK(result.totalCount == 3);
+    CHECK(result.culledCount == 1);     // offscreen — frustum
+    CHECK(result.occludedCount == 1);   // behind — occlusion
+    CHECK(result.visible.size() == 1);
+    CHECK(result.visible[0].bounds.center() == Vec3(0, 0, -3));
+    std::cout << "  [PASS] test_cull_with_occlusion\n";
+}
+
+// ============================================================
 // Main
 // ============================================================
 
 int main() {
-    std::cout << "== Culling (18d) + Streaming (18e) tests ==\n";
+    std::cout << "== Culling (18d) + Streaming (18e) + Occlusion (18q) tests ==\n";
     test_aabb();
     test_frustum_extract_and_contains();
     test_frustum_sphere();
@@ -391,8 +535,13 @@ int main() {
     test_world_streamer_load_unload();
     test_world_streamer_unload_far();
     test_world_streamer_nearest_first();
+    test_depth_buffer();
+    test_occlusion_cull_behind();
+    test_occlusion_cull_offscreen();
+    test_occlusion_culler_bulk();
+    test_cull_with_occlusion();
 
-    std::cout << "\nAll culling/streaming tests passed (" << g_checks
+    std::cout << "\nAll culling/streaming/occlusion tests passed (" << g_checks
               << " checks).\n";
     return 0;
 }

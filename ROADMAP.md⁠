@@ -55,7 +55,7 @@
   - [ ] **18n:** Terrain rendering — heightfield terrain + LOD
   - [ ] **18o:** Compute shaders — GPU compute pipeline over the RHI
   - [ ] **18p:** Image-based lighting (IBL) — environment map, irradiance, reflections
-  - [ ] **18q:** Occlusion culling — depth prepass / Hi-Z culling (complements 18d frustum)
+  - [x] **18q:** Occlusion culling — depth prepass / Hi-Z culling (complements 18d frustum) — done (`engine/rendering/Occlusion.h` DepthBuffer (CPU-simulated NDC depth, min-depth write), projectToScreen, Occluder, OcclusionCuller (depth-prepass rasterize + AABB isOccluded test), `cullWithOcclusion` full frustum+LOD+occlusion pipeline; `AABB::corner(int)` added; `CullResult.occludedCount`; `tests/culling_streaming_test.cpp` +5 occlusion tests)
   - [ ] **18r:** Prefab serialization & instantiation — full prefab round-trip (Scene.h has a basic registry)
 
 ## Phase 5: Physics, Audio, Scripting & Editor

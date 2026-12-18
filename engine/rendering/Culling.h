@@ -71,8 +71,9 @@ struct CullItem {
 // Result of a cull pass: the surviving items, each with its LOD set.
 struct CullResult {
     std::vector<CullItem> visible;
-    std::size_t totalCount = 0;   // items before culling
-    std::size_t culledCount = 0;  // items removed by the frustum test
+    std::size_t totalCount = 0;      // items before culling
+    std::size_t culledCount = 0;     // items removed by the frustum test
+    std::size_t occludedCount = 0;   // items removed by occlusion culling
 };
 
 // Frustum + LOD culler. Given a camera frustum and a list of items,

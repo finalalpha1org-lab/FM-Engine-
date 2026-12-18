@@ -65,6 +65,15 @@ struct AABB {
         max = Vec3(std::max(max.x, p.x), std::max(max.y, p.y),
                    std::max(max.z, p.z));
     }
+
+    // Returns the 8 world-space corners. Index convention:
+    // bit2 = x (0 → min, 1 → max), bit1 = y, bit0 = z.
+    Vec3 corner(int i) const {
+        float sx = ((i & 4) != 0) ? max.x : min.x;
+        float sy = ((i & 2) != 0) ? max.y : min.y;
+        float sz = ((i & 1) != 0) ? max.z : min.z;
+        return Vec3(sx, sy, sz);
+    }
 };
 
 // The 6 camera frustum planes. Plane indices follow a fixed order so
