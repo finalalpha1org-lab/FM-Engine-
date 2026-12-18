@@ -37,6 +37,7 @@
   - [ ] **18c:** Post-processing (bloom, SSAO, tone mapping)
   - [ ] **18d:** Frustum culling + LOD system
   - [ ] **18e:** Asset streaming (chunk loading, async pipelines)
+  - [ ] **18f:** Material Maker (node-based procedural material editor — math/noise foundation, material nodes, graph evaluation, editor inspector)
 
 ## Phase 5: Physics, Audio, Scripting & Editor
 - [ ] **Step 19:** Integrate or build `Physics` step (`RigidBody`, `Collider`, broad/narrow collision) in `engine/physics`.
