@@ -300,4 +300,18 @@ class RHISampler;
 // initialization fails.
 std::unique_ptr<RHIDevice> createBackend(BackendType type);
 
+// Selects the best available backend for the current platform and build
+// configuration. Preference order (when compiled in and supported):
+// OpenGL (PC), Vulkan (PC/Android), WebGPU (web), else Null. The
+// choice is compile-time: whichever backend is enabled via the
+// FM_ENABLE_* macros is preferred.
+BackendType selectBackend();
+
+// Creates a ready RHIDevice for `type`, falling back to the Null
+// backend (always available) if the requested backend is not compiled
+// in or fails to initialize. Use this for a robust bootstrap that
+// never returns nullptr.
+std::unique_ptr<RHIDevice> createDefaultBackend(
+    BackendType type = BackendType::Null);
+
 } // namespace fm

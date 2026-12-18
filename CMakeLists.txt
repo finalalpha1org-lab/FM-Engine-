@@ -41,6 +41,33 @@ add_library(FMEngineWebGPU STATIC
     engine/rhi/webgpu/WebGPUBackend.cpp
 )
 target_link_libraries(FMEngineWebGPU PUBLIC FMEngineCore)
+target_compile_definitions(FMEngineWebGPU PUBLIC FM_ENABLE_WEBGPU)
+
+# ---- OpenGL backend (RHI implementation) --------------------------------
+# Compiles the RHI backend against the OpenGL headers. OpenGL is the most
+# portable desktop API (Windows, Linux, macOS). Enable with
+# -DFM_ENABLE_OPENGL=ON; CMake locates the OpenGL library automatically.
+option(FM_ENABLE_OPENGL "Build the OpenGL backend" OFF)
+if(FM_ENABLE_OPENGL)
+    find_package(OpenGL REQUIRED)
+    add_library(FMEngineOpenGL STATIC
+        engine/rhi/opengl/OpenGLBackend.cpp)
+    target_link_libraries(FMEngineOpenGL PUBLIC FMEngineCore OpenGL::GL)
+    target_compile_definitions(FMEngineOpenGL PUBLIC FM_ENABLE_OPENGL)
+endif()
+
+# ---- Vulkan backend (RHI implementation) --------------------------------
+# Compiles the RHI backend against the Vulkan SDK headers (Windows, Linux,
+# Android). Enable with -DFM_ENABLE_VULKAN=ON; CMake locates the Vulkan
+# SDK automatically.
+option(FM_ENABLE_VULKAN "Build the Vulkan backend" OFF)
+if(FM_ENABLE_VULKAN)
+    find_package(Vulkan REQUIRED)
+    add_library(FMEngineVulkan STATIC
+        engine/rhi/vulkan/VulkanBackend.cpp)
+    target_link_libraries(FMEngineVulkan PUBLIC FMEngineCore Vulkan::Vulkan)
+    target_compile_definitions(FMEngineVulkan PUBLIC FM_ENABLE_VULKAN)
+endif()
 
 # ---- Demo / smoke-test application --------------------------------------
 add_executable(fm_engine_demo main.cpp)
@@ -119,6 +146,12 @@ add_executable(instanced_renderer_test tests/instanced_renderer_test.cpp
                engine/rhi/BackendFactory.cpp)
 target_link_libraries(instanced_renderer_test PRIVATE FMEngineCore)
 
+# Cross-platform backend bootstrap (selectBackend / createDefaultBackend).
+add_executable(backend_bootstrap_test tests/backend_bootstrap_test.cpp
+               engine/rhi/null/NullBackend.cpp
+               engine/rhi/BackendFactory.cpp)
+target_link_libraries(backend_bootstrap_test PRIVATE FMEngineCore)
+
 # Math helpers + noise library tests (Step 18f foundation).
 add_executable(noise_math_test tests/noise_math_test.cpp)
 
@@ -156,6 +189,8 @@ if(FM_ASAN)
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_compile_options(instanced_renderer_test PRIVATE
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_compile_options(backend_bootstrap_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(leak_stress_test PRIVATE -fsanitize=address,undefined)
     target_link_options(full_audit_test PRIVATE -fsanitize=address,undefined)
     target_link_options(native_test PRIVATE -fsanitize=address,undefined)
@@ -171,4 +206,5 @@ if(FM_ASAN)
     target_link_options(culling_streaming_test PRIVATE -fsanitize=address,undefined)
     target_link_options(camera_test PRIVATE -fsanitize=address,undefined)
     target_link_options(instanced_renderer_test PRIVATE -fsanitize=address,undefined)
+    target_link_options(backend_bootstrap_test PRIVATE -fsanitize=address,undefined)
 endif()
