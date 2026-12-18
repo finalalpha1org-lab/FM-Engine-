@@ -1,4 +1,5 @@
 #pragma once
+#include "Camera.h"
 #include "Entity.h"
 #include "Transform.h"
 
@@ -31,6 +32,7 @@ public:
         if (!manager_.isAlive(entity)) return;
         transforms_.remove(entity);
         hierarchies_.remove(entity);
+        cameras_.remove(entity);
         manager_.destroy(entity);
         cleanupTagAndNameReferences();
     }
@@ -51,6 +53,7 @@ public:
         // Clear storage after destroying all entities.
         clearComponentStorage(transforms_);
         clearComponentStorage(hierarchies_);
+        clearComponentStorage(cameras_);
         tags_.clear();
         names_.clear();
         prefabs_.clear();
@@ -129,6 +132,25 @@ public:
         return hierarchies_.get(entity);
     }
 
+    // ---- Camera component (optional) ----
+    // Cameras are optional components; add one to an entity to make it a
+    // camera. The camera's view-projection is derived from its Transform.
+    void addCamera(const Entity& entity, const Camera& cam) {
+        cameras_.add(entity, cam);
+    }
+    Camera& getCamera(const Entity& entity) { return cameras_.get(entity); }
+    const Camera& getCamera(const Entity& entity) const {
+        return cameras_.get(entity);
+    }
+    bool hasCamera(const Entity& entity) const {
+        return cameras_.has(entity);
+    }
+    std::size_t cameraCount() const { return cameras_.size(); }
+    template <typename Fn>
+    void forEachCamera(Fn&& fn) const {
+        cameras_.forEach(std::forward<Fn>(fn));
+    }
+
     // Iterates over all (entity, transform) pairs.
     template <typename Fn>
     void forEachEntity(Fn&& fn) const {
@@ -142,6 +164,7 @@ public:
             if (manager_.isAlive(e)) {
                 transforms_.remove(e);
                 hierarchies_.remove(e);
+                cameras_.remove(e);
                 manager_.destroy(e);
             }
         }
@@ -218,6 +241,7 @@ private:
     EntityManager manager_;
     ComponentStorage<Transform> transforms_;
     ComponentStorage<Hierarchy> hierarchies_;
+    ComponentStorage<Camera> cameras_;
     std::unordered_map<std::string, Entity> tags_;
     std::unordered_map<std::string, Entity> names_;
     std::unordered_map<std::string, Prefab> prefabs_;

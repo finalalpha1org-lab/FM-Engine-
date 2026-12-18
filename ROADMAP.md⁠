@@ -48,7 +48,7 @@
   - [ ] **18f-ext2:** GPU bake path — thumbnail bake via WGSL (mirrors CPU bake; after 18g)
   - [ ] **18i:** Material binding contract — lock TextureSample bindings to a PipelineLayout/BindGroup layout (multi-material safety)
   - [ ] **26i:** Test isolation hardening — timing/state isolation for flaky integration tests
-  - [ ] **18j:** Camera system — Camera component in ECS, orbit/first-person controls, view-projection integration
+  - [x] **18j:** Camera system — Camera component in ECS, orbit/first-person controls, view-projection integration — done (`engine/ecs/Camera.h` Camera component with Transform/LookAt/Orbit view modes, projection()/view()/viewProjection(), eyePosition/forward/right/worldUp, control helpers setOrbit/orbitBy/orbitZoom/firstPersonTransform; Scene integration via cameras_ storage + addCamera/getCamera/hasCamera/forEachCamera with destroy/clear cleanup; `tests/camera_test.cpp` 8 tests)
   - [ ] **18k:** Skeletal animation & skinning — animation clips, bone/skin transforms, GPU skinning
   - [ ] **18l:** Instanced rendering — instanced draw data, instancing for repeated geometry (RHI drawInstanced)
   - [ ] **18m:** 2D / sprite rendering — orthographic 2D pipeline, sprite atlas
