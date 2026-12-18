@@ -113,6 +113,12 @@ target_link_libraries(culling_streaming_test PRIVATE FMEngineCore)
 add_executable(camera_test tests/camera_test.cpp)
 target_link_libraries(camera_test PRIVATE FMEngineCore)
 
+# Step 18l: Instanced rendering.
+add_executable(instanced_renderer_test tests/instanced_renderer_test.cpp
+               engine/rhi/null/NullBackend.cpp
+               engine/rhi/BackendFactory.cpp)
+target_link_libraries(instanced_renderer_test PRIVATE FMEngineCore)
+
 # Math helpers + noise library tests (Step 18f foundation).
 add_executable(noise_math_test tests/noise_math_test.cpp)
 
@@ -148,6 +154,8 @@ if(FM_ASAN)
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_compile_options(camera_test PRIVATE
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_compile_options(instanced_renderer_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(leak_stress_test PRIVATE -fsanitize=address,undefined)
     target_link_options(full_audit_test PRIVATE -fsanitize=address,undefined)
     target_link_options(native_test PRIVATE -fsanitize=address,undefined)
@@ -162,4 +170,5 @@ if(FM_ASAN)
     target_link_options(post_processing_test PRIVATE -fsanitize=address,undefined)
     target_link_options(culling_streaming_test PRIVATE -fsanitize=address,undefined)
     target_link_options(camera_test PRIVATE -fsanitize=address,undefined)
+    target_link_options(instanced_renderer_test PRIVATE -fsanitize=address,undefined)
 endif()

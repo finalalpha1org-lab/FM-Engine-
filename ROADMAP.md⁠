@@ -50,7 +50,7 @@
   - [ ] **26i:** Test isolation hardening — timing/state isolation for flaky integration tests
   - [x] **18j:** Camera system — Camera component in ECS, orbit/first-person controls, view-projection integration — done (`engine/ecs/Camera.h` Camera component with Transform/LookAt/Orbit view modes, projection()/view()/viewProjection(), eyePosition/forward/right/worldUp, control helpers setOrbit/orbitBy/orbitZoom/firstPersonTransform; Scene integration via cameras_ storage + addCamera/getCamera/hasCamera/forEachCamera with destroy/clear cleanup; `tests/camera_test.cpp` 8 tests)
   - [ ] **18k:** Skeletal animation & skinning — animation clips, bone/skin transforms, GPU skinning
-  - [ ] **18l:** Instanced rendering — instanced draw data, instancing for repeated geometry (RHI drawInstanced)
+  - [x] **18l:** Instanced rendering — instanced draw data, instancing for repeated geometry (RHI drawInstanced) — done (`engine/rendering/InstancedRenderer.h` InstanceData (world matrix + tint + world AABB), packInstanceBuffer (80B/instance GPU layout), InstancedDrawItem, InstancedRenderer with two-tier culling — quick group reject + per-instance frustum cull compacting survivors into a fresh instance buffer bound at vertex slot 1, instanced draw/drawIndexed with survivor count; `tests/instanced_renderer_test.cpp` 6 tests)
   - [ ] **18m:** 2D / sprite rendering — orthographic 2D pipeline, sprite atlas
   - [ ] **18n:** Terrain rendering — heightfield terrain + LOD
   - [ ] **18o:** Compute shaders — GPU compute pipeline over the RHI
