@@ -87,6 +87,12 @@ add_executable(material_inspector_test tests/material_inspector_test.cpp
                engine/rhi/BackendFactory.cpp)
 target_link_libraries(material_inspector_test PRIVATE FMEngineCore)
 
+# Step 18g: Node groups — reusable sub-graphs as single nodes.
+add_executable(flow_groups_test tests/flow_groups_test.cpp
+               engine/rhi/null/NullBackend.cpp
+               engine/rhi/BackendFactory.cpp)
+target_link_libraries(flow_groups_test PRIVATE FMEngineCore)
+
 # Math helpers + noise library tests (Step 18f foundation).
 add_executable(noise_math_test tests/noise_math_test.cpp)
 
@@ -112,6 +118,8 @@ if(FM_ASAN)
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_compile_options(material_inspector_test PRIVATE
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_compile_options(flow_groups_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(leak_stress_test PRIVATE -fsanitize=address,undefined)
     target_link_options(full_audit_test PRIVATE -fsanitize=address,undefined)
     target_link_options(native_test PRIVATE -fsanitize=address,undefined)
@@ -121,4 +129,5 @@ if(FM_ASAN)
     target_link_options(noise_math_test PRIVATE -fsanitize=address,undefined)
     target_link_options(material_graph_test PRIVATE -fsanitize=address,undefined)
     target_link_options(material_inspector_test PRIVATE -fsanitize=address,undefined)
+    target_link_options(flow_groups_test PRIVATE -fsanitize=address,undefined)
 endif()

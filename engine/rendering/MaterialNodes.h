@@ -160,12 +160,17 @@ inline std::string outVar(int nodeIdx, int pinIdx) {
 // UV entry point: exposes the shader uv coordinate.
 class UVInputNode : public MaterialNode {
 public:
+    // When a node group drives this node's output from a group uv
+    // input, suppressExecute prevents execute() from overwriting it.
+    bool suppressExecute = false;
+
     UVInputNode() {
         type = "MaterialUVInput";
         label = "UV Input";
         outputs.push_back({"uv", PinType::Vec2});
     }
     void execute(FlowContext&) override {
+        if (suppressExecute) return;
         outputs[0].vec2Value = {0.5f, 0.5f};
     }
     void emitWgsl(std::ostream& out, int nodeIdx,
@@ -631,6 +636,71 @@ inline PBRMaterial bakeMaterial(FlowGraph& graph) {
 //                           metallic: f32, roughness: f32, ao: f32 }
 //   fn materialEval(uv: vec2<f32>) -> MaterialOutput { ... }
 //
+// Emits the computation body of a material graph into `os`: the `let`
+// statements for every node's outputs, in topological order. Input pin
+// references come from `inVars` ((nodeIdx, pinIdx) -> variable name);
+// pins absent from the map fall back to their default literal.
+//
+// Returns the variable name of the PBRMaterialOutput result, or an
+// empty string if the graph has no output node or a cycle. The body is
+// emitted with global `o<node>_<pin>` names — callers that need
+// scoping (e.g. node groups) wrap this in their own function so the
+// names do not collide with the parent graph.
+inline std::string emitMaterialGraphBody(const FlowGraph& graph,
+                                         std::ostream& os,
+                                         const std::map<std::pair<int, int>,
+                                                        std::string>& inVars) {
+    // Topological order (Kahn).
+    std::vector<std::vector<int>> adj(graph.nodeCount());
+    std::vector<int> inDegree(graph.nodeCount(), 0);
+    for (const auto& w : graph.wires()) {
+        if (w.sourceNode >= 0 && w.targetNode >= 0 &&
+            w.sourceNode != w.targetNode) {
+            adj[w.sourceNode].push_back(w.targetNode);
+            ++inDegree[w.targetNode];
+        }
+    }
+    std::vector<int> queue;
+    for (int i = 0; i < graph.nodeCount(); ++i)
+        if (inDegree[i] == 0) queue.push_back(i);
+    std::vector<int> order;
+    for (std::size_t q = 0; q < queue.size(); ++q) {
+        int n = queue[q];
+        order.push_back(n);
+        for (int dep : adj[n]) {
+            if (--inDegree[dep] == 0) queue.push_back(dep);
+        }
+    }
+    if (order.size() != static_cast<std::size_t>(graph.nodeCount()))
+        return "";  // cycle
+
+    for (int idx : order) {
+        const FlowNode* n = graph.node(idx);
+        if (!n) continue;
+        auto* mat = dynamic_cast<const MaterialNode*>(n);
+        if (!mat) continue;
+        const MaterialNode::InputResolver resolve =
+            [&](int pinIdx) -> const std::string* {
+                auto it = inVars.find({idx, pinIdx});
+                return it == inVars.end() ? nullptr : &it->second;
+            };
+        mat->emitWgsl(os, idx, resolve);
+    }
+
+    // Find the material output node and return its variable name.
+    for (int i = 0; i < graph.nodeCount(); ++i) {
+        if (graph.node(i) && graph.node(i)->type == "PBRMaterialOutput")
+            return outVar(i, 0);
+    }
+    return "";
+}
+
+// Emits a WGSL module for a material graph:
+//
+//   struct MaterialOutput { albedo: vec4<f32>, normal: vec3<f32>,
+//                           metallic: f32, roughness: f32, ao: f32 }
+//   fn materialEval(uv: vec2<f32>) -> MaterialOutput { ... }
+//
 // The noise functions come from noise::wgslSource() (identical hashes
 // to the CPU library). TextureSample nodes declare texture/sampler
 // bindings; the runtime binds them by name.
@@ -685,16 +755,9 @@ inline std::string emitMaterialWGSL(const FlowGraph& graph) {
     }
 
     os << "fn materialEval(uv: vec2<f32>) -> MaterialOutput {\n";
-    if (order.size() != static_cast<std::size_t>(graph.nodeCount())) {
-        os << "    // ERROR: material graph contains a cycle\n";
-        os << "    return MaterialOutput(vec4<f32>(0.0), vec3<f32>(0.0, 0.0, 1.0), 0.0, 0.5, 1.0);\n";
-        os << "}\n";
-        return os.str();
-    }
 
-    // Map (nodeIdx, outputPinIdx) -> variable name, and (nodeIdx,
-    // inputPinIdx) -> the variable name of the connected output.
-    std::map<std::pair<int, int>, std::string> outVars;
+    // Map (nodeIdx, inputPinIdx) -> the variable name of the connected
+    // output, so the body emitter resolves input references.
     std::map<std::pair<int, int>, std::string> inVars;
     for (const auto& w : graph.wires()) {
         if (w.sourceNode < 0 || w.targetNode < 0) continue;
@@ -702,35 +765,12 @@ inline std::string emitMaterialWGSL(const FlowGraph& graph) {
             outVar(w.sourceNode, w.sourcePin);
     }
 
-    for (int idx : order) {
-        const FlowNode* n = graph.node(idx);
-        if (!n) continue;
-        auto* mat = dynamic_cast<const MaterialNode*>(n);
-        if (!mat) continue;
-
-        const MaterialNode::InputResolver resolve = [&](int pinIdx) -> const std::string* {
-            auto it = inVars.find({idx, pinIdx});
-            return it == inVars.end() ? nullptr : &it->second;
-        };
-        mat->emitWgsl(os, idx, resolve);
-
-        for (std::size_t p = 0; p < n->outputs.size(); ++p)
-            outVars[{idx, static_cast<int>(p)}] = outVar(idx, static_cast<int>(p));
-    }
-
-    // Find the material output node and return its struct.
-    int outIdx = -1;
-    for (int i = 0; i < graph.nodeCount(); ++i) {
-        if (graph.node(i) && graph.node(i)->type == "PBRMaterialOutput") {
-            outIdx = i;
-            break;
-        }
-    }
-    if (outIdx >= 0) {
-        os << "    return " << outVar(outIdx, 0) << ";\n";
-    } else {
-        os << "    // ERROR: no PBRMaterialOutput node in graph\n";
+    std::string outVarName = emitMaterialGraphBody(graph, os, inVars);
+    if (outVarName.empty()) {
+        os << "    // ERROR: no PBRMaterialOutput node (or cycle) in graph\n";
         os << "    return MaterialOutput(vec4<f32>(1.0), vec3<f32>(0.0, 0.0, 1.0), 0.0, 0.5, 1.0);\n";
+    } else {
+        os << "    return " << outVarName << ";\n";
     }
     os << "}\n";
     return os.str();
