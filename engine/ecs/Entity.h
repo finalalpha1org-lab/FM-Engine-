@@ -132,6 +132,14 @@ public:
 
     std::size_t size() const { return components_.size(); }
 
+    // Removes all components. The caller is responsible for destroying
+    // the associated entities first (e.g. via EntityManager::destroy).
+    void clear() {
+        components_.clear();
+        entities_.clear();
+        lookup_.clear();
+    }
+
     // Iterates over all (entity, component) pairs.
     template <typename Fn>
     void forEach(Fn&& fn) const {
