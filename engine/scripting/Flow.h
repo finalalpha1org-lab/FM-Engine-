@@ -27,9 +27,12 @@
 #pragma once
 
 #include <core/Math.h>
+#include <rhi/Material.h>
 #include <shared/Json.h>
 #include <scripting/Native.h>
 
+#include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <vector>
@@ -41,13 +44,15 @@ namespace fm {
 // ============================================================================
 // Pin types
 // ============================================================================
-enum class PinType { Float, Int, Vec3, Bool, String, None };
+enum class PinType { Float, Int, Vec2, Vec3, Vec4, Bool, String, None };
 
 inline const char* pinTypeName(PinType t) {
     switch (t) {
     case PinType::Float:  return "float";
     case PinType::Int:    return "int";
+    case PinType::Vec2:   return "vec2";
     case PinType::Vec3:   return "vec3";
+    case PinType::Vec4:   return "vec4";
     case PinType::Bool:   return "bool";
     case PinType::String: return "string";
     case PinType::None:   return "none";
@@ -66,7 +71,9 @@ struct FlowPin {
     // inputs that are unconnected — which hold a default).
     float floatValue = 0.0f;
     int intValue = 0;
+    Vec2 vec2Value{0, 0};
     Vec3 vec3Value{0, 0, 0};
+    Vec4 vec4Value{0, 0, 0, 1};
     bool boolValue = false;
     std::string stringValue;
 
@@ -80,6 +87,11 @@ class FlowNode {
 public:
     std::string type;        // "Create Object", "Set Position", "Play Sound"...
     std::string label;       // display name
+
+    // Node-specific parameters (serialized with the node). Material nodes
+    // store their seed/octaves/texture/etc. here; the visual editor edits
+    // these. Built-in Flow nodes leave this empty.
+    JsonValue params;
 
     std::vector<FlowPin> inputs;
     std::vector<FlowPin> outputs;
@@ -217,6 +229,10 @@ public:
 
     // Array storage: name -> vector of floats.
     std::unordered_map<std::string, std::vector<float>> arrays;
+
+    // Material graph output: written by PBRMaterialOutputNode during
+    // execution. Reset by the caller before each evaluation.
+    PBRMaterial material;
 };
 
 // ============================================================================
@@ -239,6 +255,28 @@ private:
     // or empty if a cycle exists.
     std::vector<int> topologicalSort(const FlowGraph& graph);
 };
+
+// ============================================================================
+// Node type registry
+// ============================================================================
+// Subsystems (material nodes, node groups, custom nodes) register their
+// node types here so FlowGraph::deserialize can reconstruct them. This is
+// the extension point for user-defined nodes (Step 18h).
+using FlowNodeFactory = std::function<std::unique_ptr<FlowNode>()>;
+
+inline std::map<std::string, FlowNodeFactory>& flowNodeRegistry() {
+    static std::map<std::string, FlowNodeFactory> registry;
+    return registry;
+}
+
+inline void registerFlowNodeType(const std::string& type, FlowNodeFactory factory) {
+    flowNodeRegistry()[type] = std::move(factory);
+}
+
+// Creates a node of the given type: built-in Flow nodes first, then the
+// registry. Returns nullptr for unknown types. Defined after the built-in
+// node implementations (see below).
+std::unique_ptr<FlowNode> createFlowNode(const std::string& type);
 
 // ============================================================================
 // Built-in node implementations
@@ -1004,6 +1042,59 @@ public:
     }
 };
 
+// Creates a node of the given type: built-in Flow nodes first, then the
+// registry. Returns nullptr for unknown types.
+inline std::unique_ptr<FlowNode> createFlowNode(const std::string& type) {
+    if (type == "SetPosition")       return std::make_unique<SetPositionNode>();
+    if (type == "SetVelocity")      return std::make_unique<SetVelocityNode>();
+    if (type == "CreateObject")     return std::make_unique<CreateObjectNode>();
+    if (type == "Add")              return std::make_unique<AddNode>();
+    if (type == "Multiply")         return std::make_unique<MultiplyNode>();
+    if (type == "If")               return std::make_unique<IfNode>();
+    if (type == "AddVector")        return std::make_unique<AddVectorNode>();
+    if (type == "SubtractVector")   return std::make_unique<SubtractVectorNode>();
+    if (type == "MultiplyVector")   return std::make_unique<MultiplyVectorNode>();
+    if (type == "LengthVector")     return std::make_unique<LengthVectorNode>();
+    if (type == "Branch")           return std::make_unique<BranchNode>();
+    if (type == "Gate")             return std::make_unique<GateNode>();
+    if (type == "SetVariable")      return std::make_unique<SetVariableNode>();
+    if (type == "GetVariable")      return std::make_unique<GetVariableNode>();
+    if (type == "SetBool")          return std::make_unique<SetBoolNode>();
+    if (type == "GetBool")          return std::make_unique<GetBoolNode>();
+    if (type == "SetString")        return std::make_unique<SetStringNode>();
+    if (type == "GetString")        return std::make_unique<GetStringNode>();
+    if (type == "SetVec3")          return std::make_unique<SetVec3Node>();
+    if (type == "GetVec3")          return std::make_unique<GetVec3Node>();
+    if (type == "Compare")          return std::make_unique<CompareNode>();
+    if (type == "And")              return std::make_unique<AndNode>();
+    if (type == "Or")               return std::make_unique<OrNode>();
+    if (type == "Not")              return std::make_unique<NotNode>();
+    if (type == "Sequence")         return std::make_unique<SequenceNode>();
+    if (type == "DoOnce")           return std::make_unique<DoOnceNode>();
+    if (type == "FlipFlop")         return std::make_unique<FlipFlopNode>();
+    if (type == "Loop")             return std::make_unique<LoopNode>();
+    if (type == "Delay")            return std::make_unique<DelayNode>();
+    if (type == "Print")            return std::make_unique<PrintNode>();
+    if (type == "CreateArray")      return std::make_unique<CreateArrayNode>();
+    if (type == "PushArray")        return std::make_unique<PushArrayNode>();
+    if (type == "GetArray")         return std::make_unique<GetArrayNode>();
+    if (type == "SetArray")         return std::make_unique<SetArrayNode>();
+    if (type == "ArrayLength")      return std::make_unique<ArrayLengthNode>();
+    if (type == "ToInt")            return std::make_unique<ToIntNode>();
+    if (type == "ToFloat")          return std::make_unique<ToFloatNode>();
+    if (type == "ToBool")           return std::make_unique<ToBoolNode>();
+    if (type == "ToBoolInt")        return std::make_unique<ToBoolIntNode>();
+    if (type == "ToString")         return std::make_unique<ToStringNode>();
+    if (type == "ToIntBool")       return std::make_unique<ToIntBoolNode>();
+    if (type == "ToFloatBool")     return std::make_unique<ToFloatBoolNode>();
+
+    auto it = flowNodeRegistry().find(type);
+    if (it != flowNodeRegistry().end())
+        return it->second();
+
+    return nullptr;
+}
+
 // ============================================================================
 // Implementation
 // ============================================================================
@@ -1105,7 +1196,9 @@ inline bool FlowExecutor::execute(FlowGraph& graph, FlowContext& ctx) {
                 if (out && in && out->type == in->type) {
                     in->floatValue = out->floatValue;
                     in->intValue = out->intValue;
+                    in->vec2Value = out->vec2Value;
                     in->vec3Value = out->vec3Value;
+                    in->vec4Value = out->vec4Value;
                     in->boolValue = out->boolValue;
                     in->stringValue = out->stringValue;
                 }
@@ -1144,12 +1237,15 @@ inline std::string FlowGraph::serialize() const {
                 {"type", JsonValue::makeString(pinTypeName(pin.type))},
             }));
         }
-        nodeArr.push_back(JsonValue::makeObject({
+        std::vector<std::pair<std::string, JsonValue>> nodePairs = {
             {"type", JsonValue::makeString(node->type)},
             {"label", JsonValue::makeString(node->label)},
             {"inputs", JsonValue::makeArray(std::move(inArr))},
             {"outputs", JsonValue::makeArray(std::move(outArr))},
-        }));
+        };
+        if (node->params.type() != JsonValue::Type::Null)
+            nodePairs.emplace_back("params", node->params);
+        nodeArr.push_back(JsonValue::makeObject(std::move(nodePairs)));
     }
 
     // Build wires array
@@ -1189,49 +1285,8 @@ inline bool FlowGraph::deserialize(const std::string& jsonText) {
 
         std::unique_ptr<FlowNode> node;
         std::string t = type->asString();
-        if (t == "SetPosition")       node = std::make_unique<SetPositionNode>();
-        else if (t == "SetVelocity")  node = std::make_unique<SetVelocityNode>();
-        else if (t == "CreateObject") node = std::make_unique<CreateObjectNode>();
-        else if (t == "Add")          node = std::make_unique<AddNode>();
-        else if (t == "Multiply")     node = std::make_unique<MultiplyNode>();
-        else if (t == "If")          node = std::make_unique<IfNode>();
-        else if (t == "AddVector")       node = std::make_unique<AddVectorNode>();
-        else if (t == "SubtractVector")  node = std::make_unique<SubtractVectorNode>();
-        else if (t == "MultiplyVector")  node = std::make_unique<MultiplyVectorNode>();
-        else if (t == "LengthVector")    node = std::make_unique<LengthVectorNode>();
-        else if (t == "Branch")          node = std::make_unique<BranchNode>();
-        else if (t == "Gate")           node = std::make_unique<GateNode>();
-        else if (t == "SetVariable")     node = std::make_unique<SetVariableNode>();
-        else if (t == "GetVariable")     node = std::make_unique<GetVariableNode>();
-        else if (t == "SetBool")         node = std::make_unique<SetBoolNode>();
-        else if (t == "GetBool")         node = std::make_unique<GetBoolNode>();
-        else if (t == "SetString")       node = std::make_unique<SetStringNode>();
-        else if (t == "GetString")       node = std::make_unique<GetStringNode>();
-        else if (t == "SetVec3")         node = std::make_unique<SetVec3Node>();
-        else if (t == "GetVec3")         node = std::make_unique<GetVec3Node>();
-        else if (t == "Compare")         node = std::make_unique<CompareNode>();
-        else if (t == "And")             node = std::make_unique<AndNode>();
-        else if (t == "Or")              node = std::make_unique<OrNode>();
-        else if (t == "Not")             node = std::make_unique<NotNode>();
-        else if (t == "Sequence")        node = std::make_unique<SequenceNode>();
-        else if (t == "DoOnce")          node = std::make_unique<DoOnceNode>();
-        else if (t == "FlipFlop")        node = std::make_unique<FlipFlopNode>();
-        else if (t == "Loop")            node = std::make_unique<LoopNode>();
-        else if (t == "Delay")           node = std::make_unique<DelayNode>();
-        else if (t == "Print")           node = std::make_unique<PrintNode>();
-        else if (t == "CreateArray")     node = std::make_unique<CreateArrayNode>();
-        else if (t == "PushArray")       node = std::make_unique<PushArrayNode>();
-        else if (t == "GetArray")        node = std::make_unique<GetArrayNode>();
-        else if (t == "SetArray")        node = std::make_unique<SetArrayNode>();
-        else if (t == "ArrayLength")     node = std::make_unique<ArrayLengthNode>();
-        else if (t == "ToInt")           node = std::make_unique<ToIntNode>();
-        else if (t == "ToFloat")         node = std::make_unique<ToFloatNode>();
-        else if (t == "ToBool")          node = std::make_unique<ToBoolNode>();
-        else if (t == "ToBoolInt")       node = std::make_unique<ToBoolIntNode>();
-        else if (t == "ToString")        node = std::make_unique<ToStringNode>();
-        else if (t == "ToIntBool")       node = std::make_unique<ToIntBoolNode>();
-        else if (t == "ToFloatBool")     node = std::make_unique<ToFloatBoolNode>();
-        else {
+        node = createFlowNode(t);
+        if (!node) {
             auto fallback = std::make_unique<NullNode>();
             fallback->type = t;
             fallback->label = t;
@@ -1252,12 +1307,15 @@ inline bool FlowGraph::deserialize(const std::string& jsonText) {
                     else if (ts == "vec3") p.type = PinType::Vec3;
                     else if (ts == "bool") p.type = PinType::Bool;
                     else if (ts == "string") p.type = PinType::String;
+                    else if (ts == "vec2") p.type = PinType::Vec2;
+                    else if (ts == "vec4") p.type = PinType::Vec4;
                 }
                 pins.push_back(p);
             }
         };
         restorePins(nj.find("inputs"), node->inputs);
         restorePins(nj.find("outputs"), node->outputs);
+        if (auto* p = nj.find("params")) node->params = *p;
         addNode(std::move(node));
     }
 
