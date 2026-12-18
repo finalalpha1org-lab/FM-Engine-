@@ -39,7 +39,7 @@
   - [ ] **18e:** Asset streaming (chunk loading, async pipelines)
   - [x] **18f:** Material Maker core — material node library (TextureSample, Noise2D/fBm/Voronoi, Math/Mix/Blend, Swizzle/Clamp, PBRMaterialOutput) + graph evaluation (CPU bake + WGSL emission) + editor inspector wiring (params, seed/octave, AssetManager/Material export). *Done: slice 1 nodes+bake+WGSL (acfb241), slice 2 MaterialInspector+AssetManager export (9298a50).*
   - [x] **18g:** Node groups — reusable sub-graphs exposed as single nodes (material + scripting). *Done (8d1ecf9): FlowNodeGroup registry, GroupNode execute + WGSL inlining, material + generic groups.*
-  - [ ] **18h:** Custom nodes — user-defined blank/script nodes via the scripting VM
+  - [x] **18h:** Custom nodes — user-defined blank/script nodes via the scripting VM. *Done (96c37ba): ScriptNode with runtime expression evaluator, pin marshaling, dual CPU/WGSL evaluation, registry + serialization.*
   - [ ] **18f-ext:** Material node extensions — ColorCurve, NormalFromHeight, DetailOcclusion nodes (post 18g/18h)
   - [ ] **18f-ext2:** GPU bake path — thumbnail bake via WGSL (mirrors CPU bake; after 18g)
   - [ ] **18i:** Material binding contract — lock TextureSample bindings to a PipelineLayout/BindGroup layout (multi-material safety)
