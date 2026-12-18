@@ -31,7 +31,12 @@
 - [ ] **Step 15:** Choose and integrate first graphics backend (e.g., **WebGPU** for Web/cross-platform preview or **Vulkan** for Native PC).
 - [ ] **Step 16:** Render a clear screen, camera matrices, and a basic 3D mesh/triangle through the `RHI`.
 - [ ] **Step 17:** Add material/shader system, directional/point lighting, and shadow mapping foundation.
-- [ ] **Step 18:** Plan AAA rendering features incrementally (PBR materials, post-processing, culling/LOD, asset streaming).
+- [ ] **Step 18:** AAA rendering features incrementally (PBR materials, post-processing, culling/LOD, asset streaming).
+  - [x] **18a:** Rendering infrastructure — multi-backend (WebGPU/Vulkan/OpenGL/Null), mesh/texture upload, asset manager
+  - [ ] **18b:** PBR materials (albedo, metallic/roughness, normal maps) + G-buffer
+  - [ ] **18c:** Post-processing (bloom, SSAO, tone mapping)
+  - [ ] **18d:** Frustum culling + LOD system
+  - [ ] **18e:** Asset streaming (chunk loading, async pipelines)
 
 ## Phase 5: Physics, Audio, Scripting & Editor
 - [ ] **Step 19:** Integrate or build `Physics` step (`RigidBody`, `Collider`, broad/narrow collision) in `engine/physics`.
@@ -42,3 +47,22 @@
 ## Phase 6: Production Hardening & AAAA Scaling
 - [ ] **Step 23:** Multi-threading / Job system for ECS, rendering command recording, and asset loading.
 - [ ] **Step 24:** Profiling, memory/GPU budget tracking, packaging/cook pipeline, and release builds.
+
+
+## Phase 7: Asset & Content Pipeline (Steps 25–26)
+- [x] **Step 25a:** FM Studio Phase 3 — Runtime Debugging Tools
+- [x] **Step 25b:** FM Studio Phase 3 — Live Physics/Memory/Audio Debugging
+- [x] **Step 25c-i:** Physics correctness safe fixes
+- [x] **Step 25c-ii:** IPhysicsWorld interface + CustomPhysicsWorld wrapper
+- [x] **Step 25d-i:** Core/Scene/Math API polish
+- [x] **Step 25e:** Physics Stability / Solver Tuning
+- [x] **Step 25d-ii:** Scene/Logger/FileSystem API polish
+- [x] **Step 25f:** Physics Hardening II (CCD tuning, joint solver, stacking)
+- [x] **Step 26a:** Mesh + Texture Loading (OBJ/BMP parsers, Vertex/Texture data models)
+- [x] **Step 26b:** RHI Mesh Upload (VertexFormat, packMesh, uploadMesh, drawIndexed)
+- [x] **Step 26c:** RHI Texture Upload (RHITexture, RHISampler, uploadTexture, format mapping)
+- [x] **Step 26d:** Vulkan Backend + Backend Switching System (BackendType, createBackend)
+- [x] **Step 26e:** OpenGL Backend (VBO/IBO, GL textures, VAO, shader programs)
+- [x] **Step 26f:** Asset Manager with RHI Integration (MeshAsset, TextureAsset, lifecycle)
+- [ ] **Step 26g:** PNG/GLTF loading (requires zlib for PNG, glTF binary parser)
+- [ ] **Step 26h:** Asset Browser UI (drag-drop, preview, import pipeline)
