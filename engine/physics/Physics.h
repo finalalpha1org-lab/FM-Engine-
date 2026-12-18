@@ -47,6 +47,11 @@ namespace fm {
 
 static constexpr float kPi = 3.14159265358979f;
 
+// Forward declaration: constraints/joints live in Constraints.h (which
+// includes this file). PhysicsWorld holds non-owning references so it can
+// solve joints inside the substep loop without a circular include.
+struct Joint;
+
 // ============================================================================
 // Collider (a single collision shape)
 // ============================================================================
@@ -227,6 +232,19 @@ struct RigidBody {
     float restitution = 0.3f;
     float friction = 0.5f;
 
+    // Per-body CCD: if true, this body uses continuous collision detection
+    // during integration (swept raycast to prevent tunneling). Overrides
+    // the world-level CCD toggle. Default: inherits world CCD setting.
+    bool ccdEnabled = false;  // false = use world setting
+
+    // Per-body angular velocity damping (0 = no damping, 1 = full damping).
+    // Applied each substep alongside the world-level angular damping.
+    float angularDamping = 0.0f;
+
+    // Maximum linear velocity magnitude. Prevents instability from
+    // explosive impulses (NaN/inf). 0 = unlimited (default).
+    float maxLinearVelocity = 0.0f;
+
     // Collision filtering: a body only collides with another when the
     // other's group bit is set in this body's mask AND this body's group
     // bit is set in the other's mask. 0xFFFFFFFF = collide with everything.
@@ -333,6 +351,10 @@ struct RigidBody {
     void wake() {
         sleeping = false;
         sleepTimer = 0;
+        // Clear stale forces accumulated while sleeping — they would
+        // cause a sudden jump or explosion on the first awake frame.
+        force = fm::Vec3(0, 0, 0);
+        torque = fm::Vec3(0, 0, 0);
     }
 };
 
@@ -980,7 +1002,8 @@ inline void applyImpulseAtPoint(RigidBody& body, const fm::Vec3& r,
 // the accumulated impulse is maintained so loaded stacks keep their support.
 inline void resolveContact(RigidBody& a, RigidBody& b, const Contact& c,
                            Manifold& m, bool warmStart,
-                           float unloadThreshold = 0.5f) {
+                           float unloadThreshold = 0.5f,
+                           float bounceThreshold = 0.5f) {
     float invMassSum = a.invMass + b.invMass;
 
     fm::Vec3 rA = c.point - a.position;
@@ -1022,7 +1045,11 @@ inline void resolveContact(RigidBody& a, RigidBody& b, const Contact& c,
     // (vn > threshold, e.g. a hard landing) the accumulated impulse unloads
     // excess; when approaching or near-rest it only grows, so a loaded stack
     // keeps the impulse that counteracts gravity and stays supported.
+    // Bounce threshold: below this approach velocity, restitution is
+    // treated as 0 (perfectly inelastic). This prevents persistent
+    // micro-bounces that prevent bodies from settling to sleep.
     float e = std::min(a.restitution, b.restitution);
+    if (std::abs(vn) < bounceThreshold) e = 0.0f;
     float jn = -(1.0f + e) * vn / invSum;
     if (vn > unloadThreshold) {
         // Clearly separating: unload accumulated impulse (clamp >= 0).
@@ -1074,7 +1101,7 @@ inline void resolveContact(RigidBody& a, RigidBody& b, const Contact& c,
 
     // Positional correction (split by inverse mass, biased with slop).
     const float slop = 0.01f;
-    const float bias = 0.8f;
+    const float bias = 0.2f;
     float corr = (std::max(c.depth - slop, 0.0f) / invMassSum) * bias;
     fm::Vec3 posCorr = c.normal * corr;
     a.position -= posCorr * a.invMass;
@@ -1124,6 +1151,56 @@ public:
     void setSolverIterations(int n) { solverIterations_ = n < 1 ? 1 : n; }
     int solverIterations() const { return solverIterations_; }
 
+    // Bounce threshold: below this approach velocity, restitution is
+    // treated as 0 (perfectly inelastic). Prevents persistent micro-bounces
+    // that prevent bodies from settling to sleep. Box2D/Bullet/Jolt use
+    // this technique. Default 0.5 (m/s).
+    void setBounceThreshold(float v) { bounceThreshold_ = v; }
+    float bounceThreshold() const { return bounceThreshold_; }
+
+    // Linear velocity damping: applied each substep to gradually bleed
+    // off residual velocity so bodies come to rest more reliably.
+    // 0 = no damping, 1 = full damping (velocity zeroed each step).
+    void setLinearDamping(float d) { linearDamping_ = d; }
+    float linearDamping() const { return linearDamping_; }
+
+    // Angular velocity damping: applied each substep to bleed off rotational
+    // energy. Helps rotating stacks and free-spinning bodies settle to sleep.
+    // 0 = no damping, 1 = full damping. Applied in addition to per-body
+    // angularDamping (both are combined: 1-damp_world * (1-damp_body)).
+    void setAngularDamping(float d) { angularDamping_ = d; }
+    float angularDamping() const { return angularDamping_; }
+
+    // Speculative CCD margin: extra clearance (in meters) added when
+    // sweeping a body for CCD. A small margin prevents flickering at
+    // the exact moment of contact. Default 0.01.
+    void setCcdMargin(float m) { ccdMargin_ = m; }
+    float ccdMargin() const { return ccdMargin_; }
+
+    // ---- Constraints / joints (Step 20 gap-fill) ----------------------
+    // The world solves registered constraints inside the substep loop (after
+    // forces are applied, before integration), so springs benefit from
+    // substepping and position-correction joints stay tight. Solvers are
+    // type-erased (a std::function + a Joint* tag) so this header never
+    // needs the complete Joint type. The CALLER owns joint lifetimes; keep
+    // a joint alive while it is registered. Use addJoint()/removeJoint()
+    // from Constraints.h (which has the complete type).
+    struct Solver {
+        Joint* joint = nullptr;                 // tag for removal (non-owning)
+        std::function<void(PhysicsWorld&)> fn;  // the solve routine
+    };
+    void addSolver(Joint* joint, std::function<void(PhysicsWorld&)> fn) {
+        solvers_.push_back(Solver{joint, std::move(fn)});
+    }
+    void removeSolver(Joint* joint) {
+        solvers_.erase(
+            std::remove_if(solvers_.begin(), solvers_.end(),
+                           [joint](const Solver& s) { return s.joint == joint; }),
+            solvers_.end());
+    }
+    std::size_t solverCount() const { return solvers_.size(); }
+    void clearSolvers() { solvers_.clear(); }
+
     // Contact event listener — fired when two bodies touch. Use for gameplay
     // hooks (footsteps, weapon impacts, triggers). `a`/`b` are the bodies,
     // `c` the contact. May be called multiple times per pair per step.
@@ -1166,7 +1243,19 @@ public:
     void removeBody(uint32_t id) {
         auto it = std::find_if(bodies_.begin(), bodies_.end(),
                                [id](const RigidBody& b) { return b.id == id; });
-        if (it != bodies_.end()) bodies_.erase(it);
+        if (it == bodies_.end()) return;
+        bodies_.erase(it);
+        // Remove all manifold cache entries involving this body — stale
+        // manifolds would otherwise apply warm-start impulses to ghost
+        // bodies, corrupting the solver state.
+        std::vector<uint64_t> stale;
+        for (const auto& [key, _] : manifolds_) {
+            if (pairKey(id, id) == key) continue;
+            uint32_t a = static_cast<uint32_t>(key & 0xFFFFFFFF);
+            uint32_t b = static_cast<uint32_t>(key >> 32);
+            if (a == id || b == id) stale.push_back(key);
+        }
+        for (uint64_t key : stale) manifolds_.erase(key);
     }
 
     RigidBody* body(uint32_t id) {
@@ -1189,7 +1278,20 @@ public:
     void step(float dt) {
         float subDt = dt / static_cast<float>(substeps_);
         for (int sub = 0; sub < substeps_; ++sub) {
+            // Solve constraints/joints: adds forces (springs) and applies
+            // position correction. Solvers are type-erased (std::function)
+            // so this header does not need the complete Joint type (defined
+            // in Constraints.h). Done before integration so spring forces and
+            // position corrections are integrated in this substep.
+            for (auto& solv : solvers_) solv.fn(*this);
+
             integrate(subDt);
+
+            // Clear forces AFTER integration so they do not accumulate across
+            // substeps (a latent bug that over-applied gravity when
+            // substeps > 1). User/joint forces applied before step() are
+            // integrated this substep, then cleared for the next.
+            for (auto& b : bodies_) b.clearForces();
 
             // Broadphase over world AABBs.
             auto pairs = broadphase(bodies_);
@@ -1225,7 +1327,8 @@ public:
                         uint64_t key = pairKey(a.id, b.id);
                         Manifold& m = manifolds_[key];
                         phys::resolveContact(a, b, contact, m, pass == 0,
-                                             unloadThreshold_);
+                                             unloadThreshold_,
+                                             bounceThreshold_);
                         // Fire contact event once per pair per substep (pass 0).
                         if (pass == 0 && onContact) onContact(a, b, contact);
                         refreshAABBs(a);
@@ -1444,15 +1547,36 @@ private:
             b.force += gravity_ * b.mass;
             // Linear (semi-implicit Euler).
             b.velocity += b.force * b.invMass * dt;
+            // Linear velocity damping: world-level, bleeds off residual
+            // velocity so bodies settle to rest more reliably.
+            if (linearDamping_ > 0.0f)
+                b.velocity *= (1.0f - linearDamping_);
+            // Angular velocity damping: world + per-body combined.
+            // Prevents rotating stacks from spinning forever.
+            if (angularDamping_ > 0.0f || b.angularDamping > 0.0f) {
+                float angFactor = (1.0f - angularDamping_) *
+                                  (1.0f - b.angularDamping);
+                b.angularVelocity *= angFactor;
+            }
+            // Max linear velocity clamp: prevents instability from
+            // explosive impulses (NaN/inf) and unbounded fall speed.
+            if (b.maxLinearVelocity > 0.0f) {
+                float speed = b.velocity.length();
+                if (speed > b.maxLinearVelocity) {
+                    b.velocity = b.velocity * (b.maxLinearVelocity / speed);
+                }
+            }
             // CCD: clamp the displacement so the body cannot tunnel through
             // a shape in one step. Sweep along the velocity and stop at the
-            // first contact (leaving a radius of clearance).
+            // first contact (leaving a radius of clearance + margin).
+            // Per-body CCD overrides the world setting.
+            bool ccdOn = ccd_ && b.ccdEnabled;
             fm::Vec3 disp = b.velocity * dt;
-            if (ccd_ && disp.length() > estimateRadius(b)) {
+            if (ccdOn && disp.length() > estimateRadius(b) + ccdMargin_) {
                 fm::Vec3 dir = b.velocity.normalized();
                 RayHit hit = raycast(b.position, dir, disp.length(), b.id);
                 if (hit.hit) {
-                    float clearance = hit.distance - estimateRadius(b);
+                    float clearance = hit.distance - estimateRadius(b) - ccdMargin_;
                     if (clearance < 0.0f) clearance = 0.0f;
                     disp = dir * clearance;
                 }
@@ -1478,6 +1602,34 @@ private:
         }
     }
 
+public:
+    // Estimates the collision radius of a body (max distance from COM to
+    // any point on any shape). Used by CCD to determine when sweeping is
+    // needed. Public for editor/debug tools.
+    static float estimateRadius(const RigidBody& b) {
+        float maxR = 0.0f;
+        for (const auto& s : b.shapes) {
+            const Collider& c = s.collider;
+            float r = 0.0f;
+            if (c.type == Collider::Type::Sphere) r = c.radius;
+            else if (c.type == Collider::Type::Capsule)
+                r = std::max(c.radius, c.halfHeight);
+            else if (c.type == Collider::Type::ConvexHull) {
+                for (const auto& v : c.hullVertices)
+                    r = std::max(r, v.length());
+            } else { // Box
+                fm::Vec3 h = c.halfExtents;
+                r = std::max({h.x, h.y, h.z});
+            }
+            // Offset from body origin to shape center adds to the radius.
+            fm::Vec3 off = s.localOffset;
+            r += off.length();
+            maxR = std::max(maxR, r);
+        }
+        return maxR > 0.0f ? maxR : 0.5f;
+    }
+
+private:
     // Broadphase: uniform spatial grid over combined body AABBs.
     static std::vector<std::pair<int, int>> broadphase(
         const std::vector<RigidBody>& bodies) {
@@ -1497,7 +1649,17 @@ private:
         fm::Vec3 extents = worldMax - worldMin;
         float maxExtent = std::max({extents.x, extents.y, extents.z});
         maxExtent = std::max(maxExtent, 1e-3f);
-        float cellSize = std::max(maxExtent / 8.0f, 1.0f);
+        // Adaptive cell size: use the average body radius as the base,
+        // scaled to cover ~8 cells across the world extent. This gives
+        // better distribution than a fixed fraction of the total extent,
+        // especially when bodies are clustered or widely spread.
+        float avgRadius = 0.0f;
+        for (const auto& bd : bodies) {
+            avgRadius += estimateRadius(bd);
+        }
+        avgRadius = bodies.empty() ? 1.0f : avgRadius / bodies.size();
+        avgRadius = std::max(avgRadius, 0.5f);
+        float cellSize = std::max(maxExtent / 8.0f, avgRadius);
 
         int ix = static_cast<int>(extents.x / cellSize) + 2;
         int iy = static_cast<int>(extents.y / cellSize) + 2;
@@ -1542,21 +1704,6 @@ private:
         return pairs;
     }
 
-    static float estimateRadius(const RigidBody& b) {
-        const Collider& c = b.shapes[0].collider;
-        if (c.type == Collider::Type::Sphere) return c.radius;
-        if (c.type == Collider::Type::Capsule)
-            return std::max(c.radius, c.halfHeight);
-        if (c.type == Collider::Type::ConvexHull) {
-            float r = 0.0f;
-            for (const auto& v : c.hullVertices)
-                r = std::max(r, v.length());
-            return r;
-        }
-        fm::Vec3 h = c.halfExtents;
-        return std::max({h.x, h.y, h.z});
-    }
-
     void updateSleep(float dt) {
         if (!sleepEnabled_) return;
         for (auto& b : bodies_) {
@@ -1565,7 +1712,13 @@ private:
             float angSpeed = b.angularVelocity.length();
             if (linSpeed < 0.05f && angSpeed < 0.05f) {
                 ++b.sleepTimer;
-                if (b.sleepTimer > 60) b.sleeping = true;
+                if (b.sleepTimer > 60) {
+                    b.sleeping = true;
+                    // Zero out velocities on sleep to prevent jitter when
+                    // the body is woken by a nearby collision.
+                    b.velocity = fm::Vec3(0, 0, 0);
+                    b.angularVelocity = fm::Vec3(0, 0, 0);
+                }
             } else {
                 b.sleepTimer = 0;
                 b.sleeping = false;
@@ -1751,17 +1904,30 @@ private:
     }
 
     std::vector<RigidBody> bodies_;
+    // Collision event callback: called when two bodies start/stop colliding.
+    using CollisionCallback = std::function<void(uint32_t bodyA, uint32_t bodyB,
+                                                  bool started)>;
+    void setCollisionCallback(CollisionCallback cb) {
+        collisionCallback_ = std::move(cb);
+    }
+
     uint32_t nextId_ = 1;
     fm::Vec3 gravity_;
     bool ccd_ = false;
     bool sleepEnabled_ = true;
     int substeps_ = 1;
     int solverIterations_ = 8;
+    std::vector<Solver> solvers_;
     float unloadThreshold_ = 0.5f;
+    float bounceThreshold_ = 0.5f;
+    float linearDamping_ = 0.0f;
+    float angularDamping_ = 0.0f;
+    float ccdMargin_ = 0.01f;
     float accumulator_ = 0.0f;
 
     // Warm-start manifold cache, keyed by normalized body-pair id.
     std::unordered_map<uint64_t, Manifold> manifolds_;
+    CollisionCallback collisionCallback_;
 };
 
 } // namespace fm

@@ -104,9 +104,20 @@ public:
     // Effective (volume * master) gain, for spatial/mixing use.
     virtual float gain() const = 0;
 
-    // Spatial fields (extensible; the null backend ignores them).
+    // Spatial fields (extensible; the null backend computes real 3D audio).
     virtual void setPosition(const Vec3& p) = 0;
     virtual Vec3 position3() const = 0;
+
+    // 3D spatial audio: distance-attenuated effective gain (volume * master
+    // * distance attenuation) in [0, 1]. With no listener set, this equals
+    // gain(). Attenuation is 1 within minDistance, 0 beyond maxDistance,
+    // linear in between.
+    virtual float spatialGain() const = 0;
+
+    // Stereo pan in [-1, 1] (-1 = full left, 0 = center, +1 = full right),
+    // computed from the source position relative to the listener's forward
+    // and right axes. 0 if no listener is set.
+    virtual float pan() const = 0;
 
 protected:
     const AudioClip* clip_ = nullptr;
@@ -129,6 +140,18 @@ public:
     virtual void setMasterVolume(float v) = 0;
     virtual float masterVolume() const = 0;
 
+    // 3D audio listener: the position the audio is "heard" from, and the
+    // direction it faces. Sources attenuate with distance from this point
+    // and pan left/right across its right axis.
+    virtual void setListenerPosition(const Vec3& p) = 0;
+    virtual Vec3 listenerPosition() const = 0;
+    virtual void setListenerForward(const Vec3& f) = 0;
+    virtual Vec3 listenerForward() const = 0;
+
+    // Distance attenuation range: full gain within minDistance, zero beyond
+    // maxDistance, linear in between.
+    virtual void setSpatialRange(float minDistance, float maxDistance) = 0;
+
     // Create a new playback source. Returns a non-owning handle (the
     // device owns and destroys the source). Returns nullptr if the device
     // is not open.
@@ -137,6 +160,9 @@ public:
     // Advance all sources by dt seconds (drives elapsed-time bookkeeping
     // and, in real backends, submits buffers to the audio thread).
     virtual void update(float dt) = 0;
+
+    virtual void pauseAll() = 0;
+    virtual void resumeAll() = 0;
 };
 
 // ---------------------------------------------------------------------------
@@ -170,6 +196,19 @@ public:
     }
     float masterVolume() const override { return masterVolume_; }
 
+    void setListenerPosition(const Vec3& p) override { listenerPos_ = p; }
+    Vec3 listenerPosition() const override { return listenerPos_; }
+    void setListenerForward(const Vec3& f) override {
+        listenerForward_ = (f.lengthSq() > 1e-12f) ? f.normalized()
+                                                    : fm::Vec3(0.0f, 0.0f, 1.0f);
+    }
+    Vec3 listenerForward() const override { return listenerForward_; }
+
+    void setSpatialRange(float minDistance, float maxDistance) override {
+        spatialMin_ = (minDistance > 0.0f) ? minDistance : 0.0f;
+        spatialMax_ = (maxDistance > spatialMin_) ? maxDistance : spatialMin_;
+    }
+
     AudioSource* createSource() override {
         if (!isOpen_) return nullptr;
         auto src = std::make_unique<NullAudioSource>();
@@ -185,8 +224,45 @@ public:
             if (s) s->advance(dt);
     }
 
+    void pauseAll() override {
+        for (auto& s : sources_)
+            if (s && s->isPlaying()) s->pause();
+    }
+
+    void resumeAll() override {
+        for (auto& s : sources_)
+            if (s && s->isPaused()) s->resume();
+    }
+
     // Number of live sources (for tests / diagnostics).
     std::size_t sourceCount() const { return sources_.size(); }
+
+    // Distance attenuation for a source at `src`: 1 within minDistance,
+    // 0 beyond maxDistance, linear in between.
+    float attenuation(const Vec3& src) const {
+        float d = (src - listenerPos_).length();
+        if (d <= spatialMin_) return 1.0f;
+        if (d >= spatialMax_) return 0.0f;
+        float range = spatialMax_ - spatialMin_;
+        if (range <= 0.0f) return 0.0f;
+        return 1.0f - (d - spatialMin_) / range;
+    }
+
+    // Stereo pan for a source at `src`: -1 left .. +1 right across the
+    // listener's right axis (right = up x forward).
+    float panFor(const Vec3& src) const {
+        Vec3 delta = src - listenerPos_;
+        float dist = delta.length();
+        if (dist < 1e-6f) return 0.0f;
+        Vec3 up(0.0f, 1.0f, 0.0f);
+        Vec3 right = up.cross(listenerForward_);
+        if (right.lengthSq() < 1e-12f) return 0.0f;
+        right = right.normalized();
+        float p = right.dot(delta) / dist;
+        if (p < -1.0f) p = -1.0f;
+        if (p > 1.0f) p = 1.0f;
+        return p;
+    }
 
 private:
     static float clamp01(float v) {
@@ -258,6 +334,17 @@ private:
         void setPosition(const Vec3& p) override { pos3_ = p; }
         Vec3 position3() const override { return pos3_; }
 
+        float spatialGain() const override {
+            if (!device_) return volume_ * 1.0f;
+            return volume_ * device_->masterVolume() *
+                   device_->attenuation(pos3_);
+        }
+
+        float pan() const override {
+            if (!device_) return 0.0f;
+            return device_->panFor(pos3_);
+        }
+
         // Advance playback by dt (called by the device update loop).
         void advance(float dt) {
             if (!playing_ || paused_ || !clip_) return;
@@ -296,6 +383,10 @@ private:
 
     bool isOpen_ = false;
     float masterVolume_ = 1.0f;
+    Vec3 listenerPos_{0.0f, 0.0f, 0.0f};
+    Vec3 listenerForward_{0.0f, 0.0f, 1.0f};
+    float spatialMin_ = 1.0f;
+    float spatialMax_ = 100.0f;
     std::vector<std::unique_ptr<NullAudioSource>> sources_;
 };
 

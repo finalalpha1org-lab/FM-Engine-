@@ -1,4 +1,5 @@
 #pragma once
+#include <fstream>
 #include <iostream>
 #include <sstream>
 #include <string>
@@ -25,7 +26,12 @@ public:
     // Does nothing if the message is below the current level.
     void log(LogLevel level, const std::string& message) const {
         if (level < level_) return;
-        std::cout << "[" << name(level) << "] " << message << "\n";
+        std::string line = "[" + std::string(name(level)) + "] " + message + "\n";
+        std::cout << line;
+        if (logFile_.is_open()) {
+            logFile_ << line;
+            logFile_.flush();
+        }
     }
 
     // Same as log(), but replaces each "{}" in the format string with the
@@ -34,9 +40,47 @@ public:
     template <typename... Args>
     void logf(LogLevel level, const std::string& format, Args&&... args) const {
         if (level < level_) return;
-        std::cout << "[" << name(level) << "] "
-                  << formatString(format, std::forward<Args>(args)...) << "\n";
+        std::string line = "[" + std::string(name(level)) + "] " +
+                           formatString(format, std::forward<Args>(args)...) + "\n";
+        std::cout << line;
+        if (logFile_.is_open()) {
+            logFile_ << line;
+            logFile_.flush();
+        }
     }
+
+    // Per-level convenience wrappers around log().
+    void trace(const std::string& msg) const { log(LogLevel::Trace, msg); }
+    void info(const std::string& msg) const { log(LogLevel::Info, msg); }
+    void warn(const std::string& msg) const { log(LogLevel::Warn, msg); }
+    void error(const std::string& msg) const { log(LogLevel::Error, msg); }
+    void fatal(const std::string& msg) const { log(LogLevel::Fatal, msg); }
+
+    // Per-level convenience wrappers around logf().
+    template <typename... Args>
+    void tracef(const std::string& format, Args&&... args) const {
+        logf(LogLevel::Trace, format, std::forward<Args>(args)...);
+    }
+    template <typename... Args>
+    void infof(const std::string& format, Args&&... args) const {
+        logf(LogLevel::Info, format, std::forward<Args>(args)...);
+    }
+    template <typename... Args>
+    void warnf(const std::string& format, Args&&... args) const {
+        logf(LogLevel::Warn, format, std::forward<Args>(args)...);
+    }
+    template <typename... Args>
+    void errorf(const std::string& format, Args&&... args) const {
+        logf(LogLevel::Error, format, std::forward<Args>(args)...);
+    }
+    template <typename... Args>
+    void fatalf(const std::string& format, Args&&... args) const {
+        logf(LogLevel::Fatal, format, std::forward<Args>(args)...);
+    }
+
+    // Whether a message at the given level would be printed (i.e. the level
+    // is >= the current minimum level).
+    bool shouldLog(LogLevel level) const { return level >= level_; }
 
     // Sets the minimum level that will be printed.
     // Messages below this level are ignored.
@@ -46,6 +90,48 @@ public:
 
     LogLevel level() const {
         return level_;
+    }
+
+    // Returns the human-readable name for a level (e.g. "INFO").
+    static const char* levelName(LogLevel level) {
+        return name(level);
+    }
+
+    // Opens a log file for writing. All log output (console + file) is
+    // mirrored to this file. Pass an empty string to close the file.
+    void setLogFile(const std::string& path) {
+        if (logFile_.is_open()) {
+            logFile_.close();
+        }
+        logFilePath_.clear();
+        if (!path.empty()) {
+            logFile_.open(path, std::ios::out | std::ios::app);
+            if (logFile_.is_open()) {
+                logFilePath_ = path;
+            }
+        }
+    }
+
+    bool hasLogFile() const { return logFile_.is_open(); }
+
+    // Returns the path of the currently open log file (empty if none).
+    // Note: the path is stored separately since std::fstream does not
+    // expose the path it was opened with.
+    std::string logFilePath() const { return logFilePath_; }
+
+    // Truncates (empties) the log file without closing it.
+    void clearLogFile() {
+        if (logFile_.is_open()) {
+            logFile_.close();
+            logFile_.open(logFilePath_, std::ios::out | std::ios::trunc);
+        }
+    }
+
+    // Flushes any buffered log output to the file (and console).
+    void flush() const {
+        if (logFile_.is_open()) {
+            logFile_.flush();
+        }
     }
 
 private:
@@ -85,4 +171,6 @@ private:
     }
 
     LogLevel level_ = LogLevel::Info;
+    mutable std::fstream logFile_;
+    std::string logFilePath_;
 };

@@ -28,6 +28,7 @@ target_include_directories(FMEngineCore INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/engine/audio
     ${CMAKE_CURRENT_SOURCE_DIR}/engine/rhi
     ${CMAKE_CURRENT_SOURCE_DIR}/engine/rhi/webgpu
+    ${CMAKE_CURRENT_SOURCE_DIR}/engine/scripting
     ${CMAKE_CURRENT_SOURCE_DIR}/shared
     ${CMAKE_CURRENT_SOURCE_DIR}/third_party/webgpu-headers
 )
@@ -44,3 +45,107 @@ target_link_libraries(FMEngineWebGPU PUBLIC FMEngineCore)
 # ---- Demo / smoke-test application --------------------------------------
 add_executable(fm_engine_demo main.cpp)
 target_link_libraries(fm_engine_demo PRIVATE FMEngineCore)
+
+# ---- Leak / memory-safety regression test --------------------------------
+# Build with AddressSanitizer + UBSan to catch leaks and memory errors in
+# every subsystem's create/destroy path. Enable with -DFM_ASAN=ON.
+#   cmake -B build -DFM_ASAN=ON && cmake --build build
+#   ASAN_OPTIONS=detect_leaks=1 ./build/leak_stress_test
+option(FM_ASAN "Build tests with AddressSanitizer + UBSan" OFF)
+
+add_executable(leak_stress_test tests/leak_stress_test.cpp)
+target_link_libraries(leak_stress_test PRIVATE FMEngineCore)
+
+# Full subsystem audit: exercises every phase (core, ECS, physics, audio,
+# platform) and should be built with ASan to catch leaks/UB.
+add_executable(full_audit_test tests/full_audit_test.cpp)
+target_link_libraries(full_audit_test PRIVATE FMEngineCore)
+
+# FM Native / FM Script / FM Flow tests (Step 22 scripting layer).
+add_executable(native_test tests/native_test.cpp)
+target_link_libraries(native_test PRIVATE FMEngineCore)
+
+add_executable(script_test tests/script_test.cpp)
+target_link_libraries(script_test PRIVATE FMEngineCore)
+
+add_executable(flow_test tests/flow_test.cpp)
+target_link_libraries(flow_test PRIVATE FMEngineCore)
+
+# PBR materials + G-buffer (deferred rendering) tests (Step 18b).
+add_executable(pbr_gbuffer_test tests/pbr_gbuffer_test.cpp)
+target_link_libraries(pbr_gbuffer_test PRIVATE FMEngineCore)
+
+# Material Maker slice 1: material nodes, CPU bake, WGSL emission.
+add_executable(material_graph_test tests/material_graph_test.cpp
+               engine/rhi/null/NullBackend.cpp
+               engine/rhi/BackendFactory.cpp)
+target_link_libraries(material_graph_test PRIVATE FMEngineCore)
+
+# Material Maker slice 2: Material Inspector + AssetManager material export.
+add_executable(material_inspector_test tests/material_inspector_test.cpp
+               engine/rhi/null/NullBackend.cpp
+               engine/rhi/BackendFactory.cpp)
+target_link_libraries(material_inspector_test PRIVATE FMEngineCore)
+
+# Step 18g: Node groups — reusable sub-graphs as single nodes.
+add_executable(flow_groups_test tests/flow_groups_test.cpp
+               engine/rhi/null/NullBackend.cpp
+               engine/rhi/BackendFactory.cpp)
+target_link_libraries(flow_groups_test PRIVATE FMEngineCore)
+
+# Step 18h: Custom / Script nodes.
+add_executable(script_node_test tests/script_node_test.cpp
+               engine/rhi/null/NullBackend.cpp
+               engine/rhi/BackendFactory.cpp)
+target_link_libraries(script_node_test PRIVATE FMEngineCore)
+
+# Step 18c: Post-processing pass chain.
+add_executable(post_processing_test tests/post_processing_test.cpp
+               engine/rhi/null/NullBackend.cpp
+               engine/rhi/BackendFactory.cpp)
+target_link_libraries(post_processing_test PRIVATE FMEngineCore)
+
+# Math helpers + noise library tests (Step 18f foundation).
+add_executable(noise_math_test tests/noise_math_test.cpp)
+
+add_executable(noise_math_test tests/noise_math_test.cpp)
+target_link_libraries(noise_math_test PRIVATE FMEngineCore)
+
+if(FM_ASAN)
+    target_compile_options(leak_stress_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_compile_options(full_audit_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_compile_options(native_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_compile_options(script_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_compile_options(flow_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_compile_options(pbr_gbuffer_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_compile_options(noise_math_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_compile_options(material_graph_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_compile_options(material_inspector_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_compile_options(flow_groups_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_compile_options(script_node_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_compile_options(post_processing_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(leak_stress_test PRIVATE -fsanitize=address,undefined)
+    target_link_options(full_audit_test PRIVATE -fsanitize=address,undefined)
+    target_link_options(native_test PRIVATE -fsanitize=address,undefined)
+    target_link_options(script_test PRIVATE -fsanitize=address,undefined)
+    target_link_options(flow_test PRIVATE -fsanitize=address,undefined)
+    target_link_options(pbr_gbuffer_test PRIVATE -fsanitize=address,undefined)
+    target_link_options(noise_math_test PRIVATE -fsanitize=address,undefined)
+    target_link_options(material_graph_test PRIVATE -fsanitize=address,undefined)
+    target_link_options(material_inspector_test PRIVATE -fsanitize=address,undefined)
+    target_link_options(flow_groups_test PRIVATE -fsanitize=address,undefined)
+    target_link_options(script_node_test PRIVATE -fsanitize=address,undefined)
+    target_link_options(post_processing_test PRIVATE -fsanitize=address,undefined)
+endif()

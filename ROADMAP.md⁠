@@ -1,0 +1,95 @@
+# FM Engine — Development Roadmap
+
+## Rules for Every Step
+- Complete **ONE step at a time**.
+- Keep each step small, clean, and testable/verifiable.
+- After completing a step, mark `[x]` here and add a short log in `archive/step-XX.md`.
+
+---
+
+## Phase 1: Foundation & Core Architecture (C++)
+- [x] **Step 01:** Create `GOAL.md` and `ARCHITECTURE.md` with layer boundaries and agent rules.
+  - [x] **Step 02:** Add CMake build skeleton and directory structure (`engine/core`, `engine/platform`, `engine/rhi`, `engine/ecs`, `engine/physics`, `editor`, `shared`) — done (CMakeLists, module dirs).
+  - [x] **Step 03:** Implement `Logger` (`engine/core`) — severity levels (`Trace`, `Info`, `Warn`, `Error`, `Fatal`) and formatted console output — done (`engine/core/Logger.h`).
+  - [x] **Step 04:** Implement `Assert` & error-handling macros (`engine/core`) integrated with `Logger` — done (`engine/core/Assert.h`).
+  - [x] **Step 05:** Implement core `Math` types (`Vec2`, `Vec3`, `Vec4`, `Mat4`, `Quat`) in `engine/core` — done (`engine/core/Math.h`, scalar helpers added in 18f).
+  - [x] **Step 06:** Implement custom `Memory` allocators (e.g., Linear/Arena allocator) in `engine/core` — done (`engine/core/Memory.h`).
+  - [x] **Step 07:** Implement fixed-timestep `EngineLoop` / `Clock` (delta time, frame counter, shutdown flag) in `engine/core` — done (`engine/core/EngineLoop.h`, `FMEngine.h`).
+
+## Phase 2: Platform & Windowing Abstraction
+  - [x] **Step 08:** Define `Window` interface and lifecycle hooks in `engine/platform` — done (`engine/platform/Window.h`).
+  - [x] **Step 09:** Define `Input` state system (keyboard, mouse/touch, action mapping) in `engine/platform` — done (`engine/platform/Input.h`).
+  - [x] **Step 10:** Implement `FileSystem` read/write/exists utilities in `engine/platform` — done (`engine/platform/FileSystem.h`).
+
+## Phase 3: Data-Oriented ECS & Scene Model
+  - [x] **Step 11:** Design `Entity` ID and `Component` storage layout in `engine/ecs` — done (`engine/ecs/Entity.h`).
+  - [x] **Step 12:** Implement `TransformComponent` (`Position`, `Rotation`, `Scale`) and hierarchy/parenting support — done (`engine/ecs/Transform.h`).
+  - [x] **Step 13:** Implement `Scene` container (create/destroy entities, query components, serialize/deserialize JSON in `shared/`) — done (`engine/ecs/Scene.h`, `shared/SceneFormat.h`).
+
+## Phase 4: Render Hardware Interface (RHI) & Rendering Pipeline
+  - [x] **Step 14:** Design abstract `RHI` interface (`Device`, `Buffer`, `Shader`, `Pipeline`, `CommandList`) in `engine/rhi` — done (`engine/rhi/RHI.h`).
+  - [x] **Step 15:** Choose and integrate first graphics backend (WebGPU/Vulkan/OpenGL/Null) — done (all four backends + `BackendFactory`).
+  - [x] **Step 16:** Render a clear screen, camera matrices, and a basic 3D mesh/triangle through the `RHI` — done (backends + mesh upload + drawIndexed).
+  - [x] **Step 17:** Add material/shader system, directional/point lighting, and shadow mapping foundation — done (`engine/rhi/Lighting.h`, `DeferredRenderer`; full shadow passes deferred to 18c).
+- [ ] **Step 18:** AAA rendering features incrementally (PBR materials, post-processing, culling/LOD, asset streaming).
+  - [x] **18a:** Rendering infrastructure — multi-backend (WebGPU/Vulkan/OpenGL/Null), mesh/texture upload, asset manager
+  - [x] **18b:** PBR materials (albedo, metallic/roughness, normal maps) + G-buffer
+  - [x] **18c:** Post-processing framework — fullscreen pass chain over the RHI, ping-pong render targets, effect chain composition (engine-side), Null backend CPU simulation — done (`engine/rendering/PostProcessing.h`, `engine/rhi/PostProcess.h`, RHI `createPostProcessPipeline`/`createColorRenderTarget`/`setPostProcessParams`, Null CPU simulation)
+  - [x] **18c1:** Post-processing correctness baseline — gamma correction + color grading (3x3 matrix / LUT) — done (Gamma + ColorGrading effects, Null simulation)
+  - [x] **18c2:** Quality effects — motion blur + depth of field (DOF) — done (MotionBlur + DepthOfField effects, Null simulation)
+  - [x] **18c3:** Screen-space effects — chromatic aberration + vignette + ordered dithering — done (ChromaticAberration + Vignette + Dithering effects, Null simulation)
+  - [x] **18c4:** Temporal AA (TAA) — history-buffer blending, accumulation — done (TemporalAA effect + history target update, Null simulation)
+  - [ ] **18d:** Frustum culling + LOD system
+  - [ ] **18e:** Asset streaming (chunk loading, async pipelines)
+  - [x] **18f:** Material Maker core — material node library (TextureSample, Noise2D/fBm/Voronoi, Math/Mix/Blend, Swizzle/Clamp, PBRMaterialOutput) + graph evaluation (CPU bake + WGSL emission) + editor inspector wiring (params, seed/octave, AssetManager/Material export). *Done: slice 1 nodes+bake+WGSL (acfb241), slice 2 MaterialInspector+AssetManager export (9298a50).*
+  - [x] **18g:** Node groups — reusable sub-graphs exposed as single nodes (material + scripting). *Done (8d1ecf9): FlowNodeGroup registry, GroupNode execute + WGSL inlining, material + generic groups.*
+  - [x] **18h:** Custom nodes — user-defined blank/script nodes via the scripting VM. *Done (96c37ba): ScriptNode with runtime expression evaluator, pin marshaling, dual CPU/WGSL evaluation, registry + serialization.*
+  - [ ] **18f-ext:** Material node extensions — ColorCurve, NormalFromHeight, DetailOcclusion nodes (post 18g/18h)
+  - [ ] **18f-ext2:** GPU bake path — thumbnail bake via WGSL (mirrors CPU bake; after 18g)
+  - [ ] **18i:** Material binding contract — lock TextureSample bindings to a PipelineLayout/BindGroup layout (multi-material safety)
+  - [ ] **26i:** Test isolation hardening — timing/state isolation for flaky integration tests
+  - [ ] **18j:** Camera system — Camera component in ECS, orbit/first-person controls, view-projection integration
+  - [ ] **18k:** Skeletal animation & skinning — animation clips, bone/skin transforms, GPU skinning
+  - [ ] **18l:** Instanced rendering — instanced draw data, instancing for repeated geometry (RHI drawInstanced)
+  - [ ] **18m:** 2D / sprite rendering — orthographic 2D pipeline, sprite atlas
+  - [ ] **18n:** Terrain rendering — heightfield terrain + LOD
+  - [ ] **18o:** Compute shaders — GPU compute pipeline over the RHI
+  - [ ] **18p:** Image-based lighting (IBL) — environment map, irradiance, reflections
+  - [ ] **18q:** Occlusion culling — depth prepass / Hi-Z culling (complements 18d frustum)
+  - [ ] **18r:** Prefab serialization & instantiation — full prefab round-trip (Scene.h has a basic registry)
+
+## Phase 5: Physics, Audio, Scripting & Editor
+- [ ] **Step 19:** Integrate or build `Physics` step (`RigidBody`, `Collider`, broad/narrow collision) in `engine/physics`.
+- [ ] **Step 20:** Add `Audio` subsystem interface and basic playback.
+  - [ ] **19a:** Navigation & pathfinding — NavMesh generation, agent movement
+  - [ ] **20a:** 3D audio — spatialization, distance attenuation, audio buses/mixing
+- [ ] **Step 21:** Add gameplay scripting/visual graph layer on top of C++ core & ECS.
+- [ ] **Step 22:** Build `FM Studio` Editor UI (Viewport, Hierarchy, Inspector, Asset Browser) synced with `shared/` scene format.
+  - [ ] **22a:** Editor gizmos & viewport picking — transform gizmos, click-select ray picking
+
+## Phase 6: Production Hardening & AAAA Scaling
+- [ ] **Step 23:** Multi-threading / Job system for ECS, rendering command recording, and asset loading.
+- [ ] **Step 24:** Profiling, memory/GPU budget tracking, packaging/cook pipeline, and release builds.
+  - [ ] **24a:** Hot-reload — asset & script hot-reload during editing
+  - [ ] **24b:** Reflection system — type reflection for editor property editing & serialization
+
+
+## Phase 7: Asset & Content Pipeline (Steps 25–26)
+- [x] **Step 25a:** FM Studio Phase 3 — Runtime Debugging Tools
+- [x] **Step 25b:** FM Studio Phase 3 — Live Physics/Memory/Audio Debugging
+- [x] **Step 25c-i:** Physics correctness safe fixes
+- [x] **Step 25c-ii:** IPhysicsWorld interface + CustomPhysicsWorld wrapper
+- [x] **Step 25d-i:** Core/Scene/Math API polish
+- [x] **Step 25e:** Physics Stability / Solver Tuning
+- [x] **Step 25d-ii:** Scene/Logger/FileSystem API polish
+- [x] **Step 25f:** Physics Hardening II (CCD tuning, joint solver, stacking)
+- [x] **Step 26a:** Mesh + Texture Loading (OBJ/BMP parsers, Vertex/Texture data models)
+- [x] **Step 26b:** RHI Mesh Upload (VertexFormat, packMesh, uploadMesh, drawIndexed)
+- [x] **Step 26c:** RHI Texture Upload (RHITexture, RHISampler, uploadTexture, format mapping)
+- [x] **Step 26d:** Vulkan Backend + Backend Switching System (BackendType, createBackend)
+- [x] **Step 26e:** OpenGL Backend (VBO/IBO, GL textures, VAO, shader programs)
+- [x] **Step 26f:** Asset Manager with RHI Integration (MeshAsset, TextureAsset, lifecycle)
+- [ ] **Step 26g:** PNG/GLTF loading (requires zlib for PNG, glTF binary parser)
+- [ ] **Step 26h:** Asset Browser UI (drag-drop, preview, import pipeline)
+  - [ ] **26j:** glTF animation loading — animation clips in glTF assets
+  - [ ] **26k:** Sprite atlas / texture packing — atlas generation for 2D

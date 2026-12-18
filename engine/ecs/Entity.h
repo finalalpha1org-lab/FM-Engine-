@@ -46,16 +46,25 @@ public:
             std::uint32_t index = freeSlots_.back();
             freeSlots_.pop_back();
             generations_[index]++;
+            ++aliveCount_;
             return Entity{index, generations_[index]};
         }
-        std::uint32_t index = static_cast<std::uint32_t>(generations_.size());
-        generations_.push_back(0);
+        std::uint32_t index = static_cast<std::uint32_t>(generations_.size()) + 1;
+        while (generations_.size() <= index) {
+            generations_.push_back(0);
+        }
+        ++aliveCount_;
         return Entity{index, generations_[index]};
     }
 
     void destroy(const Entity& entity) {
         if (!isAlive(entity)) return;
+        // Bump the generation so this handle is dead immediately (before the
+        // slot is recycled). Without this, isAlive() would still return true
+        // for a just-destroyed entity until the slot is reused.
+        generations_[entity.index]++;
         freeSlots_.push_back(entity.index);
+        --aliveCount_;
     }
 
     bool isAlive(const Entity& entity) const {
@@ -122,6 +131,14 @@ public:
     }
 
     std::size_t size() const { return components_.size(); }
+
+    // Removes all components. The caller is responsible for destroying
+    // the associated entities first (e.g. via EntityManager::destroy).
+    void clear() {
+        components_.clear();
+        entities_.clear();
+        lookup_.clear();
+    }
 
     // Iterates over all (entity, component) pairs.
     template <typename Fn>

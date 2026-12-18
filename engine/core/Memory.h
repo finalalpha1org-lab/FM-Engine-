@@ -41,8 +41,12 @@ public:
     // buffer is full.
     void* allocate(std::size_t size, std::size_t alignment = defaultAlignment) {
         if (size == 0) return nullptr;
+        // Alignment safety: reject non-power-of-two or zero alignment.
+        if (alignment == 0 || (alignment & (alignment - 1)) != 0) return nullptr;
+        if (alignment > alignof(std::max_align_t) * 2) return nullptr;
         offset_ = alignUp(offset_, alignment);
-        if (offset_ + size > buffer_.size()) return nullptr;
+        // Overflow guard: offset_ + size could wrap around.
+        if (offset_ > buffer_.size() || size > buffer_.size() - offset_) return nullptr;
         void* result = buffer_.data() + offset_;
         offset_ += size;
         used_ += size;
@@ -78,15 +82,20 @@ public:
     // the allocation does not fit into a single chunk.
     void* allocate(std::size_t size, std::size_t alignment = defaultAlignment) {
         if (size == 0 || size > chunkSize_) return nullptr;
+        // Alignment safety: reject non-power-of-two or zero alignment.
+        if (alignment == 0 || (alignment & (alignment - 1)) != 0) return nullptr;
+        if (alignment > alignof(std::max_align_t) * 2) return nullptr;
 
         if (chunks_.empty()) {
             addChunk();
         }
 
         std::size_t offset = alignUp(chunks_.back().offset, alignment);
-        if (offset + size > chunkSize_) {
+        // Overflow guard: offset + size could wrap around.
+        if (offset > chunkSize_ || size > chunkSize_ - offset) {
             addChunk();
             offset = alignUp(chunks_.back().offset, alignment);
+            if (offset > chunkSize_ || size > chunkSize_ - offset) return nullptr;
         }
 
         chunks_.back().offset += size;
