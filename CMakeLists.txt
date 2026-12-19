@@ -173,6 +173,25 @@ add_executable(terrain_test tests/terrain_test.cpp
                engine/rhi/BackendFactory.cpp)
 target_link_libraries(terrain_test PRIVATE FMEngineCore)
 
+# Step 18t: Shadow mapping — directional-light depth map + PCF.
+add_executable(shadow_test tests/shadow_test.cpp
+               engine/rhi/null/NullBackend.cpp
+               engine/rhi/BackendFactory.cpp)
+target_link_libraries(shadow_test PRIVATE FMEngineCore)
+
+# Step 18u: Particle system — CPU simulation + instanced render.
+add_executable(particle_test tests/particle_test.cpp
+               engine/rhi/null/NullBackend.cpp
+               engine/rhi/BackendFactory.cpp)
+target_link_libraries(particle_test PRIVATE FMEngineCore)
+
+# Step 18v: Animation blending — crossfade / additive layering.
+add_executable(anim_blend_test tests/anim_blend_test.cpp
+               engine/animation/AnimationClip.cpp
+               engine/rhi/null/NullBackend.cpp
+               engine/rhi/BackendFactory.cpp)
+target_link_libraries(anim_blend_test PRIVATE FMEngineCore)
+
 # Cross-platform backend bootstrap (selectBackend / createDefaultBackend).
 add_executable(backend_bootstrap_test tests/backend_bootstrap_test.cpp
                engine/rhi/null/NullBackend.cpp
@@ -251,6 +270,15 @@ if(FM_ASAN)
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(terrain_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(terrain_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(shadow_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(shadow_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(particle_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(particle_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(anim_blend_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(anim_blend_test PRIVATE
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(webgpu_backend_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(webgpu_backend_test PRIVATE
