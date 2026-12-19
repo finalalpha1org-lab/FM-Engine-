@@ -57,7 +57,7 @@ struct Joint;
 // ============================================================================
 struct Collider {
     enum class Type { Sphere, Box, Capsule, ConvexHull, Cylinder,
-                       ConcavePolygon, Heightmap };
+                       Cone, ConcavePolygon, Heightmap };
 
     Type type = Type::Sphere;
 
@@ -68,6 +68,10 @@ struct Collider {
     // Cylinder: radius + half-height along local Y.
     float cylRadius = 0.5f;
     float cylHalfHeight = 1.0f;
+
+    // Cone: radius at the base, half-height along local Y (apex at +Y).
+    float coneRadius = 0.5f;
+    float coneHalfHeight = 1.0f;
 
     // Concave polygon (trimesh): triangle list, 3 vertices per triangle.
     // Local-space. Static bodies only (like Godot's ConcavePolygonShape3D).
@@ -176,6 +180,26 @@ struct Collider {
                           fm::Vec3(0, heightmapMaxHeight, 0);
                 break;
             }
+            case Type::Cone: {
+                // Cone: base at -Y, apex at +Y. AABB encloses the apex and
+                // the base disc (a circle of radius coneRadius in the plane
+                // perpendicular to the axis). For each world axis, the base
+                // disc extends R * sqrt(1 - axis_i^2) from the base center.
+                fm::Vec3 axis = orientation.rotate(fm::Vec3(0, 1, 0));
+                fm::Vec3 apex = worldCenter + axis * coneHalfHeight;
+                fm::Vec3 base = worldCenter - axis * coneHalfHeight;
+                float r = coneRadius;
+                float rx = r * std::sqrt(std::max(0.0f, 1.0f - axis.x * axis.x));
+                float ry = r * std::sqrt(std::max(0.0f, 1.0f - axis.y * axis.y));
+                float rz = r * std::sqrt(std::max(0.0f, 1.0f - axis.z * axis.z));
+                aabbMin = fm::Vec3(std::min(apex.x, base.x - rx),
+                                   std::min(apex.y, base.y - ry),
+                                   std::min(apex.z, base.z - rz));
+                aabbMax = fm::Vec3(std::max(apex.x, base.x + rx),
+                                   std::max(apex.y, base.y + ry),
+                                   std::max(apex.z, base.z + rz));
+                break;
+            }
         }
     }
 
@@ -241,6 +265,32 @@ inline fm::Vec3 shapeInertia(const Collider& c, float mass) {
         return fm::Vec3(std::max(I.x, 1e-9f), std::max(I.y, 1e-9f),
                         std::max(I.z, 1e-9f));
     }
+    // Cylinder: exact inertia tensor for a solid cylinder (axis = local Y).
+    if (c.type == T::Cylinder) {
+        float rc = c.cylRadius, hc = c.cylHalfHeight;
+        float rc2 = rc * rc;
+        // Iy = (1/2) * m * r^2  (about the symmetry axis)
+        // Ix = Iz = (1/4) * m * r^2 + (1/12) * m * (2h)^2
+        float Iy = 0.5f * mass * rc2;
+        float Ix = 0.25f * mass * rc2 + (1.0f / 12.0f) * mass * (4.0f * hc * hc);
+        return fm::Vec3(Ix, Iy, Ix);
+    }
+
+    // Cone: exact inertia tensor for a solid cone (base at -Y, apex at +Y).
+    // The cone has radius R and height H = 2*h (h = halfHeight).
+    if (c.type == T::Cone) {
+        float rc = c.coneRadius, hc = c.coneHalfHeight;
+        float H = 2.0f * hc;
+        float rc2 = rc * rc;
+        // Iy (about the symmetry axis) = (3/10) * m * R^2
+        // Ix = Iz = (3/20) * m * R^2 + (3/80) * m * H^2
+        //     (about the axis perpendicular to the symmetry axis through the COM)
+        float Iy = (3.0f / 10.0f) * mass * rc2;
+        float Ix = (3.0f / 20.0f) * mass * rc2 +
+                   (3.0f / 80.0f) * mass * (H * H);
+        return fm::Vec3(Ix, Iy, Ix);
+    }
+
     // Capsule: cylinder (half-length h) + two hemispheres, exact derivation.
     float r = c.radius, h = c.halfHeight;
     float r2 = r * r;
@@ -748,6 +798,36 @@ inline fm::Vec3 shapeSupport(const fm::Vec3& center, const fm::Quat& orient,
         // Purely axial: use the cap.
         return center + axis * (dAxis >= 0 ? c.cylHalfHeight : -c.cylHalfHeight);
     }
+    if (c.type == T::Cone) {
+        // Cone: base at -Y (radius coneRadius), apex at +Y.
+        // Support point: the extreme point on the cone along d.
+        // If d points mostly upward (toward apex), use the apex.
+        // If d points mostly downward or sideways, use a point on the
+        // base disc or the side.
+        fm::Vec3 axis = orient.rotate(fm::Vec3(0, 1, 0));
+        float dAxis = d.dot(axis);
+        fm::Vec3 dSide = d - axis * dAxis;
+        float dSideLen = dSide.length();
+
+        // Apex at +Y.
+        fm::Vec3 apex = center + axis * c.coneHalfHeight;
+
+        if (dSideLen > 1e-6f) {
+            fm::Vec3 sideDir = dSide / dSideLen;
+            // Side: the cone's side surface slopes from base to apex.
+            // The extreme side point is at the base (max radius).
+            fm::Vec3 base = center - axis * c.coneHalfHeight;
+            // Compare apex vs side support point.
+            float apexDot = apex.dot(d);
+            float sideDot = (base + sideDir * c.coneRadius).dot(d);
+            if (apexDot >= sideDot)
+                return apex;
+            return base + sideDir * c.coneRadius;
+        }
+        // Purely axial: apex (+Y) or base center (-Y).
+        if (dAxis >= 0) return apex;
+        return center - axis * c.coneHalfHeight;
+    }
     // ConvexHull: extreme vertex.
     fm::Vec3 best = center + orient.rotate(c.hullVertices.front());
     float bestDot = best.dot(d);
@@ -1244,9 +1324,10 @@ inline bool detect(const RigidBody& a, const RigidBody& b, Contact& out) {
 
             Contact c;
             bool hit = false;
-            // Convex shapes (hull, cylinder): use GJK + EPA.
+            // Convex shapes (hull, cylinder, cone): use GJK + EPA.
             if (ca.type == T::ConvexHull || cb.type == T::ConvexHull ||
-                ca.type == T::Cylinder || cb.type == T::Cylinder) {
+                ca.type == T::Cylinder || cb.type == T::Cylinder ||
+                ca.type == T::Cone || cb.type == T::Cone) {
                 hit = phys::convexContact(cwa, owa, ca, cwb, owb, cb, c);
             }
             // Concave polygon (trimesh): test each triangle.

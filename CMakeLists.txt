@@ -230,6 +230,10 @@ target_link_libraries(glm_cornflower_port_test PRIVATE FMEngineCore)
 # Open-source ports: magic_enum (enum reflection) + BS::thread_pool (thread pool).
 add_executable(magic_enum_threadpool_port_test tests/magic_enum_threadpool_port_test.cpp)
 target_link_libraries(magic_enum_threadpool_port_test PRIVATE FMEngineCore)
+
+# Physics hardening: Cone collider + WeldJoint + ConeTwistJoint.
+add_executable(physics_cone_joint_test tests/physics_cone_joint_test.cpp)
+target_link_libraries(physics_cone_joint_test PRIVATE FMEngineCore)
 # Cross-platform backend bootstrap (selectBackend / createDefaultBackend).
 add_executable(backend_bootstrap_test tests/backend_bootstrap_test.cpp
                engine/rhi/null/NullBackend.cpp
@@ -335,7 +339,10 @@ if(FM_ASAN)
     target_link_options(ecs_imgui_port_test PRIVATE -fsanitize=address,undefined)
     target_link_options(glm_cornflower_port_test PRIVATE -fsanitize=address,undefined)
     target_link_options(magic_enum_threadpool_port_test PRIVATE -fsanitize=address,undefined)
-    target_compile_options(opensource_port_test PRIVATE
+    target_compile_options(magic_enum_threadpool_port_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(physics_cone_joint_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(physics_cone_joint_test PRIVATE
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(webgpu_backend_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(webgpu_backend_test PRIVATE
