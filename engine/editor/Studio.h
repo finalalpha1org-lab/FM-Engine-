@@ -30,6 +30,7 @@
 #include <editor/AssetInspector.h>
 #include <editor/Viewport.h>
 #include <editor/ImGui.h>
+#include <editor/PanelRender.h>
 
 #include <string>
 #include <vector>
@@ -1409,6 +1410,29 @@ public:
 
         ImGui::end(imgui);
         return true;
+    }
+
+    // ---- Panel rendering (Hierarchy, Inspector, Assets) ----
+
+    // Renders the hierarchy panel via ImGui. Returns true if drawn.
+    bool renderHierarchyPanel(ImGuiContext& imgui,
+                              const std::string& panelName = "Hierarchy") {
+        if (!hierEditor_ || !sceneInsp_) return false;
+        return fm::renderHierarchyPanel(imgui, *hierEditor_, *sceneInsp_, panelName);
+    }
+
+    // Renders the scene inspector panel via ImGui. Returns true if drawn.
+    bool renderScenePanel(ImGuiContext& imgui,
+                          const std::string& panelName = "Scene Inspector") {
+        if (!sceneInsp_) return false;
+        return fm::renderSceneInspectorPanel(imgui, *sceneInsp_, panelName);
+    }
+
+    // Renders the asset inspector panel via ImGui. Returns true if drawn.
+    bool renderAssetPanel(ImGuiContext& imgui,
+                          const std::string& panelName = "Assets") {
+        if (!assetInsp_) return false;
+        return fm::renderAssetInspectorPanel(imgui, *assetInsp_, panelName);
     }
 
     // Frame the viewport camera to fit all scene entities.
