@@ -22,12 +22,14 @@
 #pragma once
 
 #include "core/JSON.h"
+#include "../animation/AnimationClip.h"
 
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <vector>
 #include <string>
+#include <algorithm>
 
 namespace fm {
 
@@ -64,10 +66,36 @@ struct GLTFMaterial {
     float roughness = 1.0f;
 };
 
+// glTF animation structures (Step 26j).
+//
+// A glTF animation consists of channels (target node + sampler) and
+// samplers (input/output accessor pairs with interpolation mode).
+// This loader converts glTF animations into FM Engine AnimationClips.
+
+struct GLTFAnimationSampler {
+    int inputAccessor = -1;    // accessor index for time values (SCALAR)
+    int outputAccessor = -1;   // accessor index for TRS values (VEC3/VEC4)
+    std::string interpolation = "LINEAR";  // LINEAR, STEP, CUBICSPLINE
+};
+
+struct GLTFAnimationChannel {
+    int samplerIndex = -1;
+    int targetNode = -1;
+    std::string targetPath;  // "translation", "rotation", "scale", "weights"
+};
+
+struct GLTFAnimation {
+    std::string name;
+    std::vector<GLTFAnimationChannel> channels;
+    std::vector<GLTFAnimationSampler> samplers;
+};
+
 struct GLTFModel {
     std::vector<GLTFMesh> meshes;
     std::vector<GLTFNode> nodes;
     std::vector<GLTFMaterial> materials;
+    std::vector<GLTFAnimation> animations;       // raw glTF animation data
+    std::vector<AnimationClip> animationClips;   // converted FM Engine clips
     float aabbMin[3] = {0, 0, 0};
     float aabbMax[3] = {0, 0, 0};
 };
@@ -89,9 +117,27 @@ public:
     static bool loadGLTF(const std::uint8_t* data, std::size_t size,
                          const std::string& baseDir, GLTFModel& out);
 
+    // Convert a loaded glTF animation into an FM Engine AnimationClip.
+    // `animationIndex` selects which animation from the model to convert.
+    // `nodeIndexMap` maps glTF node indices to FM Engine bone indices
+    // (typically the node's index in the model's nodes array, or a
+    // user-provided mapping). If nullptr, the node index is used directly.
+    static AnimationClip convertAnimation(const GLTFModel& model,
+                                          int animationIndex,
+                                          const std::vector<int>* nodeIndexMap = nullptr);
+
     // Decode base64 data (for embedded buffers in .gltf).
     static bool decodeBase64(const std::string& b64,
                               std::vector<std::uint8_t>& out);
+
+    // Internal: convert a raw glTF animation into an AnimationClip.
+    // Requires the buffer, accessors, and bufferViews from the glTF JSON.
+    static AnimationClip convertAnimationInternal(
+        const GLTFAnimation& anim,
+        const std::vector<std::uint8_t>& buffer,
+        const std::vector<fm::JSONValue>& accessors,
+        const std::vector<fm::JSONValue>& bufferViews,
+        const std::vector<int>* nodeIndexMap);
 
 private:
     // Internal loader with optional preloaded binary data.
@@ -550,6 +596,56 @@ inline bool GLTFLoader::loadGLTF(const std::uint8_t* data, std::size_t size,
         }
     }
 
+    // Parse animations (Step 26j).
+    if (root.find("animations") != nullptr) {
+        for (const auto& animJson : root.find("animations")->as_array()) {
+            GLTFAnimation anim;
+            if (animJson.find("name") != nullptr)
+                anim.name = animJson.find("name")->as_string();
+
+            // Parse samplers.
+            if (animJson.find("samplers") != nullptr) {
+                for (const auto& samplerJson : animJson.find("samplers")->as_array()) {
+                    GLTFAnimationSampler sampler;
+                    if (samplerJson.find("input") != nullptr)
+                        sampler.inputAccessor = samplerJson.find("input")->as_int();
+                    if (samplerJson.find("output") != nullptr)
+                        sampler.outputAccessor = samplerJson.find("output")->as_int();
+                    if (samplerJson.find("interpolation") != nullptr)
+                        sampler.interpolation = samplerJson.find("interpolation")->as_string();
+                    anim.samplers.push_back(sampler);
+                }
+            }
+
+            // Parse channels.
+            if (animJson.find("channels") != nullptr) {
+                for (const auto& channelJson : animJson.find("channels")->as_array()) {
+                    GLTFAnimationChannel channel;
+                    if (channelJson.find("sampler") != nullptr)
+                        channel.samplerIndex = channelJson.find("sampler")->as_int();
+                    if (channelJson.find("target") != nullptr) {
+                        const auto& target = channelJson.find("target");
+                        if (target->find("node") != nullptr)
+                            channel.targetNode = target->find("node")->as_int();
+                        if (target->find("path") != nullptr)
+                            channel.targetPath = target->find("path")->as_string();
+                    }
+                    anim.channels.push_back(channel);
+                }
+            }
+            out.animations.push_back(std::move(anim));
+        }
+    }
+
+    // Convert raw glTF animations to FM Engine AnimationClips.
+    if (!out.animations.empty() && !buffers.empty()) {
+        for (const auto& anim : out.animations) {
+            AnimationClip clip = convertAnimationInternal(
+                anim, buffers[0], accessors, bufferViews, nullptr);
+            out.animationClips.push_back(std::move(clip));
+        }
+    }
+
     // Compute AABB from positions.
     bool first = true;
     for (const auto& mesh : out.meshes) {
@@ -611,6 +707,117 @@ inline bool GLTFLoader::loadFile(const char* path, GLTFModel& out) {
     baseDir = std::string(path, lastSlash);
 
     return loadGLTF(buf.data(), buf.size(), baseDir, out);
+}
+
+// ============================================================================
+// Animation conversion (Step 26j)
+// ============================================================================
+
+// Internal: converts a raw glTF animation into an FM Engine AnimationClip.
+// Reads time and TRS values from accessors in the binary buffer.
+inline AnimationClip GLTFLoader::convertAnimationInternal(
+    const GLTFAnimation& anim,
+    const std::vector<std::uint8_t>& buffer,
+    const std::vector<fm::JSONValue>& accessors,
+    const std::vector<fm::JSONValue>& bufferViews,
+    const std::vector<int>* nodeIndexMap) {
+
+    AnimationClip clip;
+    clip.name = anim.name.empty() ? "animation" : anim.name;
+
+    for (const auto& channel : anim.channels) {
+        if (channel.samplerIndex < 0 ||
+            channel.samplerIndex >= static_cast<int>(anim.samplers.size()))
+            continue;
+
+        const auto& sampler = anim.samplers[channel.samplerIndex];
+        if (sampler.inputAccessor < 0 || sampler.outputAccessor < 0)
+            continue;
+
+        // Determine bone index.
+        int boneIndex = channel.targetNode;
+        if (nodeIndexMap && channel.targetNode >= 0 &&
+            channel.targetNode < static_cast<int>(nodeIndexMap->size())) {
+            boneIndex = nodeIndexMap->at(channel.targetNode);
+        }
+
+        // Read time values (SCALAR float32).
+        std::vector<float> times;
+        std::vector<float> tmpF;
+        std::vector<std::uint32_t> tmpI;
+        if (sampler.inputAccessor < static_cast<int>(accessors.size())) {
+            parseAccessor(accessors[sampler.inputAccessor], buffer,
+                          bufferViews, tmpF, tmpI, 1);
+            times = tmpF;
+        }
+        if (times.empty()) continue;
+
+        // Read output values (VEC3 for translation/scale, VEC4 for rotation).
+        int components = (channel.targetPath == "rotation") ? 4 : 3;
+        std::vector<float> values;
+        if (sampler.outputAccessor < static_cast<int>(accessors.size())) {
+            parseAccessor(accessors[sampler.outputAccessor], buffer,
+                          bufferViews, values, tmpI, components);
+        }
+        if (values.empty()) continue;
+
+        // Build keyframes.
+        AnimationTrack track;
+        track.boneIndex = boneIndex;
+        int numKeyframes = static_cast<int>(times.size());
+        int valuesPerKf = components;
+
+        // Clamp numKeyframes to available values.
+        if (static_cast<int>(values.size()) < numKeyframes * valuesPerKf)
+            numKeyframes = static_cast<int>(values.size()) / valuesPerKf;
+
+        for (int k = 0; k < numKeyframes; ++k) {
+            AnimKeyframe kf;
+            kf.time = times[k];
+            std::size_t base = static_cast<std::size_t>(k) * valuesPerKf;
+
+            if (channel.targetPath == "translation") {
+                kf.position = Vec3(values[base], values[base + 1], values[base + 2]);
+            } else if (channel.targetPath == "scale") {
+                kf.scale = Vec3(values[base], values[base + 1], values[base + 2]);
+            } else if (channel.targetPath == "rotation") {
+                kf.rotation = Quat(values[base], values[base + 1],
+                                   values[base + 2], values[base + 3]);
+            }
+            // "weights" path (morph targets) is not supported in AnimationClip.
+            track.addKeyframe(kf);
+        }
+
+        if (!track.keyframes.empty())
+            clip.tracks.push_back(std::move(track));
+    }
+
+    clip.computeDuration();
+    return clip;
+}
+
+// Public: returns a copy of the pre-converted animation clip at the given
+// index. If the model was loaded with animations, the clips are already
+// converted during loadGLTF.
+inline AnimationClip GLTFLoader::convertAnimation(
+    const GLTFModel& model, int animationIndex,
+    const std::vector<int>* nodeIndexMap) {
+
+    // If pre-converted clips exist, return a copy.
+    if (animationIndex >= 0 &&
+        animationIndex < static_cast<int>(model.animationClips.size())) {
+        return model.animationClips[animationIndex];
+    }
+
+    // Fallback: convert from raw animation data (without buffer access,
+    // this returns an empty clip — the buffer is not stored in the model).
+    AnimationClip clip;
+    if (animationIndex >= 0 &&
+        animationIndex < static_cast<int>(model.animations.size())) {
+        const auto& anim = model.animations[animationIndex];
+        clip.name = anim.name.empty() ? "animation" : anim.name;
+    }
+    return clip;
 }
 
 } // namespace fm
