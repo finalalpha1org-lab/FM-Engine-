@@ -281,6 +281,9 @@ target_link_libraries(gpu_bake_test PRIVATE FMEngineCore)
 # Test isolation hardening: timing/state isolation for flaky tests.
 add_executable(test_isolation_test tests/test_isolation_test.cpp)
 target_link_libraries(test_isolation_test PRIVATE FMEngineCore)
+# Editor viewport: camera, grid, display, picking, gizmo, frame (Step 22).
+add_executable(viewport_test tests/viewport_test.cpp)
+target_link_libraries(viewport_test PRIVATE FMEngineCore)
 # Cross-platform backend bootstrap (selectBackend / createDefaultBackend).
 add_executable(backend_bootstrap_test tests/backend_bootstrap_test.cpp
                engine/rhi/null/NullBackend.cpp
@@ -429,6 +432,9 @@ if(FM_ASAN)
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(test_isolation_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(test_isolation_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(viewport_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(viewport_test PRIVATE
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(webgpu_backend_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(webgpu_backend_test PRIVATE
