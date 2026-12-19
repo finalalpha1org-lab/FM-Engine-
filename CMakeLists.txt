@@ -275,6 +275,9 @@ target_link_libraries(material_node_extensions_test PRIVATE FMEngineCore)
 # Material binding contract: multi-material binding safety.
 add_executable(material_binding_contract_test tests/material_binding_contract_test.cpp)
 target_link_libraries(material_binding_contract_test PRIVATE FMEngineCore)
+# GPU bake path: thumbnail bake via WGSL compute shaders.
+add_executable(gpu_bake_test tests/gpu_bake_test.cpp)
+target_link_libraries(gpu_bake_test PRIVATE FMEngineCore)
 # Cross-platform backend bootstrap (selectBackend / createDefaultBackend).
 add_executable(backend_bootstrap_test tests/backend_bootstrap_test.cpp
                engine/rhi/null/NullBackend.cpp
@@ -417,6 +420,9 @@ if(FM_ASAN)
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(material_binding_contract_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(material_binding_contract_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(gpu_bake_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(gpu_bake_test PRIVATE
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(webgpu_backend_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(webgpu_backend_test PRIVATE
