@@ -238,6 +238,10 @@ target_link_libraries(physics_cone_joint_test PRIVATE FMEngineCore)
 # Scripting expansion: class/extends, switch, for loops.
 add_executable(scripting_class_switch_for_test tests/scripting_class_switch_for_test.cpp)
 target_link_libraries(scripting_class_switch_for_test PRIVATE FMEngineCore)
+
+# Audio 3D spatialization: attenuation models, stereo pan, doppler, cones.
+add_executable(audio_3d_spatialization_test tests/audio_3d_spatialization_test.cpp)
+target_link_libraries(audio_3d_spatialization_test PRIVATE FMEngineCore)
 # Cross-platform backend bootstrap (selectBackend / createDefaultBackend).
 add_executable(backend_bootstrap_test tests/backend_bootstrap_test.cpp
                engine/rhi/null/NullBackend.cpp
@@ -350,6 +354,9 @@ if(FM_ASAN)
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(scripting_class_switch_for_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(scripting_class_switch_for_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(audio_3d_spatialization_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(audio_3d_spatialization_test PRIVATE
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(webgpu_backend_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(webgpu_backend_test PRIVATE
