@@ -204,6 +204,10 @@ add_executable(ibl_test tests/ibl_test.cpp
                engine/rhi/BackendFactory.cpp)
 target_link_libraries(ibl_test PRIVATE FMEngineCore)
 
+# Step 19a: 2D physics engine (ported from Godot's godot_physics_2d).
+add_executable(physics2d_test tests/physics2d_test.cpp)
+target_link_libraries(physics2d_test PRIVATE FMEngineCore)
+
 # Cross-platform backend bootstrap (selectBackend / createDefaultBackend).
 add_executable(backend_bootstrap_test tests/backend_bootstrap_test.cpp
                engine/rhi/null/NullBackend.cpp
@@ -297,6 +301,9 @@ if(FM_ASAN)
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(ibl_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(ibl_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(physics2d_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(physics2d_test PRIVATE
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(webgpu_backend_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(webgpu_backend_test PRIVATE
