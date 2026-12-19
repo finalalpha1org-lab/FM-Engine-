@@ -293,6 +293,12 @@ target_link_libraries(panel_render_test PRIVATE FMEngineCore)
 # Asset browser UI: drag-drop, preview, import pipeline (Step 26h).
 add_executable(asset_browser_test tests/asset_browser_test.cpp)
 target_link_libraries(asset_browser_test PRIVATE FMEngineCore)
+# Texture resource manager: Texture/TextureManager over RHI (Step 27a).
+add_executable(texture_test tests/texture_test.cpp engine/rhi/null/NullBackend.cpp engine/rhi/BackendFactory.cpp)
+target_link_libraries(texture_test PRIVATE FMEngineCore)
+# Extended lighting: SpotLight, AreaLight, extended uniforms (Step 27b).
+add_executable(lighting_extended_test tests/lighting_extended_test.cpp)
+target_link_libraries(lighting_extended_test PRIVATE FMEngineCore)
 # Cross-platform backend bootstrap (selectBackend / createDefaultBackend).
 add_executable(backend_bootstrap_test tests/backend_bootstrap_test.cpp
                engine/rhi/null/NullBackend.cpp
@@ -453,6 +459,12 @@ if(FM_ASAN)
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(asset_browser_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(asset_browser_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(texture_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(texture_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(lighting_extended_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(lighting_extended_test PRIVATE
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(webgpu_backend_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(webgpu_backend_test PRIVATE
