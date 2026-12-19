@@ -308,6 +308,14 @@ target_link_libraries(scene_manager_test PRIVATE FMEngineCore)
 # Runtime UI system: in-game UI framework (Step 27e).
 add_executable(runtime_ui_test tests/runtime_ui_test.cpp)
 target_link_libraries(runtime_ui_test PRIVATE FMEngineCore)
+
+# Event system: publish-subscribe event bus (Step 27f).
+add_executable(event_system_test tests/event_system_test.cpp)
+target_link_libraries(event_system_test PRIVATE FMEngineCore)
+
+# Networking: transport abstraction for multiplayer (Step 27f).
+add_executable(networking_test tests/networking_test.cpp)
+target_link_libraries(networking_test PRIVATE FMEngineCore)
 # Cross-platform backend bootstrap (selectBackend / createDefaultBackend).
 add_executable(backend_bootstrap_test tests/backend_bootstrap_test.cpp
                engine/rhi/null/NullBackend.cpp
@@ -483,6 +491,12 @@ if(FM_ASAN)
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(runtime_ui_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(runtime_ui_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(event_system_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(event_system_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(networking_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(networking_test PRIVATE
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(webgpu_backend_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(webgpu_backend_test PRIVATE
