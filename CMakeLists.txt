@@ -305,6 +305,9 @@ target_link_libraries(input_manager_test PRIVATE FMEngineCore)
 # SceneManager: scene lifecycle, transitions, save/load (Step 27d).
 add_executable(scene_manager_test tests/scene_manager_test.cpp)
 target_link_libraries(scene_manager_test PRIVATE FMEngineCore)
+# Runtime UI system: in-game UI framework (Step 27e).
+add_executable(runtime_ui_test tests/runtime_ui_test.cpp)
+target_link_libraries(runtime_ui_test PRIVATE FMEngineCore)
 # Cross-platform backend bootstrap (selectBackend / createDefaultBackend).
 add_executable(backend_bootstrap_test tests/backend_bootstrap_test.cpp
                engine/rhi/null/NullBackend.cpp
@@ -477,6 +480,9 @@ if(FM_ASAN)
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(scene_manager_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(scene_manager_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(runtime_ui_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(runtime_ui_test PRIVATE
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(webgpu_backend_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(webgpu_backend_test PRIVATE
