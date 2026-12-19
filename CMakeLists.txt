@@ -302,6 +302,9 @@ target_link_libraries(lighting_extended_test PRIVATE FMEngineCore)
 # InputManager: unified input with gamepad support (Step 27c).
 add_executable(input_manager_test tests/input_manager_test.cpp)
 target_link_libraries(input_manager_test PRIVATE FMEngineCore)
+# SceneManager: scene lifecycle, transitions, save/load (Step 27d).
+add_executable(scene_manager_test tests/scene_manager_test.cpp)
+target_link_libraries(scene_manager_test PRIVATE FMEngineCore)
 # Cross-platform backend bootstrap (selectBackend / createDefaultBackend).
 add_executable(backend_bootstrap_test tests/backend_bootstrap_test.cpp
                engine/rhi/null/NullBackend.cpp
@@ -471,6 +474,9 @@ if(FM_ASAN)
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(input_manager_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(input_manager_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(scene_manager_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(scene_manager_test PRIVATE
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(webgpu_backend_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(webgpu_backend_test PRIVATE
