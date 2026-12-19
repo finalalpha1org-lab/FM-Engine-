@@ -40,19 +40,6 @@
 
 namespace fm {
 
-// ---- 2D vector helpers (Vec2 lacks cross/perp) -------------------------
-inline float cross2(const Vec2& a, const Vec2& b) {
-    return a.x * b.y - a.y * b.x;
-}
-inline Vec2 perp(const Vec2& v) {
-    return Vec2(-v.y, v.x);  // left perpendicular
-}
-inline Vec2 rotate2(const Vec2& v, float angle) {
-    float c = std::cos(angle);
-    float s = std::sin(angle);
-    return Vec2(v.x * c - v.y * s, v.x * s + v.y * c);
-}
-
 // ============================================================================
 // 2D Collision Shapes
 // ============================================================================
@@ -194,6 +181,10 @@ struct RigidBody2D {
     bool isStatic = false;          // infinite mass, user-driven
     bool isKinematic = false;       // user-driven, pushes dynamics
     bool ccd = false;               // continuous collision detection
+
+    // Collision layer/mask (for Area2D filtering).
+    std::uint32_t layer = 1;
+    std::uint32_t mask = 0xFFFFFFFF;
 
     std::uint32_t id = 0;
 

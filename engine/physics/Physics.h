@@ -56,13 +56,30 @@ struct Joint;
 // Collider (a single collision shape)
 // ============================================================================
 struct Collider {
-    enum class Type { Sphere, Box, Capsule, ConvexHull };
+    enum class Type { Sphere, Box, Capsule, ConvexHull, Cylinder,
+                       ConcavePolygon, Heightmap };
 
     Type type = Type::Sphere;
 
     float radius = 0.5f;            // sphere / capsule radius
     fm::Vec3 halfExtents{0.5f, 0.5f, 0.5f}; // box half-extents (local axes)
     float halfHeight = 1.0f;        // capsule half-length along local Y
+
+    // Cylinder: radius + half-height along local Y.
+    float cylRadius = 0.5f;
+    float cylHalfHeight = 1.0f;
+
+    // Concave polygon (trimesh): triangle list, 3 vertices per triangle.
+    // Local-space. Static bodies only (like Godot's ConcavePolygonShape3D).
+    std::vector<fm::Vec3> triVertices;
+
+    // Heightmap: grid of heights. size = gridWidth * gridHeight.
+    // Local XZ plane, Y = height. Static bodies only.
+    int heightmapWidth = 0;
+    int heightmapHeight = 0;
+    float heightmapCellSize = 1.0f;
+    float heightmapMaxHeight = 0.0f;
+    std::vector<float> heightmapData;
 
     // Convex hull: vertices in local space (must form a convex polyhedron).
     // Collision uses GJK (detection) + EPA (penetration). At least 4 vertices
@@ -117,6 +134,46 @@ struct Collider {
                                        std::max(aabbMax.y, wv.y),
                                        std::max(aabbMax.z, wv.z));
                 }
+                break;
+            }
+            case Type::Cylinder: {
+                // Cylinder: axis along local Y, radius in XZ.
+                fm::Vec3 axis = orientation.rotate(fm::Vec3(0, 1, 0));
+                fm::Vec3 half = axis * cylHalfHeight;
+                fm::Vec3 top = worldCenter + half;
+                fm::Vec3 bot = worldCenter - half;
+                aabbMin = fm::Vec3(std::min(top.x, bot.x) - cylRadius,
+                                   std::min(top.y, bot.y),
+                                   std::min(top.z, bot.z) - cylRadius);
+                aabbMax = fm::Vec3(std::max(top.x, bot.x) + cylRadius,
+                                   std::max(top.y, bot.y),
+                                   std::max(top.z, bot.z) + cylRadius);
+                break;
+            }
+            case Type::ConcavePolygon: {
+                aabbMin = worldCenter;
+                aabbMax = worldCenter;
+                for (const auto& v : triVertices) {
+                    fm::Vec3 wv = worldCenter + orientation.rotate(v);
+                    aabbMin = fm::Vec3(std::min(aabbMin.x, wv.x),
+                                       std::min(aabbMin.y, wv.y),
+                                       std::min(aabbMin.z, wv.z));
+                    aabbMax = fm::Vec3(std::max(aabbMax.x, wv.x),
+                                       std::max(aabbMax.y, wv.y),
+                                       std::max(aabbMax.z, wv.z));
+                }
+                break;
+            }
+            case Type::Heightmap: {
+                float w = static_cast<float>(heightmapWidth) * heightmapCellSize;
+                float h = static_cast<float>(heightmapHeight) * heightmapCellSize;
+                fm::Vec3 ax = orientation.rotate(fm::Vec3(1, 0, 0));
+                fm::Vec3 az = orientation.rotate(fm::Vec3(0, 0, 1));
+                fm::Vec3 halfW = ax * (w * 0.5f);
+                fm::Vec3 halfD = az * (h * 0.5f);
+                aabbMin = worldCenter - halfW - halfD;
+                aabbMax = worldCenter + halfW + halfD +
+                          fm::Vec3(0, heightmapMaxHeight, 0);
                 break;
             }
         }
@@ -668,6 +725,29 @@ inline fm::Vec3 shapeSupport(const fm::Vec3& center, const fm::Quat& orient,
                         (d.dot(axis) >= 0 ? 1.0f : -1.0f);
         return core + d * c.radius;
     }
+    if (c.type == T::Cylinder) {
+        // Cylinder support: the extreme point on the cylinder along d.
+        // The cylinder axis is along local Y. Project d onto the axis;
+        // the extreme point is either on the top/bottom disc or on the
+        // side.
+        fm::Vec3 axis = orient.rotate(fm::Vec3(0, 1, 0));
+        float dAxis = d.dot(axis);
+        // Side component (perpendicular to axis).
+        fm::Vec3 dSide = d - axis * dAxis;
+        float dSideLen = dSide.length();
+        if (dSideLen > 1e-6f) {
+            fm::Vec3 sideDir = dSide / dSideLen;
+            // Support point on the side at height clamped to [-halfH, +halfH].
+            // If d is mostly along the axis, use the cap; otherwise the side.
+            float height = (dAxis >= 0 ? c.cylHalfHeight : -c.cylHalfHeight);
+            // If the direction is more sideways, use the mid-height.
+            if (std::fabs(dAxis) < dSideLen)
+                height = 0.0f;
+            return center + axis * height + sideDir * c.cylRadius;
+        }
+        // Purely axial: use the cap.
+        return center + axis * (dAxis >= 0 ? c.cylHalfHeight : -c.cylHalfHeight);
+    }
     // ConvexHull: extreme vertex.
     fm::Vec3 best = center + orient.rotate(c.hullVertices.front());
     float bestDot = best.dot(d);
@@ -905,6 +985,247 @@ inline bool convexContact(
     return true;
 }
 
+// Triangle vs sphere collision (for concave trimesh vs dynamic sphere).
+// Uses the standard barycentric projection to find the closest point on
+// the triangle to the sphere center (Ericson, Real-Time Collision Detection).
+inline bool triSphere(const fm::Vec3& t0, const fm::Vec3& t1,
+                      const fm::Vec3& t2, const fm::Vec3& center,
+                      float radius, Contact& out) {
+    fm::Vec3 e1 = t1 - t0;
+    fm::Vec3 e2 = t2 - t0;
+    fm::Vec3 p = center - t0;
+
+    float a = e1.dot(e1);
+    float b = e1.dot(e2);
+    float c = e2.dot(e2);
+    float d = e1.dot(p);
+    float e = e2.dot(p);
+    float denom = a * c - b * b;
+
+    if (std::fabs(denom) < 1e-12f) {
+        // Degenerate triangle — test against t0.
+        fm::Vec3 delta = t0 - center;
+        float dist = delta.length();
+        if (dist >= radius) return false;
+        fm::Vec3 normal = dist > 1e-6f ? delta / dist : fm::Vec3(0, 1, 0);
+        out.normal = normal;
+        out.depth = radius - dist;
+        out.point = center + normal * radius;
+        return true;
+    }
+
+    float u = (c * d - b * e) / denom;
+    float v = (a * e - b * d) / denom;
+
+    fm::Vec3 closest;
+    if (u < 0.0f) { u = 0.0f; v = 0.0f; closest = t0; }
+    else if (v < 0.0f || u + v > 1.0f) {
+        u = std::max(0.0f, std::min(1.0f, u));
+        v = 0.0f;
+        closest = t0 + e1 * u;
+    } else {
+        closest = t0 + e1 * u + e2 * v;
+    }
+
+    fm::Vec3 delta = closest - center;
+    float dist = delta.length();
+    if (dist >= radius) return false;
+
+    fm::Vec3 normal = dist > 1e-6f ? delta / dist : fm::Vec3(0, 1, 0);
+    out.normal = normal;
+    out.depth = radius - dist;
+    out.point = center + normal * radius;
+    return true;
+}
+
+// Triangle vs OBB collision (for concave trimesh vs dynamic box).
+inline bool triOBB(const fm::Vec3& t0, const fm::Vec3& t1,
+                   const fm::Vec3& t2, const fm::Vec3& center,
+                   const fm::Quat& orient, const fm::Vec3& half,
+                   Contact& out) {
+    // Transform triangle into box local space.
+    fm::Quat inv = orient.conjugate();
+    fm::Vec3 lt0 = inv.rotate(t0 - center);
+    fm::Vec3 lt1 = inv.rotate(t1 - center);
+    fm::Vec3 lt2 = inv.rotate(t2 - center);
+
+    // Test if any triangle vertex is inside the box (penetration).
+    auto inside = [&](const fm::Vec3& v) -> bool {
+        return std::fabs(v.x) <= half.x && std::fabs(v.y) <= half.y &&
+               std::fabs(v.z) <= half.z;
+    };
+    bool hit = false;
+    float deepest = 0.0f;
+    fm::Vec3 bestNormal(0, 1, 0);
+    fm::Vec3 bestPoint(0, 0, 0);
+
+    for (const auto& v : {lt0, lt1, lt2}) {
+        if (inside(v)) {
+            // Find the minimum penetration axis.
+            float px = half.x - std::fabs(v.x);
+            float py = half.y - std::fabs(v.y);
+            float pz = half.z - std::fabs(v.z);
+            fm::Vec3 n(0, 0, 0);
+            float depth = 0.0f;
+            if (px <= py && px <= pz) { n = fm::Vec3(v.x >= 0 ? 1 : -1, 0, 0); depth = px; }
+            else if (py <= pz) { n = fm::Vec3(0, v.y >= 0 ? 1 : -1, 0); depth = py; }
+            else { n = fm::Vec3(0, 0, v.z >= 0 ? 1 : -1); depth = pz; }
+            // Transform normal back to world space.
+            fm::Vec3 wn = orient.rotate(n);
+            if (depth > deepest) {
+                deepest = depth;
+                bestNormal = wn;
+                bestPoint = center + orient.rotate(v);
+                hit = true;
+            }
+        }
+    }
+
+    if (hit) {
+        out.normal = bestNormal;
+        out.depth = deepest;
+        out.point = bestPoint;
+    }
+    return hit;
+}
+
+// Heightmap collision: test a sphere against the heightfield.
+inline bool heightmapSphere(const Collider& hm,
+                            const fm::Vec3& sphereCenter, float radius,
+                            Contact& out) {
+    // Find the height at the sphere's XZ position.
+    float hx = sphereCenter.x + hm.heightmapWidth * hm.heightmapCellSize * 0.5f;
+    float hz = sphereCenter.z + hm.heightmapHeight * hm.heightmapCellSize * 0.5f;
+    int gx = static_cast<int>(hx / hm.heightmapCellSize);
+    int gz = static_cast<int>(hz / hm.heightmapCellSize);
+    if (gx < 0 || gx >= hm.heightmapWidth || gz < 0 || gz >= hm.heightmapHeight)
+        return false;
+
+    float height = hm.heightmapData[gz * hm.heightmapWidth + gx];
+    float surfaceY = height;
+    float penetration = surfaceY + radius - sphereCenter.y;
+    if (penetration <= 0.0f) return false;
+
+    out.normal = fm::Vec3(0, 1, 0);
+    out.depth = penetration;
+    out.point = fm::Vec3(sphereCenter.x, surfaceY + radius, sphereCenter.z);
+    return true;
+}
+
+// Heightmap collision: test a box against the heightfield (simplified).
+inline bool heightmapOBB(const Collider& hm, const fm::Vec3& center,
+                         const fm::Quat& orient, const fm::Vec3& half,
+                         Contact& out) {
+    // Sample the height at the box's bottom corners.
+    fm::Vec3 corners[8];
+    int idx = 0;
+    for (int sx = -1; sx <= 1; sx += 2)
+        for (int sy = -1; sy <= 1; sy += 2)
+            for (int sz = -1; sz <= 1; sz += 2)
+                corners[idx++] = center + orient.rotate(fm::Vec3(
+                    sx * half.x, sy * half.y, sz * half.z));
+
+    float maxPenetration = 0.0f;
+    fm::Vec3 bestPoint(0, 0, 0);
+    for (const auto& corner : corners) {
+        float hx = corner.x + hm.heightmapWidth * hm.heightmapCellSize * 0.5f;
+        float hz = corner.z + hm.heightmapHeight * hm.heightmapCellSize * 0.5f;
+        int gx = static_cast<int>(hx / hm.heightmapCellSize);
+        int gz = static_cast<int>(hz / hm.heightmapCellSize);
+        if (gx < 0 || gx >= hm.heightmapWidth || gz < 0 || gz >= hm.heightmapHeight)
+            continue;
+        float height = hm.heightmapData[gz * hm.heightmapWidth + gx];
+        float pen = height - corner.y;
+        if (pen > maxPenetration) {
+            maxPenetration = pen;
+            bestPoint = corner;
+        }
+    }
+    if (maxPenetration <= 0.0f) return false;
+
+    out.normal = fm::Vec3(0, 1, 0);
+    out.depth = maxPenetration;
+    out.point = bestPoint;
+    return true;
+}
+
+// Concave polygon (trimesh) vs convex shape collision.
+// Tests each triangle of the concave polygon against the convex shape.
+inline bool concaveContact(
+    const fm::Vec3& cconcave, const fm::Quat& oconcave,
+    const Collider& colConcave,
+    const fm::Vec3& cconvex, const fm::Quat& oconvex,
+    const Collider& colConvex, Contact& out) {
+    bool found = false;
+    float deepest = 0.0f;
+
+    // Transform convex shape's world transform to concave's local space
+    // for triangle testing. Actually, test in world space directly.
+    for (std::size_t i = 0; i + 2 < colConcave.triVertices.size(); i += 3) {
+        fm::Vec3 t0 = cconcave + oconcave.rotate(colConcave.triVertices[i]);
+        fm::Vec3 t1 = cconcave + oconcave.rotate(colConcave.triVertices[i + 1]);
+        fm::Vec3 t2 = cconcave + oconcave.rotate(colConcave.triVertices[i + 2]);
+
+        Contact c;
+        bool hit = false;
+
+        if (colConvex.type == Collider::Type::Sphere) {
+            hit = triSphere(t0, t1, t2, cconvex, colConvex.radius, c);
+        } else if (colConvex.type == Collider::Type::Box) {
+            hit = triOBB(t0, t1, t2, cconvex, oconvex,
+                         colConvex.halfExtents, c);
+        } else if (colConvex.type == Collider::Type::Cylinder ||
+                   colConvex.type == Collider::Type::ConvexHull) {
+            // Approximate: treat as sphere of the bounding radius.
+            float r = colConvex.type == Collider::Type::Cylinder
+                          ? std::max(colConvex.cylRadius, colConvex.cylHalfHeight)
+                          : 1.0f;
+            hit = triSphere(t0, t1, t2, cconvex, r, c);
+        } else if (colConvex.type == Collider::Type::Capsule) {
+            // Approximate: test against the capsule's core sphere.
+            hit = triSphere(t0, t1, t2, cconvex, colConvex.radius, c);
+        }
+
+        if (hit && c.depth > deepest) {
+            deepest = c.depth;
+            out = c;
+            found = true;
+        }
+    }
+    return found;
+}
+
+// Heightmap vs convex shape collision.
+inline bool heightmapContact(
+    const fm::Vec3& chm, const fm::Quat& ohm, const Collider& colHm,
+    const fm::Vec3& cconvex, const fm::Quat& oconvex,
+    const Collider& colConvex, Contact& out) {
+    (void)chm; (void)ohm;
+    bool found = false;
+    float deepest = 0.0f;
+
+    Contact c;
+    bool hit = false;
+
+    if (colConvex.type == Collider::Type::Sphere) {
+        hit = heightmapSphere(colHm, cconvex, colConvex.radius, c);
+    } else if (colConvex.type == Collider::Type::Box) {
+        hit = heightmapOBB(colHm, cconvex, oconvex, colConvex.halfExtents, c);
+    } else if (colConvex.type == Collider::Type::Cylinder) {
+        // Approximate: treat as a sphere at the cylinder center.
+        hit = heightmapSphere(colHm, cconvex, colConvex.cylRadius, c);
+    } else if (colConvex.type == Collider::Type::Capsule) {
+        hit = heightmapSphere(colHm, cconvex, colConvex.radius, c);
+    }
+
+    if (hit && c.depth > deepest) {
+        deepest = c.depth;
+        out = c;
+        found = true;
+    }
+    return found;
+}
+
 // Dispatch narrowphase between two bodies. Checks ALL shape pairs (compound
 // bodies) and keeps the deepest contact. Normal points A -> B.
 inline bool detect(const RigidBody& a, const RigidBody& b, Contact& out) {
@@ -923,10 +1244,30 @@ inline bool detect(const RigidBody& a, const RigidBody& b, Contact& out) {
 
             Contact c;
             bool hit = false;
-            // Convex hull involved: use GJK + EPA for arbitrary convex shapes.
-            if (ca.type == T::ConvexHull || cb.type == T::ConvexHull) {
+            // Convex shapes (hull, cylinder): use GJK + EPA.
+            if (ca.type == T::ConvexHull || cb.type == T::ConvexHull ||
+                ca.type == T::Cylinder || cb.type == T::Cylinder) {
                 hit = phys::convexContact(cwa, owa, ca, cwb, owb, cb, c);
-            } else if (ca.type == T::Sphere && cb.type == T::Sphere) {
+            }
+            // Concave polygon (trimesh): test each triangle.
+            else if (ca.type == T::ConcavePolygon) {
+                hit = concaveContact(cwa, owa, ca, cwb, owb, cb, c);
+            } else if (cb.type == T::ConcavePolygon) {
+                if (concaveContact(cwb, owb, cb, cwa, owa, ca, c)) {
+                    c.normal = -c.normal;
+                    hit = true;
+                }
+            }
+            // Heightmap: test shape against heightfield.
+            else if (ca.type == T::Heightmap) {
+                hit = heightmapContact(cwa, owa, ca, cwb, owb, cb, c);
+            } else if (cb.type == T::Heightmap) {
+                if (heightmapContact(cwb, owb, cb, cwa, owa, ca, c)) {
+                    c.normal = -c.normal;
+                    hit = true;
+                }
+            }
+            else if (ca.type == T::Sphere && cb.type == T::Sphere) {
                 hit = sphereSphere(cwa, ca.radius, cwb, cb.radius, c);
             } else if (ca.type == T::Sphere && cb.type == T::Box) {
                 if (sphereOBB(cwa, ca.radius, cwb, owb, cb.halfExtents, c)) {

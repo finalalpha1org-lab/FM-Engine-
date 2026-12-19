@@ -736,4 +736,18 @@ inline Vec4 mix(const Vec4& a, const Vec4& b, float t) {
     return lerp(a, b, t);
 }
 
+
+// ---- 2D vector helpers (free functions) ----
+inline float cross2(const Vec2& a, const Vec2& b) {
+    return a.x * b.y - a.y * b.x;
+}
+inline Vec2 perp(const Vec2& v) {
+    return Vec2(-v.y, v.x);  // left perpendicular
+}
+inline Vec2 rotate2(const Vec2& v, float angle) {
+    float c = std::cos(angle);
+    float s = std::sin(angle);
+    return Vec2(v.x * c - v.y * s, v.x * s + v.y * c);
+}
+
 } // namespace fm

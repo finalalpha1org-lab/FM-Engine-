@@ -208,6 +208,10 @@ target_link_libraries(ibl_test PRIVATE FMEngineCore)
 add_executable(physics2d_test tests/physics2d_test.cpp)
 target_link_libraries(physics2d_test PRIVATE FMEngineCore)
 
+# Godot port: Tween, Camera2D, Area2D, Image, InputMap, 3D colliders.
+add_executable(godot_port_test tests/godot_port_test.cpp)
+target_link_libraries(godot_port_test PRIVATE FMEngineCore)
+
 # Cross-platform backend bootstrap (selectBackend / createDefaultBackend).
 add_executable(backend_bootstrap_test tests/backend_bootstrap_test.cpp
                engine/rhi/null/NullBackend.cpp
@@ -304,6 +308,9 @@ if(FM_ASAN)
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(physics2d_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(physics2d_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(godot_port_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(godot_port_test PRIVATE
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(webgpu_backend_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(webgpu_backend_test PRIVATE
