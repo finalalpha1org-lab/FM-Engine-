@@ -258,6 +258,10 @@ target_link_libraries(gltf_animation_test PRIVATE FMEngineCore)
 # Profiling system: frame timing, scoped regions, memory/GPU budgets.
 add_executable(profiling_system_test tests/profiling_system_test.cpp)
 target_link_libraries(profiling_system_test PRIVATE FMEngineCore)
+
+# Prefab serialization: full prefab round-trip (save/load/instantiate).
+add_executable(prefab_serialization_test tests/prefab_serialization_test.cpp)
+target_link_libraries(prefab_serialization_test PRIVATE FMEngineCore)
 # Cross-platform backend bootstrap (selectBackend / createDefaultBackend).
 add_executable(backend_bootstrap_test tests/backend_bootstrap_test.cpp
                engine/rhi/null/NullBackend.cpp
@@ -385,6 +389,9 @@ if(FM_ASAN)
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(profiling_system_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(profiling_system_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(prefab_serialization_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(prefab_serialization_test PRIVATE
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(webgpu_backend_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(webgpu_backend_test PRIVATE
