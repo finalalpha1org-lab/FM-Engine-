@@ -212,6 +212,9 @@ target_link_libraries(physics2d_test PRIVATE FMEngineCore)
 add_executable(godot_port_test tests/godot_port_test.cpp)
 target_link_libraries(godot_port_test PRIVATE FMEngineCore)
 
+# Open-source ports: ImageLoader (stb_image), JSON (nlohmann/json).
+add_executable(opensource_port_test tests/opensource_port_test.cpp)
+target_link_libraries(opensource_port_test PRIVATE FMEngineCore)
 # Cross-platform backend bootstrap (selectBackend / createDefaultBackend).
 add_executable(backend_bootstrap_test tests/backend_bootstrap_test.cpp
                engine/rhi/null/NullBackend.cpp
@@ -311,6 +314,9 @@ if(FM_ASAN)
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(godot_port_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(godot_port_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(opensource_port_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(opensource_port_test PRIVATE
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(webgpu_backend_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(webgpu_backend_test PRIVATE
