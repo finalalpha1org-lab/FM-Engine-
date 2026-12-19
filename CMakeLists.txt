@@ -278,6 +278,9 @@ target_link_libraries(material_binding_contract_test PRIVATE FMEngineCore)
 # GPU bake path: thumbnail bake via WGSL compute shaders.
 add_executable(gpu_bake_test tests/gpu_bake_test.cpp)
 target_link_libraries(gpu_bake_test PRIVATE FMEngineCore)
+# Test isolation hardening: timing/state isolation for flaky tests.
+add_executable(test_isolation_test tests/test_isolation_test.cpp)
+target_link_libraries(test_isolation_test PRIVATE FMEngineCore)
 # Cross-platform backend bootstrap (selectBackend / createDefaultBackend).
 add_executable(backend_bootstrap_test tests/backend_bootstrap_test.cpp
                engine/rhi/null/NullBackend.cpp
@@ -423,6 +426,9 @@ if(FM_ASAN)
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(gpu_bake_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(gpu_bake_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(test_isolation_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(test_isolation_test PRIVATE
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(webgpu_backend_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(webgpu_backend_test PRIVATE
