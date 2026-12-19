@@ -88,7 +88,9 @@
 - [ ] **Step 23:** Multi-threading / Job system for ECS, rendering command recording, and asset loading.
 - [ ] **Step 24:** Profiling, memory/GPU budget tracking, packaging/cook pipeline, and release builds.
   - [ ] **24a:** Hot-reload — asset & script hot-reload during editing
-  - [ ] **24b:** Reflection system — type reflection for editor property editing & serialization
+  - [x] **24b:** Reflection system — runtime type info, properties, enums, serialization. `engine/core/Reflection.h`: `TypeDescriptor` (name, size, alignment, kind, base class), `PropertyDescriptor` (name, type, offset, size, kind, readonly, display label, min/max range), `MethodDescriptor` (name, signature, invoker), `EnumDescriptor` (name, underlying type, named values with find/findByName/isValid), `TypeRegistry` (singleton registry: type/property/method/enum registration and lookup, runtime getProperty/setProperty with type-safe std::any dispatch, invokeMethod, serialize to key=value strings). Macros: `REFLECT_TYPE`, `REFLECT_PROPERTY`, `REFLECT_PROPERTY_LABEL`, `REFLECT_PROPERTY_RANGE`, `REFLECT_PROPERTY_READONLY`, `REFLECT_METHOD`, `REFLECT_ENUM_VALUES`. Type kind auto-detected via template specialization + `std::is_enum`. Integer/enum properties handled correctly for 32-bit and 64-bit underlying types. `tests/reflection_system_test.cpp`: 91 checks (type registration, property registration with labels/ranges/readonly, enum registration and lookup, runtime get/set for float/bool/string/enum/int, wrong-type rejection, readonly enforcement, serialization, method registration, counter property access, display names).
+
+  - [x] **24b:** Reflection system — type reflection for editor property editing & serialization
 
 
 ## Phase 7: Asset & Content Pipeline (Steps 25–26)

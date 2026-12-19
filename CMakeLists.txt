@@ -246,6 +246,10 @@ target_link_libraries(audio_3d_spatialization_test PRIVATE FMEngineCore)
 # Navigation & pathfinding: NavGrid, NavMesh, A*, NavAgent.
 add_executable(navigation_pathfinding_test tests/navigation_pathfinding_test.cpp)
 target_link_libraries(navigation_pathfinding_test PRIVATE FMEngineCore)
+
+# Reflection system: runtime type info, properties, enums, serialization.
+add_executable(reflection_system_test tests/reflection_system_test.cpp)
+target_link_libraries(reflection_system_test PRIVATE FMEngineCore)
 # Cross-platform backend bootstrap (selectBackend / createDefaultBackend).
 add_executable(backend_bootstrap_test tests/backend_bootstrap_test.cpp
                engine/rhi/null/NullBackend.cpp
@@ -364,6 +368,9 @@ if(FM_ASAN)
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(navigation_pathfinding_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(navigation_pathfinding_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(reflection_system_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(reflection_system_test PRIVATE
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(webgpu_backend_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(webgpu_backend_test PRIVATE
