@@ -218,6 +218,10 @@ target_link_libraries(opensource_port_test PRIVATE FMEngineCore)
 
 add_executable(audio_gltf_port_test tests/audio_gltf_port_test.cpp)
 target_link_libraries(audio_gltf_port_test PRIVATE FMEngineCore)
+
+# Open-source ports: EnTT ECS + Dear ImGui.
+add_executable(ecs_imgui_port_test tests/ecs_imgui_port_test.cpp)
+target_link_libraries(ecs_imgui_port_test PRIVATE FMEngineCore)
 # Cross-platform backend bootstrap (selectBackend / createDefaultBackend).
 add_executable(backend_bootstrap_test tests/backend_bootstrap_test.cpp
                engine/rhi/null/NullBackend.cpp
@@ -320,6 +324,7 @@ if(FM_ASAN)
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(opensource_port_test PRIVATE -fsanitize=address,undefined)
     target_link_options(audio_gltf_port_test PRIVATE -fsanitize=address,undefined)
+    target_link_options(ecs_imgui_port_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(opensource_port_test PRIVATE
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(webgpu_backend_test PRIVATE -fsanitize=address,undefined)
