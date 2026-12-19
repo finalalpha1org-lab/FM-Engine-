@@ -18,6 +18,7 @@
 #pragma once
 
 #include "../rhi/RHI.h"
+#include "Frustum.h"
 #include "shared/MeshUpload.h"
 
 #include <cstdint>
@@ -38,6 +39,14 @@ struct DeferredDrawItem {
     std::uint32_t instanceCount = 1;
     std::uint32_t firstIndex = 0;
     std::int32_t baseVertex = 0;
+
+    // ---- Culling / LOD (Step 18d) ----
+    // Optional world-space AABB for frustum culling. An empty/invalid
+    // AABB (min > max) disables culling for this item.
+    AABB bounds;
+    bool hasBounds = false;
+    float viewDistance = 0.0f;  // camera → item center distance (LOD)
+    std::uint32_t lod = 0;       // selected LOD level (set by Culler)
 };
 
 // Deferred (G-buffer) renderer: renders geometry into a G-buffer and

@@ -31,123 +31,64 @@ namespace webgpu {
 // shadow-map test. Binding 0 is a uniform Globals block, binding 1 is
 // the shadow-map depth texture, binding 2 is a sampler.
 inline const char* defaultShaderSource() {
-    return
-        "struct Globals {
-"
-        "    vp: mat4x4<f32>,
-"
-        "    shadowMat: mat4x4<f32>,
-"
-        "    baseColor: vec4<f32>,
-"
-        "    ambient: vec4<f32>,
-"
-        "    dirDir: vec4<f32>,
-"
-        "    dirColor: vec4<f32>,
-"
-        "    pointPos: vec4<f32>,
-"
-        "    pointColor: vec4<f32>,
-"
-        "    pointParams: vec4<f32>,
-"
-        "};
-"
-        "struct VertexOut {
-"
-        "    @builtin(position) position: vec4f,
-"
-        "    @location(0) color: vec4f,
-"
-        "    @location(1) worldPos: vec3f,
-"
-        "    @location(2) shadowPos: vec4f,
-"
-        "    @location(3) uv: vec2f,
-"
-        "};
-"
-        "@group(0) @binding(0) var<uniform> g: Globals;
-"
-        "@group(0) @binding(1) var shadowTex: texture_2d<f32>;
-"
-        "@group(0) @binding(2) var samp: sampler;
-"
-        "@group(0) @binding(3) var diffuseTex: texture_2d<f32>;
-"
-        "@vertex
-"
-        "fn vs_main(@location(0) position: vec3f,
-"
-        "           @location(1) normal: vec3f,
-"
-        "           @location(2) uv: vec2f) -> VertexOut {
-"
-        "    var out: VertexOut;
-"
-        "    out.position = g.vp * vec4f(position, 1.0);
-"
-        "    out.worldPos = position;
-"
-        "    out.shadowPos = g.shadowMat * vec4f(position, 1.0);
-"
-        "    out.color = g.baseColor;
-"
-        "    out.uv = uv;
-"
-        "    return out;
-"
-        "}
-"
-        "@fragment
-"
-        "fn fs_main(in: VertexOut) -> @location(0) vec4f {
-"
-        "    var normal = normalize(vec3f(0.0, 0.0, 1.0));
-"
-        "    // Directional light.
-"
-        "    var dir = normalize(-g.dirDir.xyz);
-"
-        "    var ndl = max(dot(normal, dir), 0.0);
-"
-        "    var lighting = g.ambient + g.dirColor * ndl;
-"
-        "    // Point light with distance falloff.
-"
-        "    var toPoint = in.worldPos - g.pointPos.xyz;
-"
-        "    var dist = length(toPoint);
-"
-        "    var range = g.pointParams.x;
-"
-        "    if (range > 0.0 && dist < range) {
-"
-        "        var factor = clamp(1.0 - pow(dist / range, g.pointParams.y + 1.0), 0.0, 1.0);
-"
-        "        var pldir = normalize(-toPoint);
-"
-        "        lighting = lighting + g.pointColor * max(dot(normal, pldir), 0.0) * factor;
-"
-        "    }
-"
-        "    // Shadow test against the shadow map.
-"
-        "    var shadowCoord = in.shadowPos.xy / in.shadowPos.w * 0.5 + 0.5;
-"
-        "    var shadowDepth = textureSample(shadowTex, samp, shadowCoord.xy).r;
-"
-        "    var shadow = in.shadowPos.z / in.shadowPos.w <= shadowDepth + 0.001 ? 1.0 : 0.25;
-"
-        "    // Diffuse texture modulation.
-"
-        "    var texColor = textureSample(diffuseTex, samp, in.uv);
-"
-        "    return in.color * texColor.rgb * lighting * shadow;
-"
-        "}
-";
+    return R"wgslc(struct Globals {
+    vp: mat4x4<f32>,
+    shadowMat: mat4x4<f32>,
+    baseColor: vec4<f32>,
+    ambient: vec4<f32>,
+    dirDir: vec4<f32>,
+    dirColor: vec4<f32>,
+    pointPos: vec4<f32>,
+    pointColor: vec4<f32>,
+    pointParams: vec4<f32>,
+};
+struct VertexOut {
+    @builtin(position) position: vec4f,
+    @location(0) color: vec4f,
+    @location(1) worldPos: vec3f,
+    @location(2) shadowPos: vec4f,
+    @location(3) uv: vec2f,
+};
+@group(0) @binding(0) var<uniform> g: Globals;
+@group(0) @binding(1) var shadowTex: texture_2d<f32>;
+@group(0) @binding(2) var samp: sampler;
+@group(0) @binding(3) var diffuseTex: texture_2d<f32>;
+@vertex
+fn vs_main(@location(0) position: vec3f,
+           @location(1) normal: vec3f,
+           @location(2) uv: vec2f) -> VertexOut {
+    var out: VertexOut;
+    out.position = g.vp * vec4f(position, 1.0);
+    out.worldPos = position;
+    out.shadowPos = g.shadowMat * vec4f(position, 1.0);
+    out.color = g.baseColor;
+    out.uv = uv;
+    return out;
+}
+@fragment
+fn fs_main(in: VertexOut) -> @location(0) vec4f {
+    var normal = normalize(vec3f(0.0, 0.0, 1.0));
+    // Directional light.
+    var dir = normalize(-g.dirDir.xyz);
+    var ndl = max(dot(normal, dir), 0.0);
+    var lighting = g.ambient + g.dirColor * ndl;
+    // Point light with distance falloff.
+    var toPoint = in.worldPos - g.pointPos.xyz;
+    var dist = length(toPoint);
+    var range = g.pointParams.x;
+    if (range > 0.0 && dist < range) {
+        var factor = clamp(1.0 - pow(dist / range, g.pointParams.y + 1.0), 0.0, 1.0);
+        var pldir = normalize(-toPoint);
+        lighting = lighting + g.pointColor * max(dot(normal, pldir), 0.0) * factor;
+    }
+    // Shadow test against the shadow map.
+    var shadowCoord = in.shadowPos.xy / in.shadowPos.w * 0.5 + 0.5;
+    var shadowDepth = textureSample(shadowTex, samp, shadowCoord.xy).r;
+    var shadow = in.shadowPos.z / in.shadowPos.w <= shadowDepth + 0.001 ? 1.0 : 0.25;
+    // Diffuse texture modulation.
+    var texColor = textureSample(diffuseTex, samp, in.uv);
+    return in.color * texColor.rgb * lighting * shadow;
+})wgslc";
 }
 
 // Built-in PBR WGSL shader (Step 18b): a single module hosting the
@@ -184,309 +125,157 @@ inline const char* defaultShaderSource() {
 //   lighting:   0 = uniforms, 1 = albedoTex, 2 = normalTex,
 //               3 = materialTex, 4 = samp
 inline const char* pbrShaderSource() {
-    return
-        "struct Globals {
-"
-        "    vp: mat4x4<f32>,
-"
-        "    shadowMat: mat4x4<f32>,
-"
-        "    baseColor: vec4<f32>,
-"
-        "    materialParams: vec4<f32>,
-"
-        "    ambient: vec4<f32>,
-"
-        "    dirDir: vec4<f32>,
-"
-        "    dirColor: vec4<f32>,
-"
-        "    pointPos: vec4<f32>,
-"
-        "    pointColor: vec4<f32>,
-"
-        "    pointParams: vec4<f32>,
-"
-        "};
-"
-        "struct VertexOut {
-"
-        "    @builtin(position) position: vec4f,
-"
-        "    @location(0) color: vec4f,
-"
-        "    @location(1) worldPos: vec3f,
-"
-        "    @location(2) shadowPos: vec4f,
-"
-        "    @location(3) uv: vec2f,
-"
-        "    @location(4) normal: vec3f,
-"
-        "};
-"
-        "@group(0) @binding(0) var<uniform> g: Globals;
-"
-        "@group(0) @binding(1) var shadowTex: texture_2d<f32>;
-"
-        "@group(0) @binding(2) var samp: sampler;
-"
-        "@group(0) @binding(3) var diffuseTex: texture_2d<f32>;
-"
-        "@group(0) @binding(4) var normalTex: texture_2d<f32>;
-"
-        "@group(0) @binding(5) var albedoTex: texture_2d<f32>;
-"
-        "@group(0) @binding(6) var materialTex: texture_2d<f32>;
-"
-        "
-"
-        "fn schlick(f0: vec3f, vdoth: f32) -> vec3f {
-"
-        "    return f0 + (vec3f(1.0) - f0) * pow(clamp(1.0 - vdoth, 0.0, 1.0), 5.0);
-"
-        "}
-"
-        "fn distributionGGX(n: vec3f, h: vec3f, rough: f32) -> f32 {
-"
-        "    let a = rough * rough;
-"
-        "    let a2 = a * a;
-"
-        "    let ndh = max(dot(n, h), 0.0);
-"
-        "    let denom = (ndh * ndh) * (a2 - 1.0) + 1.0;
-"
-        "    return a2 / (3.14159265 * denom * denom);
-"
-        "}
-"
-        "fn geometrySmith(n: vec3f, v: vec3f, l: vec3f, rough: f32) -> f32 {
-"
-        "    let k = ((rough + 1.0) * (rough + 1.0)) / 8.0;
-"
-        "    let nv = max(dot(n, v), 0.0);
-"
-        "    let nl = max(dot(n, l), 0.0);
-"
-        "    return nl / (nv * (1.0 - k) + k + 0.0001);
-"
-        "}
-"
-        "fn pbrLight(albedo: vec3f, normal: vec3f, viewDir: vec3f,
-"
-        "            metallic: f32, roughness: f32,
-"
-        "            lightDir: vec3f, lightColor: vec3f) -> vec3f {
-"
-        "    let ndl = max(dot(normal, lightDir), 0.0);
-"
-        "    if (ndl <= 0.0) { return vec3f(0.0); }
-"
-        "    let h = normalize(viewDir + lightDir);
-"
-        "    let f0 = mix(vec3f(0.04), albedo, metallic);
-"
-        "    let spec = distributionGGX(normal, h, roughness)
-"
-        "        * geometrySmith(normal, viewDir, lightDir, roughness)
-"
-        "        * schlick(f0, max(dot(viewDir, h), 0.0));
-"
-        "    let kd = (vec3f(1.0) - f0) * (1.0 - metallic);
-"
-        "    return (kd * albedo / 3.14159265 + spec) * lightColor * ndl;
-"
-        "}
-"
-        "@vertex
-"
-        "fn vs_main(@location(0) position: vec3f,
-"
-        "           @location(1) normal: vec3f,
-"
-        "           @location(2) uv: vec2f) -> VertexOut {
-"
-        "    var out: VertexOut;
-"
-        "    out.position = g.vp * vec4f(position, 1.0);
-"
-        "    out.worldPos = position;
-"
-        "    out.shadowPos = g.shadowMat * vec4f(position, 1.0);
-"
-        "    out.color = g.baseColor;
-"
-        "    out.uv = uv;
-"
-        "    out.normal = normal;
-"
-        "    return out;
-"
-        "}
-"
-        "
-"
-        "// Fullscreen-quad vertex shader for the lighting pass.
-"
-        "@vertex
-"
-        "fn vs_quad(@location(0) pos: vec2f) -> @builtin(position) vec4f {
-"
-        "    return vec4f(pos, 0.0, 1.0);
-"
-        "}
-"
-        "
-"
-        "@fragment
-"
-        "fn fs_forward(in: VertexOut) -> @location(0) vec4f {
-"
-        "    var albedo = g.baseColor.rgb;
-"
-        "    var texColor = textureSample(diffuseTex, samp, in.uv).rgb;
-"
-        "    albedo *= texColor;
-"
-        "    var normal = normalize(in.normal);
-"
-        "    // Normal map blend (tangent-space normal in world Z).
-"
-        "    var nTex = textureSample(normalTex, samp, in.uv).rgb * 2.0 - 1.0;
-"
-        "    normal = normalize(normal + nTex * g.materialParams.z);
-"
-        "    var viewDir = normalize(-in.worldPos);
-"
-        "    var metallic = g.materialParams.x;
-"
-        "    var roughness = max(g.materialParams.y, 0.04);
-"
-        "    var lighting = g.ambient.rgb * albedo * g.materialParams.w;
-"
-        "    // Directional light.
-"
-        "    lighting += pbrLight(albedo, normal, viewDir, metallic, roughness,
-"
-        "                        normalize(-g.dirDir.xyz), g.dirColor.rgb);
-"
-        "    // Point light with distance falloff.
-"
-        "    var toPoint = in.worldPos - g.pointPos.xyz;
-"
-        "    var dist = length(toPoint);
-"
-        "    var range = g.pointParams.x;
-"
-        "    if (range > 0.0 && dist < range) {
-"
-        "        var factor = clamp(1.0 - pow(dist / range, g.pointParams.y + 1.0), 0.0, 1.0);
-"
-        "        lighting += pbrLight(albedo, normal, viewDir, metallic, roughness,
-"
-        "                            normalize(-toPoint), g.pointColor.rgb) * factor;
-"
-        "    }
-"
-        "    // Shadow test against the shadow map.
-"
-        "    var shadowCoord = in.shadowPos.xy / in.shadowPos.w * 0.5 + 0.5;
-"
-        "    var shadowDepth = textureSample(shadowTex, samp, shadowCoord.xy).r;
-"
-        "    var shadow = in.shadowPos.z / in.shadowPos.w <= shadowDepth + 0.001 ? 1.0 : 0.25;
-"
-        "    return vec4f(lighting * shadow, g.baseColor.a);
-"
-        "}
-"
-        "
-"
-        "@fragment
-"
-        "fn fs_gbuffer(in: VertexOut) -> @location(0) vec4f,
-"
-        "                   @location(1) vec4f,
-"
-        "                   @location(2) vec4f {
-"
-        "    var albedo = g.baseColor;
-"
-        "    var texColor = textureSample(diffuseTex, samp, in.uv);
-"
-        "    albedo.rgb *= texColor.rgb;
-"
-        "    var normal = normalize(in.normal);
-"
-        "    var nTex = textureSample(normalTex, samp, in.uv).rgb * 2.0 - 1.0;
-"
-        "    normal = normalize(normal + nTex * g.materialParams.z);
-"
-        "    // Encode the world normal to [0, 1] for RGBA8 storage.
-"
-        "    var normalOut = normal * 0.5 + 0.5;
-"
-        "    var materialOut = vec4f(g.materialParams.x, g.materialParams.y,
-"
-        "                           g.materialParams.z, g.materialParams.w);
-"
-        "    return albedo, vec4f(normalOut, 1.0), materialOut;
-"
-        "}
-"
-        "
-"
-        "@fragment
-"
-        "fn fs_lighting(@location(0) uv: vec2f) -> @location(0) vec4f {
-"
-        "    var albedo = textureSample(albedoTex, samp, uv).rgb;
-"
-        "    var normalEnc = textureSample(normalTex, samp, uv).rgb;
-"
-        "    var material = textureSample(materialTex, samp, uv);
-"
-        "    var normal = normalize(normalEnc * 2.0 - 1.0);
-"
-        "    var metallic = material.r;
-"
-        "    var roughness = max(material.g, 0.04);
-"
-        "    var ao = material.a;
-"
-        "    var viewDir = normalize(vec3f(0.0, 0.0, 1.0));
-"
-        "    var lighting = g.ambient.rgb * albedo * ao;
-"
-        "    lighting += pbrLight(albedo, normal, viewDir, metallic, roughness,
-"
-        "                        normalize(-g.dirDir.xyz), g.dirColor.rgb);
-"
-        "    var toPoint = vec3f(uv, 0.0) * 100.0 - g.pointPos.xyz;
-"
-        "    var dist = length(toPoint);
-"
-        "    var range = g.pointParams.x;
-"
-        "    if (range > 0.0 && dist < range) {
-"
-        "        var factor = clamp(1.0 - pow(dist / range, g.pointParams.y + 1.0), 0.0, 1.0);
-"
-        "        lighting += pbrLight(albedo, normal, viewDir, metallic, roughness,
-"
-        "                            normalize(-toPoint), g.pointColor.rgb) * factor;
-"
-        "    }
-"
-        "    // Reinhard tone mapping + gamma correction.
-"
-        "    var mapped = lighting / (lighting + vec3f(1.0));
-"
-        "    return vec4f(pow(mapped, vec3f(1.0 / 2.2)), 1.0);
-"
-        "}
-";
+    return R"wgslc(struct Globals {
+    vp: mat4x4<f32>,
+    shadowMat: mat4x4<f32>,
+    baseColor: vec4<f32>,
+    materialParams: vec4<f32>,
+    ambient: vec4<f32>,
+    dirDir: vec4<f32>,
+    dirColor: vec4<f32>,
+    pointPos: vec4<f32>,
+    pointColor: vec4<f32>,
+    pointParams: vec4<f32>,
+};
+struct VertexOut {
+    @builtin(position) position: vec4f,
+    @location(0) color: vec4f,
+    @location(1) worldPos: vec3f,
+    @location(2) shadowPos: vec4f,
+    @location(3) uv: vec2f,
+    @location(4) normal: vec3f,
+};
+@group(0) @binding(0) var<uniform> g: Globals;
+@group(0) @binding(1) var shadowTex: texture_2d<f32>;
+@group(0) @binding(2) var samp: sampler;
+@group(0) @binding(3) var diffuseTex: texture_2d<f32>;
+@group(0) @binding(4) var normalTex: texture_2d<f32>;
+@group(0) @binding(5) var albedoTex: texture_2d<f32>;
+@group(0) @binding(6) var materialTex: texture_2d<f32>;
+
+fn schlick(f0: vec3f, vdoth: f32) -> vec3f {
+    return f0 + (vec3f(1.0) - f0) * pow(clamp(1.0 - vdoth, 0.0, 1.0), 5.0);
+}
+fn distributionGGX(n: vec3f, h: vec3f, rough: f32) -> f32 {
+    let a = rough * rough;
+    let a2 = a * a;
+    let ndh = max(dot(n, h), 0.0);
+    let denom = (ndh * ndh) * (a2 - 1.0) + 1.0;
+    return a2 / (3.14159265 * denom * denom);
+}
+fn geometrySmith(n: vec3f, v: vec3f, l: vec3f, rough: f32) -> f32 {
+    let k = ((rough + 1.0) * (rough + 1.0)) / 8.0;
+    let nv = max(dot(n, v), 0.0);
+    let nl = max(dot(n, l), 0.0);
+    return nl / (nv * (1.0 - k) + k + 0.0001);
+}
+fn pbrLight(albedo: vec3f, normal: vec3f, viewDir: vec3f,
+            metallic: f32, roughness: f32,
+            lightDir: vec3f, lightColor: vec3f) -> vec3f {
+    let ndl = max(dot(normal, lightDir), 0.0);
+    if (ndl <= 0.0) { return vec3f(0.0); }
+    let h = normalize(viewDir + lightDir);
+    let f0 = mix(vec3f(0.04), albedo, metallic);
+    let spec = distributionGGX(normal, h, roughness)
+        * geometrySmith(normal, viewDir, lightDir, roughness)
+        * schlick(f0, max(dot(viewDir, h), 0.0));
+    let kd = (vec3f(1.0) - f0) * (1.0 - metallic);
+    return (kd * albedo / 3.14159265 + spec) * lightColor * ndl;
+}
+@vertex
+fn vs_main(@location(0) position: vec3f,
+           @location(1) normal: vec3f,
+           @location(2) uv: vec2f) -> VertexOut {
+    var out: VertexOut;
+    out.position = g.vp * vec4f(position, 1.0);
+    out.worldPos = position;
+    out.shadowPos = g.shadowMat * vec4f(position, 1.0);
+    out.color = g.baseColor;
+    out.uv = uv;
+    out.normal = normal;
+    return out;
+}
+
+// Fullscreen-quad vertex shader for the lighting pass.
+@vertex
+fn vs_quad(@location(0) pos: vec2f) -> @builtin(position) vec4f {
+    return vec4f(pos, 0.0, 1.0);
+}
+
+@fragment
+fn fs_forward(in: VertexOut) -> @location(0) vec4f {
+    var albedo = g.baseColor.rgb;
+    var texColor = textureSample(diffuseTex, samp, in.uv).rgb;
+    albedo *= texColor;
+    var normal = normalize(in.normal);
+    // Normal map blend (tangent-space normal in world Z).
+    var nTex = textureSample(normalTex, samp, in.uv).rgb * 2.0 - 1.0;
+    normal = normalize(normal + nTex * g.materialParams.z);
+    var viewDir = normalize(-in.worldPos);
+    var metallic = g.materialParams.x;
+    var roughness = max(g.materialParams.y, 0.04);
+    var lighting = g.ambient.rgb * albedo * g.materialParams.w;
+    // Directional light.
+    lighting += pbrLight(albedo, normal, viewDir, metallic, roughness,
+                        normalize(-g.dirDir.xyz), g.dirColor.rgb);
+    // Point light with distance falloff.
+    var toPoint = in.worldPos - g.pointPos.xyz;
+    var dist = length(toPoint);
+    var range = g.pointParams.x;
+    if (range > 0.0 && dist < range) {
+        var factor = clamp(1.0 - pow(dist / range, g.pointParams.y + 1.0), 0.0, 1.0);
+        lighting += pbrLight(albedo, normal, viewDir, metallic, roughness,
+                            normalize(-toPoint), g.pointColor.rgb) * factor;
+    }
+    // Shadow test against the shadow map.
+    var shadowCoord = in.shadowPos.xy / in.shadowPos.w * 0.5 + 0.5;
+    var shadowDepth = textureSample(shadowTex, samp, shadowCoord.xy).r;
+    var shadow = in.shadowPos.z / in.shadowPos.w <= shadowDepth + 0.001 ? 1.0 : 0.25;
+    return vec4f(lighting * shadow, g.baseColor.a);
+}
+
+@fragment
+fn fs_gbuffer(in: VertexOut) -> @location(0) vec4f,
+                   @location(1) vec4f,
+                   @location(2) vec4f {
+    var albedo = g.baseColor;
+    var texColor = textureSample(diffuseTex, samp, in.uv);
+    albedo.rgb *= texColor.rgb;
+    var normal = normalize(in.normal);
+    var nTex = textureSample(normalTex, samp, in.uv).rgb * 2.0 - 1.0;
+    normal = normalize(normal + nTex * g.materialParams.z);
+    // Encode the world normal to [0, 1] for RGBA8 storage.
+    var normalOut = normal * 0.5 + 0.5;
+    var materialOut = vec4f(g.materialParams.x, g.materialParams.y,
+                           g.materialParams.z, g.materialParams.w);
+    return albedo, vec4f(normalOut, 1.0), materialOut;
+}
+
+@fragment
+fn fs_lighting(@location(0) uv: vec2f) -> @location(0) vec4f {
+    var albedo = textureSample(albedoTex, samp, uv).rgb;
+    var normalEnc = textureSample(normalTex, samp, uv).rgb;
+    var material = textureSample(materialTex, samp, uv);
+    var normal = normalize(normalEnc * 2.0 - 1.0);
+    var metallic = material.r;
+    var roughness = max(material.g, 0.04);
+    var ao = material.a;
+    var viewDir = normalize(vec3f(0.0, 0.0, 1.0));
+    var lighting = g.ambient.rgb * albedo * ao;
+    lighting += pbrLight(albedo, normal, viewDir, metallic, roughness,
+                        normalize(-g.dirDir.xyz), g.dirColor.rgb);
+    var toPoint = vec3f(uv, 0.0) * 100.0 - g.pointPos.xyz;
+    var dist = length(toPoint);
+    var range = g.pointParams.x;
+    if (range > 0.0 && dist < range) {
+        var factor = clamp(1.0 - pow(dist / range, g.pointParams.y + 1.0), 0.0, 1.0);
+        lighting += pbrLight(albedo, normal, viewDir, metallic, roughness,
+                            normalize(-toPoint), g.pointColor.rgb) * factor;
+    }
+    // Reinhard tone mapping + gamma correction.
+    var mapped = lighting / (lighting + vec3f(1.0));
+    return vec4f(pow(mapped, vec3f(1.0 / 2.2)), 1.0);
+})wgslc";
 }
 
 } // namespace webgpu
@@ -520,6 +309,7 @@ public:
         const VertexFormat& format) override;
     std::unique_ptr<RHIPipeline> createLightingPipeline() override;
     std::unique_ptr<RHIPipeline> createPostProcessPipeline() override;
+    std::unique_ptr<RHIPipeline> createComputePipeline() override;
     std::unique_ptr<RHIRenderTarget> createColorRenderTarget(
         int width, int height, RHITextureFormat colorFormat,
         bool withDepth) override;
@@ -742,17 +532,22 @@ public:
     void begin() override;
     void end() override;
     void setClearColor(const Vec4& color) override;
+    void setViewport(float x, float y, float width, float height) override;
+    void setScissor(int x, int y, int width, int height) override;
     void setRenderTarget(RHIRenderTarget* target) override;
     void setPipeline(RHIPipeline* pipeline) override;
     void setVertexBuffer(RHIBuffer* buffer, std::uint32_t slot = 0) override;
     void setIndexBuffer(RHIBuffer* buffer, std::uint32_t slot = 0) override;
     void setTexture(RHITexture* texture, std::uint32_t slot = 0) override;
     void setSampler(RHISampler* sampler, std::uint32_t slot = 0) override;
+    void setComputeBuffer(RHIBuffer* buffer, std::uint32_t slot = 0) override;
+    void setComputeTexture(RHITexture* texture, std::uint32_t slot = 0) override;
     void draw(std::uint32_t vertexCount, std::uint32_t instanceCount = 1) override;
     void drawIndexed(std::uint32_t indexCount,
                      std::uint32_t instanceCount = 1,
                      std::uint32_t firstIndex = 0,
                      std::int32_t baseVertex = 0) override;
+    void dispatch(std::uint32_t groupsX, std::uint32_t groupsY = 1, std::uint32_t groupsZ = 1) override;
 
 private:
     WGPUDevice device_;

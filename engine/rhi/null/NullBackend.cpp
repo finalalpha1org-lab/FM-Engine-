@@ -135,6 +135,13 @@ std::unique_ptr<RHIPipeline> NullBackend::createPostProcessPipeline() {
     return std::move(pipelines_.back());
 }
 
+std::unique_ptr<RHIPipeline> NullBackend::createComputePipeline() {
+    auto p = std::make_unique<NullPipeline>();
+    p->isComputePipeline_ = true;
+    pipelines_.push_back(std::move(p));
+    return std::move(pipelines_.back());
+}
+
 std::unique_ptr<RHIRenderTarget> NullBackend::createColorRenderTarget(
     int width, int height, RHITextureFormat colorFormat, bool withDepth) {
     if (width <= 0 || height <= 0)

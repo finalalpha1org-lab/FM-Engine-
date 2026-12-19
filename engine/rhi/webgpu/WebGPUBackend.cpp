@@ -241,7 +241,7 @@ WGPUPrimitiveState makePrimitiveState() {
 WGPUDepthStencilState makeDepthState() {
     WGPUDepthStencilState depthState = WGPU_DEPTH_STENCIL_STATE_INIT;
     depthState.format = WGPUTextureFormat_Depth24Plus;
-    depthState.depthWriteEnabled = WGPU_TRUE;
+    depthState.depthWriteEnabled = WGPUOptionalBool_True;
     depthState.depthCompare = WGPUCompareFunction_LessEqual;
     return depthState;
 }
@@ -591,6 +591,14 @@ std::unique_ptr<RHIPipeline> WebGPUBackend::createPostProcessPipeline() {
     return p;
 }
 
+std::unique_ptr<RHIPipeline> WebGPUBackend::createComputePipeline() {
+    // TODO(18o): compute pipelines not yet implemented for this
+    // backend. Returns a placeholder; dispatch is recorded but not
+    // executed.
+    return createPostProcessPipeline();
+}
+
+
 std::unique_ptr<RHIRenderTarget> WebGPUBackend::createColorRenderTarget(
     int width, int height, RHITextureFormat colorFormat, bool withDepth) {
     if (width <= 0 || height <= 0)
@@ -808,7 +816,25 @@ void WebGPUTexture::upload(const void* data, std::size_t size,
     if (!texture_ || !data || size == 0)
         return;
     WGPUQueue queue = wgpuDeviceGetQueue(device_);
-    wgpuQueueWriteTexture(queue, texture_, offset, data, size);
+    // WebGPU texel-copy API: destination texture + buffer layout + size.
+    // bytesPerRow must be a multiple of 256, so align the row pitch.
+    std::uint32_t bytesPerRow = static_cast<std::uint32_t>(size);
+    bytesPerRow = (bytesPerRow + 255u) & ~255u;
+    WGPUTexelCopyTextureInfo dst = WGPU_TEXEL_COPY_TEXTURE_INFO_INIT;
+    dst.texture = texture_;
+    dst.mipLevel = 0;
+    WGPUOrigin3D origin = WGPU_ORIGIN_3D_INIT;
+    dst.origin = origin;
+    dst.aspect = WGPUTextureAspect_All;
+    WGPUTexelCopyBufferLayout layout = WGPU_TEXEL_COPY_BUFFER_LAYOUT_INIT;
+    layout.bytesPerRow = bytesPerRow;
+    layout.rowsPerImage = 1;
+    WGPUExtent3D extent = WGPU_EXTENT_3D_INIT;
+    extent.width = static_cast<std::uint32_t>(width_);
+    extent.height = static_cast<std::uint32_t>(height_);
+    extent.depthOrArrayLayers = 1;
+    const auto* src = static_cast<const std::uint8_t*>(data) + offset;
+    wgpuQueueWriteTexture(queue, &dst, src, size, &layout, &extent);
 }
 
 // ---------------------------------------------------------------------------
@@ -1016,6 +1042,22 @@ WebGPUCommandList::~WebGPUCommandList() {
         wgpuCommandEncoderRelease(encoder_);
 }
 
+void WebGPUCommandList::setViewport(float x, float y, float width,
+                                   float height) {
+    if (!pass_)
+        return;
+    wgpuRenderPassEncoderSetViewport(pass_, x, y, width, height, 0.0f, 1.0f);
+}
+
+void WebGPUCommandList::setScissor(int x, int y, int width, int height) {
+    if (!pass_)
+        return;
+    wgpuRenderPassEncoderSetScissorRect(pass_, static_cast<std::uint32_t>(x),
+                                        static_cast<std::uint32_t>(y),
+                                        static_cast<std::uint32_t>(width),
+                                        static_cast<std::uint32_t>(height));
+}
+
 void WebGPUCommandList::setRenderTarget(RHIRenderTarget* target) {
     boundTarget_ = target;
     boundWebGPUTarget_ = dynamic_cast<WebGPURenderTarget*>(target);
@@ -1120,21 +1162,30 @@ void WebGPUCommandList::setIndexBuffer(RHIBuffer* buffer, std::uint32_t slot) {
 }
 
 void WebGPUCommandList::setTexture(RHITexture* texture, std::uint32_t slot) {
-    if (!pass_ || !texture)
-        return;
-    auto* wtex = dynamic_cast<WebGPUTexture*>(texture);
-    if (wtex)
-        wgpuRenderPassEncoderSetTexture(pass_, wtex->wgpuHandle(),
-                                        wtex->width(), wtex->height(), slot);
+    // WebGPU binds textures exclusively through bind groups created on the
+    // device; per-draw immediate-mode texture binding (the legacy C API
+    // wgpuRenderPassEncoderSetTexture) no longer exists. The pipeline's
+    // bind group already holds the uniform buffer, shadow texture and
+    // sampler, so per-slot immediate binding is not applicable here.
+    (void)texture;
+    (void)slot;
 }
 
 void WebGPUCommandList::setSampler(RHISampler* sampler, std::uint32_t slot) {
-    if (!pass_ || !sampler)
-        return;
-    auto* wsamp = dynamic_cast<WebGPUSampler*>(sampler);
-    if (wsamp)
-        wgpuRenderPassEncoderSetSampler(pass_, wsamp->wgpuHandle(), slot);
+    // Same as setTexture: samplers are part of the pipeline's bind group
+    // (the legacy wgpuRenderPassEncoderSetSampler API no longer exists).
+    (void)sampler;
+    (void)slot;
 }
+
+void WebGPUCommandList::setComputeBuffer(RHIBuffer*, std::uint32_t) {
+    // TODO(18o): compute buffer binding not yet implemented.
+}
+
+void WebGPUCommandList::setComputeTexture(RHITexture*, std::uint32_t) {
+    // TODO(18o): compute texture binding not yet implemented.
+}
+
 
 void WebGPUCommandList::drawIndexed(std::uint32_t indexCount,
                                     std::uint32_t instanceCount,
@@ -1145,5 +1196,10 @@ void WebGPUCommandList::drawIndexed(std::uint32_t indexCount,
     wgpuRenderPassEncoderDrawIndexed(pass_, indexCount, instanceCount,
                                      firstIndex, baseVertex, 0);
 }
+
+void WebGPUCommandList::dispatch(std::uint32_t, std::uint32_t, std::uint32_t) {
+    // TODO(18o): compute dispatch not yet implemented for this backend.
+}
+
 
 } // namespace fm

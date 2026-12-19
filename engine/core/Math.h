@@ -243,8 +243,29 @@ struct Mat4 {
         r.m[0][0] = f / aspect;
         r.m[1][1] = f;
         r.m[2][2] = (far + near) * nf;
-        r.m[3][2] = -1.0f;
-        r.m[2][3] = 2.0f * far * near * nf;
+        r.m[2][3] = -1.0f;
+        r.m[3][2] = 2.0f * far * near * nf;
+        r.m[3][3] = 0.0f;  // w = -z (perspective divide)
+        return r;
+    }
+
+    // Right-handed orthographic projection matrix. Maps the box
+    // [left,right] x [bottom,top] x [-near,-far] in view space to
+    // clip space [-1,1]^3 (no perspective divide). Used by the 2D
+    // rendering pipeline (18m).
+    static Mat4 ortho(float left, float right, float bottom, float top,
+                      float near, float far) {
+        // Column-major storage with column-vector convention: the
+        // translation terms live in column 3 (m[3][0..2]), matching
+        // translation()/perspective() above.
+        Mat4 r;
+        r.m[0][0] = 2.0f / (right - left);
+        r.m[3][0] = -(right + left) / (right - left);
+        r.m[1][1] = 2.0f / (top - bottom);
+        r.m[3][1] = -(top + bottom) / (top - bottom);
+        r.m[2][2] = -2.0f / (far - near);
+        r.m[3][2] = -(far + near) / (far - near);
+        r.m[3][3] = 1.0f;
         return r;
     }
 
@@ -713,6 +734,20 @@ inline Vec4 lerp(const Vec4& a, const Vec4& b, float t) {
 
 inline Vec4 mix(const Vec4& a, const Vec4& b, float t) {
     return lerp(a, b, t);
+}
+
+
+// ---- 2D vector helpers (free functions) ----
+inline float cross2(const Vec2& a, const Vec2& b) {
+    return a.x * b.y - a.y * b.x;
+}
+inline Vec2 perp(const Vec2& v) {
+    return Vec2(-v.y, v.x);  // left perpendicular
+}
+inline Vec2 rotate2(const Vec2& v, float angle) {
+    float c = std::cos(angle);
+    float s = std::sin(angle);
+    return Vec2(v.x * c - v.y * s, v.x * s + v.y * c);
 }
 
 } // namespace fm

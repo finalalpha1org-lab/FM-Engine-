@@ -6,6 +6,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -181,6 +182,12 @@ public:
         int width, int height, RHITextureFormat colorFormat,
         bool withDepth) = 0;
 
+    // Creates a compute pipeline: a pipeline whose shader runs as a
+    // GPU compute kernel, dispatched via RHICommandList::dispatch
+    // rather than drawn. Compute pipelines bind storage buffers and
+    // textures through setComputeBuffer / setComputeTexture.
+    virtual std::unique_ptr<RHIPipeline> createComputePipeline() = 0;
+
     // Creates a command list for recording draw commands.
     virtual std::unique_ptr<RHICommandList> createCommandList() = 0;
 
@@ -225,6 +232,11 @@ public:
     virtual ~RHIPipeline() = default;
 
     virtual bool isValid() const = 0;
+
+    // True for compute pipelines (created via createComputePipeline),
+    // false for graphics pipelines. Compute pipelines are dispatched
+    // via RHICommandList::dispatch rather than drawn.
+    virtual bool isComputePipeline() const { return false; }
 
     // Sets the view-projection matrix used by the pipeline's shader.
     virtual void setViewProjection(const Mat4& viewProjection) = 0;
@@ -278,6 +290,16 @@ public:
     // Binds a sampler to the given slot.
     virtual void setSampler(RHISampler* sampler, std::uint32_t slot = 0) = 0;
 
+    // Binds a buffer for use by the compute pipeline at the given
+    // compute slot. Compute pipelines read/write storage buffers.
+    virtual void setComputeBuffer(RHIBuffer* buffer,
+                                  std::uint32_t slot = 0) = 0;
+
+    // Binds a texture for use by the compute pipeline at the given
+    // compute slot (read-only storage texture).
+    virtual void setComputeTexture(RHITexture* texture,
+                                   std::uint32_t slot = 0) = 0;
+
     // Records a draw call.
     virtual void draw(std::uint32_t vertexCount,
                       std::uint32_t instanceCount = 1) = 0;
@@ -289,6 +311,14 @@ public:
                              std::uint32_t instanceCount = 1,
                              std::uint32_t firstIndex = 0,
                              std::int32_t baseVertex = 0) = 0;
+
+    // Records a compute dispatch: launches a compute pipeline over a
+    // 3D grid of work groups (groupsX × groupsY × groupsZ). Each group
+    // covers `groupSize` work items (threads) in the backend's
+    // compute shader. Requires a compute pipeline to be bound.
+    virtual void dispatch(std::uint32_t groupsX,
+                          std::uint32_t groupsY = 1,
+                          std::uint32_t groupsZ = 1) = 0;
 };
 
 // Forward declarations for texture/sampler resources.
@@ -299,5 +329,28 @@ class RHISampler;
 // Returns nullptr if the backend is unavailable on this platform or
 // initialization fails.
 std::unique_ptr<RHIDevice> createBackend(BackendType type);
+
+// Selects the best available backend for the current platform and build
+// configuration. Preference order (when compiled in and supported):
+// OpenGL (PC), Vulkan (PC/Android), WebGPU (web), else Null. The
+// choice is compile-time: whichever backend is enabled via the
+// FM_ENABLE_* macros is preferred.
+BackendType selectBackend();
+
+// Creates a ready RHIDevice for `type`, falling back to the Null
+// backend (always available) if the requested backend is not compiled
+// in or fails to initialize. Use this for a robust bootstrap that
+// never returns nullptr.
+std::unique_ptr<RHIDevice> createDefaultBackend(
+    BackendType type = BackendType::Null);
+
+// Kicks off async WebGPU device creation (WebGPU instance → adapter →
+// device) and invokes onReady with the created device, or onError with
+// a message. Only available when the engine is built with
+// FM_ENABLE_WEBGPU and a WebGPU runtime (browser/Dawn) provides the
+// wgpu* implementation.
+void createWebGPUBackendAsync(
+    std::function<void(std::unique_ptr<RHIDevice>)> onReady,
+    std::function<void(std::string)> onError);
 
 } // namespace fm

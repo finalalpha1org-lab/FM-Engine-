@@ -41,6 +41,33 @@ add_library(FMEngineWebGPU STATIC
     engine/rhi/webgpu/WebGPUBackend.cpp
 )
 target_link_libraries(FMEngineWebGPU PUBLIC FMEngineCore)
+target_compile_definitions(FMEngineWebGPU PUBLIC FM_ENABLE_WEBGPU)
+
+# ---- OpenGL backend (RHI implementation) --------------------------------
+# Compiles the RHI backend against the OpenGL headers. OpenGL is the most
+# portable desktop API (Windows, Linux, macOS). Enable with
+# -DFM_ENABLE_OPENGL=ON; CMake locates the OpenGL library automatically.
+option(FM_ENABLE_OPENGL "Build the OpenGL backend" OFF)
+if(FM_ENABLE_OPENGL)
+    find_package(OpenGL REQUIRED)
+    add_library(FMEngineOpenGL STATIC
+        engine/rhi/opengl/OpenGLBackend.cpp)
+    target_link_libraries(FMEngineOpenGL PUBLIC FMEngineCore OpenGL::GL)
+    target_compile_definitions(FMEngineOpenGL PUBLIC FM_ENABLE_OPENGL)
+endif()
+
+# ---- Vulkan backend (RHI implementation) --------------------------------
+# Compiles the RHI backend against the Vulkan SDK headers (Windows, Linux,
+# Android). Enable with -DFM_ENABLE_VULKAN=ON; CMake locates the Vulkan
+# SDK automatically.
+option(FM_ENABLE_VULKAN "Build the Vulkan backend" OFF)
+if(FM_ENABLE_VULKAN)
+    find_package(Vulkan REQUIRED)
+    add_library(FMEngineVulkan STATIC
+        engine/rhi/vulkan/VulkanBackend.cpp)
+    target_link_libraries(FMEngineVulkan PUBLIC FMEngineCore Vulkan::Vulkan)
+    target_compile_definitions(FMEngineVulkan PUBLIC FM_ENABLE_VULKAN)
+endif()
 
 # ---- Demo / smoke-test application --------------------------------------
 add_executable(fm_engine_demo main.cpp)
@@ -105,6 +132,98 @@ add_executable(post_processing_test tests/post_processing_test.cpp
                engine/rhi/BackendFactory.cpp)
 target_link_libraries(post_processing_test PRIVATE FMEngineCore)
 
+# Step 18d/18e: Culling + LOD + Asset/World streaming.
+add_executable(culling_streaming_test tests/culling_streaming_test.cpp)
+target_link_libraries(culling_streaming_test PRIVATE FMEngineCore)
+
+# Step 18j: Camera system.
+add_executable(camera_test tests/camera_test.cpp)
+target_link_libraries(camera_test PRIVATE FMEngineCore)
+
+# Step 18l: Instanced rendering.
+add_executable(instanced_renderer_test tests/instanced_renderer_test.cpp
+               engine/rhi/null/NullBackend.cpp
+               engine/rhi/BackendFactory.cpp)
+target_link_libraries(instanced_renderer_test PRIVATE FMEngineCore)
+
+# Step 18s: FERNITE virtualized geometry (Nanite-style).
+add_executable(fernite_test tests/fernite_test.cpp
+               engine/rendering/Fernite.cpp
+               engine/rhi/null/NullBackend.cpp
+               engine/rhi/BackendFactory.cpp)
+target_link_libraries(fernite_test PRIVATE FMEngineCore)
+
+# Step 18k: Skeletal animation + animation pipeline.
+add_executable(animation_test tests/animation_test.cpp
+               engine/animation/AnimationClip.cpp
+               engine/rhi/null/NullBackend.cpp
+               engine/rhi/BackendFactory.cpp)
+target_link_libraries(animation_test PRIVATE FMEngineCore)
+
+# Step 18m: 2D / sprite rendering — orthographic 2D pipeline + atlas.
+add_executable(sprite2d_test tests/sprite2d_test.cpp
+               engine/rendering/SpriteRenderer2D.cpp
+               engine/rhi/null/NullBackend.cpp
+               engine/rhi/BackendFactory.cpp)
+target_link_libraries(sprite2d_test PRIVATE FMEngineCore)
+
+# Step 18n: Terrain rendering — heightfield terrain + LOD.
+add_executable(terrain_test tests/terrain_test.cpp
+               engine/rhi/null/NullBackend.cpp
+               engine/rhi/BackendFactory.cpp)
+target_link_libraries(terrain_test PRIVATE FMEngineCore)
+
+# Step 18t: Shadow mapping — directional-light depth map + PCF.
+add_executable(shadow_test tests/shadow_test.cpp
+               engine/rhi/null/NullBackend.cpp
+               engine/rhi/BackendFactory.cpp)
+target_link_libraries(shadow_test PRIVATE FMEngineCore)
+
+# Step 18u: Particle system — CPU simulation + instanced render.
+add_executable(particle_test tests/particle_test.cpp
+               engine/rhi/null/NullBackend.cpp
+               engine/rhi/BackendFactory.cpp)
+target_link_libraries(particle_test PRIVATE FMEngineCore)
+
+# Step 18v: Animation blending — crossfade / additive layering.
+add_executable(anim_blend_test tests/anim_blend_test.cpp
+               engine/animation/AnimationClip.cpp
+               engine/rhi/null/NullBackend.cpp
+               engine/rhi/BackendFactory.cpp)
+target_link_libraries(anim_blend_test PRIVATE FMEngineCore)
+
+# Step 18o: Compute shaders — GPU compute pipeline over the RHI.
+add_executable(compute_test tests/compute_test.cpp
+               engine/rhi/null/NullBackend.cpp
+               engine/rhi/BackendFactory.cpp)
+target_link_libraries(compute_test PRIVATE FMEngineCore)
+
+# Step 18p: Image-based lighting — environment, irradiance, reflections.
+add_executable(ibl_test tests/ibl_test.cpp
+               engine/rhi/null/NullBackend.cpp
+               engine/rhi/BackendFactory.cpp)
+target_link_libraries(ibl_test PRIVATE FMEngineCore)
+
+# Step 19a: 2D physics engine (ported from Godot's godot_physics_2d).
+add_executable(physics2d_test tests/physics2d_test.cpp)
+target_link_libraries(physics2d_test PRIVATE FMEngineCore)
+
+# Godot port: Tween, Camera2D, Area2D, Image, InputMap, 3D colliders.
+add_executable(godot_port_test tests/godot_port_test.cpp)
+target_link_libraries(godot_port_test PRIVATE FMEngineCore)
+
+# Cross-platform backend bootstrap (selectBackend / createDefaultBackend).
+add_executable(backend_bootstrap_test tests/backend_bootstrap_test.cpp
+               engine/rhi/null/NullBackend.cpp
+               engine/rhi/BackendFactory.cpp)
+target_link_libraries(backend_bootstrap_test PRIVATE FMEngineCore)
+
+# WebGPU backend structural test: validates the WGSL shader sources and
+# class hierarchy from the header without a GPU (the wgpu* runtime is
+# provided by the browser/Dawn at link time in a real app).
+add_executable(webgpu_backend_test tests/webgpu_backend_test.cpp)
+target_link_libraries(webgpu_backend_test PRIVATE FMEngineCore)
+
 # Math helpers + noise library tests (Step 18f foundation).
 add_executable(noise_math_test tests/noise_math_test.cpp)
 
@@ -136,6 +255,14 @@ if(FM_ASAN)
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_compile_options(post_processing_test PRIVATE
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_compile_options(culling_streaming_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_compile_options(camera_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_compile_options(instanced_renderer_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_compile_options(backend_bootstrap_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(leak_stress_test PRIVATE -fsanitize=address,undefined)
     target_link_options(full_audit_test PRIVATE -fsanitize=address,undefined)
     target_link_options(native_test PRIVATE -fsanitize=address,undefined)
@@ -148,4 +275,44 @@ if(FM_ASAN)
     target_link_options(flow_groups_test PRIVATE -fsanitize=address,undefined)
     target_link_options(script_node_test PRIVATE -fsanitize=address,undefined)
     target_link_options(post_processing_test PRIVATE -fsanitize=address,undefined)
+    target_link_options(culling_streaming_test PRIVATE -fsanitize=address,undefined)
+    target_link_options(camera_test PRIVATE -fsanitize=address,undefined)
+    target_link_options(instanced_renderer_test PRIVATE -fsanitize=address,undefined)
+    target_link_options(fernite_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(fernite_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(backend_bootstrap_test PRIVATE -fsanitize=address,undefined)
+    target_link_options(animation_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(animation_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(sprite2d_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(sprite2d_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(terrain_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(terrain_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(shadow_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(shadow_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(particle_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(particle_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(anim_blend_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(anim_blend_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(compute_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(compute_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(ibl_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(ibl_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(physics2d_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(physics2d_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(godot_port_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(godot_port_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(webgpu_backend_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(webgpu_backend_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
 endif()
