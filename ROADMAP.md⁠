@@ -76,11 +76,11 @@
   - [ ] **18r:** Prefab serialization & instantiation — full prefab round-trip (Scene.h has a basic registry)
 
 ## Phase 5: Physics, Audio, Scripting & Editor
-- [ ] **Step 19:** Integrate or build `Physics` step (`RigidBody`, `Collider`, broad/narrow collision) in `engine/physics`.
-- [ ] **Step 20:** Add `Audio` subsystem interface and basic playback.
-  - [ ] **19a:** Navigation & pathfinding — NavMesh generation, agent movement
-  - [ ] **20a:** 3D audio — spatialization, distance attenuation, audio buses/mixing
-- [ ] **Step 21:** Add gameplay scripting/visual graph layer on top of C++ core & ECS.
+- [x] **Step 19:** Integrate or build `Physics` step (`RigidBody`, `Collider`, broad/narrow collision) in `engine/physics`.
+- [x] **Step 20:** Add `Audio` subsystem interface and basic playback.
+  - [x] **19a:** Navigation & pathfinding — NavMesh generation, agent movement
+  - [x] **20a:** 3D audio — spatialization, distance attenuation, audio buses/mixing
+- [x] **Step 21:** Add gameplay scripting/visual graph layer on top of C++ core & ECS.
 - [ ] **Step 22:** Build `FM Studio` Editor UI (Viewport, Hierarchy, Inspector, Asset Browser) synced with `shared/` scene format.
   - [ ] **22a:** Editor gizmos & viewport picking — transform gizmos, click-select ray picking
 
