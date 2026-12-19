@@ -290,6 +290,9 @@ target_link_libraries(studio_viewport_test PRIVATE FMEngineCore)
 # Editor panel rendering: Hierarchy/Scene/Asset panels via ImGui (Step 22).
 add_executable(panel_render_test tests/panel_render_test.cpp)
 target_link_libraries(panel_render_test PRIVATE FMEngineCore)
+# Asset browser UI: drag-drop, preview, import pipeline (Step 26h).
+add_executable(asset_browser_test tests/asset_browser_test.cpp)
+target_link_libraries(asset_browser_test PRIVATE FMEngineCore)
 # Cross-platform backend bootstrap (selectBackend / createDefaultBackend).
 add_executable(backend_bootstrap_test tests/backend_bootstrap_test.cpp
                engine/rhi/null/NullBackend.cpp
@@ -447,6 +450,9 @@ if(FM_ASAN)
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(panel_render_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(panel_render_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(asset_browser_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(asset_browser_test PRIVATE
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(webgpu_backend_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(webgpu_backend_test PRIVATE

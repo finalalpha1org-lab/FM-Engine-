@@ -31,6 +31,7 @@
 #include <editor/Viewport.h>
 #include <editor/ImGui.h>
 #include <editor/PanelRender.h>
+#include <editor/AssetBrowser.h>
 
 #include <string>
 #include <vector>
@@ -1160,6 +1161,9 @@ public:
         assetInsp_ = std::make_unique<AssetInspector>(*assetReg_);
         refTracker_ = std::make_unique<AssetReferenceTracker>(*assetReg_);
 
+        // Initialize asset browser.
+        assetBrowser_ = std::make_unique<AssetBrowser>(*assetReg_);
+
         // Initialize audio backend.
         audioEngine_ = std::make_unique<NullAudioBackend>();
         audioEngine_->open();
@@ -1187,6 +1191,11 @@ public:
     AssetInspector& assetInspector() { return *assetInsp_; }
     AssetReferenceTracker& referenceTracker() { return *refTracker_; }
     AssetRegistry& assetRegistry() { return *assetReg_; }
+
+    // ---- Asset Browser ----
+
+    AssetBrowser& assetBrowser() { return *assetBrowser_; }
+    const AssetBrowser& assetBrowser() const { return *assetBrowser_; }
 
     // ---- Viewport ----
 
@@ -1433,6 +1442,14 @@ public:
                           const std::string& panelName = "Assets") {
         if (!assetInsp_) return false;
         return fm::renderAssetInspectorPanel(imgui, *assetInsp_, panelName);
+    }
+
+    // Renders the asset browser panel via ImGui (grid/list view,
+    // preview, drag-drop, import pipeline). Returns true if drawn.
+    bool renderAssetBrowserPanel(ImGuiContext& imgui,
+                                  const std::string& panelName = "Asset Browser") {
+        if (!assetBrowser_) return false;
+        return assetBrowser_->render(imgui, panelName);
     }
 
     // Frame the viewport camera to fit all scene entities.
@@ -1734,6 +1751,25 @@ private:
         palette_.registerCommand("viewport.toggle_gizmos", "Toggle Gizmos", "Viewport", [this]() {
             viewport_.display().showGizmos = !viewport_.display().showGizmos;
         });
+        palette_.registerCommand("assets.browser.import", "Import Asset", "Asset Browser", [this]() {
+            if (assetBrowser_) {
+                assetBrowser_->importAsset("Imported Asset", AssetType::Custom, 0, "");
+            }
+        });
+        palette_.registerCommand("assets.browser.toggle_view", "Toggle Asset Browser View", "Asset Browser", [this]() {
+            if (assetBrowser_) {
+                auto& ab = *assetBrowser_;
+                ab.setViewMode(ab.viewMode() == AssetBrowser::ViewMode::Grid
+                    ? AssetBrowser::ViewMode::List
+                    : AssetBrowser::ViewMode::Grid);
+            }
+        });
+        palette_.registerCommand("assets.browser.reset", "Reset Asset Browser", "Asset Browser", [this]() {
+            if (assetBrowser_) {
+                assetBrowser_->pipeline().reset();
+                assetBrowser_->endDrag();
+            }
+        });
 
         palette_.registerCommand("profiler.tick", "Tick Profiler Frame", "Debug", [this]() {
             tickProfiler();
@@ -1798,6 +1834,7 @@ private:
     std::unique_ptr<AssetRegistry> assetReg_;
     std::unique_ptr<AssetInspector> assetInsp_;
     std::unique_ptr<AssetReferenceTracker> refTracker_;
+    std::unique_ptr<AssetBrowser> assetBrowser_;
 
     Viewport viewport_;
 
