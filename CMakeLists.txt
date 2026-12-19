@@ -266,6 +266,9 @@ target_link_libraries(prefab_serialization_test PRIVATE FMEngineCore)
 # Editor gizmos & viewport picking: transform gizmos, ray picking.
 add_executable(editor_gizmo_picking_test tests/editor_gizmo_picking_test.cpp)
 target_link_libraries(editor_gizmo_picking_test PRIVATE FMEngineCore)
+# PNG/GLTF loading: image and model asset loading.
+add_executable(png_gltf_loading_test tests/png_gltf_loading_test.cpp)
+target_link_libraries(png_gltf_loading_test PRIVATE FMEngineCore)
 # Cross-platform backend bootstrap (selectBackend / createDefaultBackend).
 add_executable(backend_bootstrap_test tests/backend_bootstrap_test.cpp
                engine/rhi/null/NullBackend.cpp
@@ -399,6 +402,9 @@ if(FM_ASAN)
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(editor_gizmo_picking_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(editor_gizmo_picking_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(png_gltf_loading_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(png_gltf_loading_test PRIVATE
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(webgpu_backend_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(webgpu_backend_test PRIVATE
