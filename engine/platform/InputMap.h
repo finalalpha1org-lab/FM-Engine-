@@ -94,9 +94,10 @@ public:
     }
 
     void clear_action(const std::string& action) {
-        auto it = actions_.find(action);
-        if (it != actions_.end())
-            it->second.clear();
+        actions_.erase(action);
+        pressed_actions_.erase(action);
+        released_actions_.erase(action);
+        was_pressed_.erase(action);
     }
 
     // ---- State tracking ----

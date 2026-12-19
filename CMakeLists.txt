@@ -299,6 +299,9 @@ target_link_libraries(texture_test PRIVATE FMEngineCore)
 # Extended lighting: SpotLight, AreaLight, extended uniforms (Step 27b).
 add_executable(lighting_extended_test tests/lighting_extended_test.cpp)
 target_link_libraries(lighting_extended_test PRIVATE FMEngineCore)
+# InputManager: unified input with gamepad support (Step 27c).
+add_executable(input_manager_test tests/input_manager_test.cpp)
+target_link_libraries(input_manager_test PRIVATE FMEngineCore)
 # Cross-platform backend bootstrap (selectBackend / createDefaultBackend).
 add_executable(backend_bootstrap_test tests/backend_bootstrap_test.cpp
                engine/rhi/null/NullBackend.cpp
@@ -465,6 +468,9 @@ if(FM_ASAN)
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(lighting_extended_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(lighting_extended_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(input_manager_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(input_manager_test PRIVATE
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(webgpu_backend_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(webgpu_backend_test PRIVATE
