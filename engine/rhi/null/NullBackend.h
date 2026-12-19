@@ -145,6 +145,9 @@ public:
     bool isGBufferPipeline = false;
     bool isLightingPipeline = false;
     bool isPostProcessPipeline = false;
+    bool isComputePipeline_ = false;
+
+    bool isComputePipeline() const override { return isComputePipeline_; }
 
     Mat4 viewProjection() const { return viewProjection_; }
     Material material() const { return material_; }
@@ -176,6 +179,11 @@ public:
     // boundTexture for backward compatibility.
     RHITexture* boundTextures[4] = {nullptr, nullptr, nullptr, nullptr};
 
+    // Per-slot compute buffer bindings (storage buffers for compute).
+    RHIBuffer* computeBuffers[4] = {nullptr, nullptr, nullptr, nullptr};
+    // Per-slot compute texture bindings (read-only storage textures).
+    RHITexture* computeTextures[4] = {nullptr, nullptr, nullptr, nullptr};
+
     bool began = false;
     bool ended = false;
     Vec4 clearColor{0, 0, 0, 1};
@@ -190,6 +198,15 @@ public:
         RHIRenderTarget* target = nullptr;  // target active at draw time
     };
     std::vector<DrawRecord> draws;
+
+    // Compute dispatch records.
+    struct DispatchRecord {
+        std::uint32_t groupsX;
+        std::uint32_t groupsY;
+        std::uint32_t groupsZ;
+        RHIPipeline* pipeline = nullptr;  // compute pipeline at dispatch
+    };
+    std::vector<DispatchRecord> dispatches;
 
     void begin() override { began = true; }
     void end() override { ended = true; }
@@ -216,6 +233,15 @@ public:
     void setSampler(RHISampler* sampler, std::uint32_t = 0) override {
         boundSampler = sampler;
     }
+    void setComputeBuffer(RHIBuffer* buffer, std::uint32_t slot = 0) override {
+        if (slot < 4)
+            computeBuffers[slot] = buffer;
+    }
+    void setComputeTexture(RHITexture* texture,
+                           std::uint32_t slot = 0) override {
+        if (slot < 4)
+            computeTextures[slot] = texture;
+    }
     void draw(std::uint32_t vertexCount,
               std::uint32_t instanceCount = 1) override {
         // Simulate the G-buffer geometry pass: fill the bound target's
@@ -234,6 +260,13 @@ public:
         simulatePostProcess();
         draws.push_back({true, indexCount, instanceCount, firstIndex,
                          baseVertex, boundTarget});
+    }
+    void dispatch(std::uint32_t groupsX, std::uint32_t groupsY = 1,
+                  std::uint32_t groupsZ = 1) override {
+        // Record the dispatch. The Null backend does not execute real
+        // compute kernels; tests assert on the recorded dispatch and
+        // the bound compute resources.
+        dispatches.push_back({groupsX, groupsY, groupsZ, boundPipeline});
     }
 
 private:
@@ -265,6 +298,7 @@ public:
         const VertexFormat& format) override;
     std::unique_ptr<RHIPipeline> createLightingPipeline() override;
     std::unique_ptr<RHIPipeline> createPostProcessPipeline() override;
+    std::unique_ptr<RHIPipeline> createComputePipeline() override;
     std::unique_ptr<RHIRenderTarget> createColorRenderTarget(
         int width, int height, RHITextureFormat colorFormat,
         bool withDepth) override;

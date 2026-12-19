@@ -132,6 +132,7 @@ public:
         const VertexFormat& format) override;
     std::unique_ptr<RHIPipeline> createLightingPipeline() override;
     std::unique_ptr<RHIPipeline> createPostProcessPipeline() override;
+    std::unique_ptr<RHIPipeline> createComputePipeline() override;
     std::unique_ptr<RHIRenderTarget> createColorRenderTarget(
         int width, int height, RHITextureFormat colorFormat,
         bool withDepth) override;
@@ -298,12 +299,15 @@ public:
     void setIndexBuffer(RHIBuffer* buffer, std::uint32_t slot = 0) override;
     void setTexture(RHITexture* texture, std::uint32_t slot = 0) override;
     void setSampler(RHISampler* sampler, std::uint32_t slot = 0) override;
+    void setComputeBuffer(RHIBuffer* buffer, std::uint32_t slot = 0) override;
+    void setComputeTexture(RHITexture* texture, std::uint32_t slot = 0) override;
     void draw(std::uint32_t vertexCount,
               std::uint32_t instanceCount = 1) override;
     void drawIndexed(std::uint32_t indexCount,
                      std::uint32_t instanceCount = 1,
                      std::uint32_t firstIndex = 0,
                      std::int32_t baseVertex = 0) override;
+    void dispatch(std::uint32_t groupsX, std::uint32_t groupsY = 1, std::uint32_t groupsZ = 1) override;
 
 private:
     int width_;

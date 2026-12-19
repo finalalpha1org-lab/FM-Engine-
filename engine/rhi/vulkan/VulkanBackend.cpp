@@ -336,6 +336,14 @@ std::unique_ptr<RHIPipeline> VulkanBackend::createPostProcessPipeline() {
     return p;
 }
 
+std::unique_ptr<RHIPipeline> VulkanBackend::createComputePipeline() {
+    // TODO(18o): compute pipelines not yet implemented for this
+    // backend. Returns a placeholder; dispatch is recorded but not
+    // executed.
+    return createPostProcessPipeline();
+}
+
+
 std::unique_ptr<RHIRenderTarget> VulkanBackend::createColorRenderTarget(
     int width, int height, RHITextureFormat colorFormat, bool withDepth) {
     if (width <= 0 || height <= 0)
@@ -856,6 +864,15 @@ void VulkanCommandList::setSampler(RHISampler* sampler,
     // set for the given slot before the draw call.
 }
 
+void VulkanCommandList::setComputeBuffer(RHIBuffer*, std::uint32_t) {
+    // TODO(18o): compute buffer binding not yet implemented.
+}
+
+void VulkanCommandList::setComputeTexture(RHITexture*, std::uint32_t) {
+    // TODO(18o): compute texture binding not yet implemented.
+}
+
+
 void VulkanCommandList::draw(std::uint32_t vertexCount,
                              std::uint32_t instanceCount) {
     vkCmdDraw(commandBuffer_, vertexCount, instanceCount, 0, 0);
@@ -868,6 +885,11 @@ void VulkanCommandList::drawIndexed(std::uint32_t indexCount,
     vkCmdDrawIndexed(commandBuffer_, indexCount, instanceCount,
                      firstIndex, baseVertex, 0);
 }
+
+void VulkanCommandList::dispatch(std::uint32_t, std::uint32_t, std::uint32_t) {
+    // TODO(18o): compute dispatch not yet implemented for this backend.
+}
+
 
 } // namespace vkrhi
 } // namespace fm

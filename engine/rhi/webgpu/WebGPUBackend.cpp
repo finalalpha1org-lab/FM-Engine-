@@ -591,6 +591,14 @@ std::unique_ptr<RHIPipeline> WebGPUBackend::createPostProcessPipeline() {
     return p;
 }
 
+std::unique_ptr<RHIPipeline> WebGPUBackend::createComputePipeline() {
+    // TODO(18o): compute pipelines not yet implemented for this
+    // backend. Returns a placeholder; dispatch is recorded but not
+    // executed.
+    return createPostProcessPipeline();
+}
+
+
 std::unique_ptr<RHIRenderTarget> WebGPUBackend::createColorRenderTarget(
     int width, int height, RHITextureFormat colorFormat, bool withDepth) {
     if (width <= 0 || height <= 0)
@@ -1170,6 +1178,15 @@ void WebGPUCommandList::setSampler(RHISampler* sampler, std::uint32_t slot) {
     (void)slot;
 }
 
+void WebGPUCommandList::setComputeBuffer(RHIBuffer*, std::uint32_t) {
+    // TODO(18o): compute buffer binding not yet implemented.
+}
+
+void WebGPUCommandList::setComputeTexture(RHITexture*, std::uint32_t) {
+    // TODO(18o): compute texture binding not yet implemented.
+}
+
+
 void WebGPUCommandList::drawIndexed(std::uint32_t indexCount,
                                     std::uint32_t instanceCount,
                                     std::uint32_t firstIndex,
@@ -1179,5 +1196,10 @@ void WebGPUCommandList::drawIndexed(std::uint32_t indexCount,
     wgpuRenderPassEncoderDrawIndexed(pass_, indexCount, instanceCount,
                                      firstIndex, baseVertex, 0);
 }
+
+void WebGPUCommandList::dispatch(std::uint32_t, std::uint32_t, std::uint32_t) {
+    // TODO(18o): compute dispatch not yet implemented for this backend.
+}
+
 
 } // namespace fm

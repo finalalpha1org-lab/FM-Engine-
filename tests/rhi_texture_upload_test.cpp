@@ -75,10 +75,12 @@ struct MockShader : public RShader {
 
 struct MockPipeline : public RHIPipeline {
     bool isValid() const override { return true; }
+    bool isComputePipeline() const override { return isComputePipeline_; }
     void setViewProjection(const Mat4&) override {}
     void setMaterial(const Material&) override {}
     void setLighting(const SceneLights&) override {}
     void setPostProcessParams(const PostProcessParams&) override {}
+    bool isComputePipeline_ = false;
 };
 
 struct MockCommandList : public RHICommandList {
@@ -104,9 +106,12 @@ struct MockCommandList : public RHICommandList {
         boundSampler = sampler;
         samplerSlot = slot;
     }
+    void setComputeBuffer(RHIBuffer*, std::uint32_t) override {}
+    void setComputeTexture(RHITexture*, std::uint32_t) override {}
     void draw(std::uint32_t, std::uint32_t = 1) override {}
     void drawIndexed(std::uint32_t, std::uint32_t = 1,
                      std::uint32_t = 0, std::int32_t = 0) override {}
+    void dispatch(std::uint32_t, std::uint32_t = 1, std::uint32_t = 1) override {}
 };
 
 struct MockBuffer : public RHIBuffer {
@@ -175,6 +180,13 @@ struct MockDevice : public RHIDevice {
 
     std::unique_ptr<RHIPipeline> createPostProcessPipeline() override {
         auto p = std::make_unique<MockPipeline>();
+        pipelines.push_back(std::move(p));
+        return std::move(pipelines.back());
+    }
+
+    std::unique_ptr<RHIPipeline> createComputePipeline() override {
+        auto p = std::make_unique<MockPipeline>();
+        p->isComputePipeline_ = true;
         pipelines.push_back(std::move(p));
         return std::move(pipelines.back());
     }

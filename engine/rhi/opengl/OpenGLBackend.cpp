@@ -164,6 +164,14 @@ std::unique_ptr<RHIPipeline> OpenGLBackend::createPostProcessPipeline() {
     return p;
 }
 
+std::unique_ptr<RHIPipeline> OpenGLBackend::createComputePipeline() {
+    // TODO(18o): compute pipelines not yet implemented for this
+    // backend. Returns a placeholder; dispatch is recorded but not
+    // executed.
+    return createPostProcessPipeline();
+}
+
+
 std::unique_ptr<RHIRenderTarget> OpenGLBackend::createColorRenderTarget(
     int width, int height, RHITextureFormat colorFormat, bool withDepth) {
     if (width <= 0 || height <= 0)
@@ -444,6 +452,15 @@ void OpenGLCommandList::setSampler(RHISampler* sampler,
     // The sampler wrapper just tracks which unit is active.
 }
 
+void OpenGLCommandList::setComputeBuffer(RHIBuffer*, std::uint32_t) {
+    // TODO(18o): compute buffer binding not yet implemented.
+}
+
+void OpenGLCommandList::setComputeTexture(RHITexture*, std::uint32_t) {
+    // TODO(18o): compute texture binding not yet implemented.
+}
+
+
 void OpenGLCommandList::draw(std::uint32_t vertexCount,
                              std::uint32_t instanceCount) {
     (void)instanceCount;  // instanced rendering uses glDrawArraysInstanced
@@ -461,6 +478,11 @@ void OpenGLCommandList::drawIndexed(std::uint32_t indexCount,
                        static_cast<std::size_t>(firstIndex) *
                        sizeof(std::uint32_t)));
 }
+
+void OpenGLCommandList::dispatch(std::uint32_t, std::uint32_t, std::uint32_t) {
+    // TODO(18o): compute dispatch not yet implemented for this backend.
+}
+
 
 } // namespace oglrhi
 } // namespace fm
