@@ -249,6 +249,26 @@ struct Mat4 {
         return r;
     }
 
+    // Right-handed orthographic projection matrix. Maps the box
+    // [left,right] x [bottom,top] x [-near,-far] in view space to
+    // clip space [-1,1]^3 (no perspective divide). Used by the 2D
+    // rendering pipeline (18m).
+    static Mat4 ortho(float left, float right, float bottom, float top,
+                      float near, float far) {
+        // Column-major storage with column-vector convention: the
+        // translation terms live in column 3 (m[3][0..2]), matching
+        // translation()/perspective() above.
+        Mat4 r;
+        r.m[0][0] = 2.0f / (right - left);
+        r.m[3][0] = -(right + left) / (right - left);
+        r.m[1][1] = 2.0f / (top - bottom);
+        r.m[3][1] = -(top + bottom) / (top - bottom);
+        r.m[2][2] = -2.0f / (far - near);
+        r.m[3][2] = -(far + near) / (far - near);
+        r.m[3][3] = 1.0f;
+        return r;
+    }
+
     static Mat4 rotation(const class Quat& q);
 
     Mat4 operator*(const Mat4& o) const {

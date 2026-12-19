@@ -160,6 +160,13 @@ add_executable(animation_test tests/animation_test.cpp
                engine/rhi/BackendFactory.cpp)
 target_link_libraries(animation_test PRIVATE FMEngineCore)
 
+# Step 18m: 2D / sprite rendering — orthographic 2D pipeline + atlas.
+add_executable(sprite2d_test tests/sprite2d_test.cpp
+               engine/rendering/SpriteRenderer2D.cpp
+               engine/rhi/null/NullBackend.cpp
+               engine/rhi/BackendFactory.cpp)
+target_link_libraries(sprite2d_test PRIVATE FMEngineCore)
+
 # Cross-platform backend bootstrap (selectBackend / createDefaultBackend).
 add_executable(backend_bootstrap_test tests/backend_bootstrap_test.cpp
                engine/rhi/null/NullBackend.cpp
@@ -232,6 +239,9 @@ if(FM_ASAN)
     target_link_options(backend_bootstrap_test PRIVATE -fsanitize=address,undefined)
     target_link_options(animation_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(animation_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(sprite2d_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(sprite2d_test PRIVATE
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(webgpu_backend_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(webgpu_backend_test PRIVATE
