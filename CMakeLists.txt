@@ -198,6 +198,12 @@ add_executable(compute_test tests/compute_test.cpp
                engine/rhi/BackendFactory.cpp)
 target_link_libraries(compute_test PRIVATE FMEngineCore)
 
+# Step 18p: Image-based lighting — environment, irradiance, reflections.
+add_executable(ibl_test tests/ibl_test.cpp
+               engine/rhi/null/NullBackend.cpp
+               engine/rhi/BackendFactory.cpp)
+target_link_libraries(ibl_test PRIVATE FMEngineCore)
+
 # Cross-platform backend bootstrap (selectBackend / createDefaultBackend).
 add_executable(backend_bootstrap_test tests/backend_bootstrap_test.cpp
                engine/rhi/null/NullBackend.cpp
@@ -288,6 +294,9 @@ if(FM_ASAN)
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(compute_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(compute_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(ibl_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(ibl_test PRIVATE
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(webgpu_backend_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(webgpu_backend_test PRIVATE
