@@ -324,6 +324,10 @@ target_link_libraries(config_test PRIVATE FMEngineCore)
 # Save/game state system (Step 27g).
 add_executable(save_system_test tests/save_system_test.cpp)
 target_link_libraries(save_system_test PRIVATE FMEngineCore)
+
+# Asset bundle system (Step 27h).
+add_executable(asset_bundle_test tests/asset_bundle_test.cpp)
+target_link_libraries(asset_bundle_test PRIVATE FMEngineCore)
 # Cross-platform backend bootstrap (selectBackend / createDefaultBackend).
 add_executable(backend_bootstrap_test tests/backend_bootstrap_test.cpp
                engine/rhi/null/NullBackend.cpp
@@ -511,6 +515,9 @@ if(FM_ASAN)
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(save_system_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(save_system_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(asset_bundle_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(asset_bundle_test PRIVATE
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(webgpu_backend_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(webgpu_backend_test PRIVATE
