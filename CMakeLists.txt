@@ -697,6 +697,15 @@ target_compile_options(ui_controls_test PRIVATE
 target_link_options(ui_controls_test PRIVATE
     -fsanitize=address,undefined)
 
+# Step 28e: Tween Test
+add_executable(tween_test tests/tween_test.cpp)
+target_link_libraries(tween_test PRIVATE fm_engine_core)
+target_compile_options(tween_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(tween_test PRIVATE
+    -fsanitize=address,undefined)
+
+
 
 
 
