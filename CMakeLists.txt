@@ -730,12 +730,9 @@ target_compile_options(networking_rpc_test PRIVATE
 target_link_options(networking_rpc_test PRIVATE
     -fsanitize=address,undefined)
 
-
-
-
-
-
-
-
-
-
+add_executable(vehicle_physics_test tests/vehicle_physics_test.cpp engine/physics/VehiclePhysics.cpp)
+target_link_libraries(vehicle_physics_test PRIVATE fm_engine_core)
+target_compile_options(vehicle_physics_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(vehicle_physics_test PRIVATE
+    -fsanitize=address,undefined)

@@ -425,13 +425,13 @@ struct RigidBody {
             I.z > 1e-9f ? 1.0f / I.z : 0.0f);
     }
 
-    void applyForce(const fm::Vec3& f) { force += f; wake(); }
+    void applyForce(const fm::Vec3& f) { wake(); force += f; }
     void applyForceAtPoint(const fm::Vec3& worldPoint, const fm::Vec3& f) {
         applyForce(f);
         fm::Vec3 r = worldPoint - position;
         applyTorque(r.cross(f));
     }
-    void applyTorque(const fm::Vec3& t) { torque += t; wake(); }
+    void applyTorque(const fm::Vec3& t) { wake(); torque += t; }
     void applyImpulse(const fm::Vec3& impulse) {
         if (invMass > 0.0f) velocity += impulse * invMass;
         wake();
@@ -456,12 +456,18 @@ struct RigidBody {
         torque = fm::Vec3(0, 0, 0);
     }
     void wake() {
-        sleeping = false;
-        sleepTimer = 0;
-        // Clear stale forces accumulated while sleeping — they would
-        // cause a sudden jump or explosion on the first awake frame.
-        force = fm::Vec3(0, 0, 0);
-        torque = fm::Vec3(0, 0, 0);
+        // Only clear stale forces if the body was actually sleeping —
+        // clearing on every wake() call would undo forces added by
+        // applyForce/applyForceAtPoint.
+        if (sleeping) {
+            sleeping = false;
+            sleepTimer = 0;
+            force = fm::Vec3(0, 0, 0);
+            torque = fm::Vec3(0, 0, 0);
+        } else {
+            sleeping = false;
+            sleepTimer = 0;
+        }
     }
 };
 
