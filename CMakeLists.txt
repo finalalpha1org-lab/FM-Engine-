@@ -640,3 +640,13 @@ target_compile_options(text_server_test PRIVATE
 target_link_options(text_server_test PRIVATE
     -fsanitize=address,undefined)
 
+# Step 27x: SubViewport Test
+add_executable(subviewport_test tests/subviewport_test.cpp engine/rendering/SubViewport.cpp engine/rhi/null/NullBackend.cpp)
+target_link_libraries(subviewport_test PRIVATE fm_engine_core)
+target_include_directories(subviewport_test PRIVATE engine/rhi/null)
+target_compile_options(subviewport_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(subviewport_test PRIVATE
+    -fsanitize=address,undefined)
+
+
