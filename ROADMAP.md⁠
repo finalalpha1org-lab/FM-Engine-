@@ -466,3 +466,20 @@
 - **Clamp:** maxBounces clamped to [0,8], maxDistance to [0,100000], channels to [0,1]
 - **Tests:** 198 assertions covering config, clamp, ray, AABB, sphere, triangle, BVH, shading, traceRay (primary/no-hit/reflection/disabled/naive-vs-BVH/empty), applyToBuffer, accessors, full pipeline, determinism
 
+
+
+### [x] Step 29y: Advanced AI System
+
+**Goal**: Implement a comprehensive advanced AI system covering utility-based action selection, goal-oriented action planning (GOAP), perception (vision + hearing), and navigation-mesh AI agents with behavior state machines.
+
+**Key Components**:
+- `UtilityAI` — score-based action selection with priority tie-breaking. Actions are registered with a utility score and a scoring function; the highest-scoring action is selected each tick.
+- `GOAPPlanner` — A* search over a `uint32_t` bitmask world state. Actions have preconditions and effects (bitmask sets/clears). The planner finds the minimal-cost action sequence to reach a goal state.
+- `PerceptionSystem` — vision cone + hearing range. `canSee()` checks distance, angle, and optional occlusion; `canHear()` checks distance and sound volume; `update()` returns a `PerceptionResult` with sight distance, heard distance, and target validity.
+- `NavMeshAIAgent` — full behavior agent combining perception → behavior selection → movement. Behaviors: Idle, Patrol (waypoint cycling), Investigate (move to last-heard position), Chase (move toward visible target), Attack (in range), Flee (retreat from threat). Configurable speed, vision, hearing, attack range, investigate timeout.
+- `AIBehavior` enum — Idle/Patrol/Investigate/Chase/Attack/Flee for behavior state machine.
+- `AITarget` struct — position, velocity, alive flag for perceived targets.
+
+**Files**: `engine/ai/AdvancedAI.h` (header-only), `tests/advanced_ai_test.cpp` (90 tests).
+
+**Status**: Complete. 90 tests passing (ASan + UBSan clean).

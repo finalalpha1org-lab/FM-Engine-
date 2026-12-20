@@ -1018,3 +1018,9 @@ target_link_libraries(ray_tracing_test PRIVATE fm_engine_core)
 target_compile_options(ray_tracing_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(ray_tracing_test PRIVATE -fsanitize=address,undefined)
 
+# Step 29y: Advanced AI System (utility AI, GOAP, perception, nav-mesh agents)
+add_executable(advanced_ai_test tests/advanced_ai_test.cpp)
+target_link_libraries(advanced_ai_test PRIVATE fm_engine_core)
+target_compile_options(advanced_ai_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(advanced_ai_test PRIVATE -fsanitize=address,undefined)
+
