@@ -757,3 +757,10 @@ target_compile_options(inverse_kinematics_test PRIVATE
     -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(inverse_kinematics_test PRIVATE
     -fsanitize=address,undefined)
+
+add_executable(lod_test tests/lod_test.cpp)
+target_link_libraries(lod_test PRIVATE fm_engine_core)
+target_compile_options(lod_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(lod_test PRIVATE
+    -fsanitize=address,undefined)
