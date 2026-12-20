@@ -1048,3 +1048,9 @@ target_link_libraries(network_transports_test PRIVATE fm_engine_core)
 target_compile_options(network_transports_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(network_transports_test PRIVATE -fsanitize=address,undefined)
 
+# Step 31b: Client-Server Netcode (prediction, reconciliation, interpolation, lag compensation)
+add_executable(netcode_test tests/netcode_test.cpp)
+target_link_libraries(netcode_test PRIVATE fm_engine_core)
+target_compile_options(netcode_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(netcode_test PRIVATE -fsanitize=address,undefined)
+

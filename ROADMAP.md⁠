@@ -507,3 +507,9 @@
 - **Tests**: tests/network_transports_test.cpp — 11 test functions, 86 assertions, all passing with ASan/UBSan.
 - **CMake**: network_transports_test target added.
 
+### [x] Step 31b: Client-Server Netcode
+- **File**: engine/core/Netcode.h
+- **Description**: High-level netcode layer turning raw transport into smooth, fair multiplayer. ClientPrediction (local input prediction with input history for reconciliation), ServerReconciliation (compares predicted vs authoritative state, replays inputs from divergence point), EntityInterpolator (buffers snapshots and interpolates between them for smooth remote rendering with configurable delay), LagCompensator (hit detection rewinds simulation by RTT/2 for fair shooting against moving targets). Serializable InputPacket and EntitySnapshot structs. Netcode channel constants for input, snapshot, ack, and hit messages. Ported from GafferOnGames, Unity Netcode, and Unreal Netcode patterns.
+- **Tests**: tests/netcode_test.cpp — 10 test functions, 60 assertions, all passing with ASan/UBSan.
+- **CMake**: netcode_test target added.
+
