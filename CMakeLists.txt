@@ -890,3 +890,10 @@ target_compile_options(film_grain_test PRIVATE
     -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(film_grain_test PRIVATE
     -fsanitize=address,undefined)
+
+add_executable(lens_distortion_test tests/lens_distortion_test.cpp)
+target_link_libraries(lens_distortion_test PRIVATE fm_engine_core)
+target_compile_options(lens_distortion_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(lens_distortion_test PRIVATE
+    -fsanitize=address,undefined)
