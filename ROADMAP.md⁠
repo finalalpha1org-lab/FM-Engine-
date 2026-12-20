@@ -437,3 +437,32 @@
 - **Clamp:** Threshold clamped to [0,1], strength clamped to [0,1], channel values clamped to [0,1]
 - **Tests:** 249 assertions covering config, clamp, luminance sampling, Sobel gradients, Laplacian, threshold, strength, computePixel, applyToBuffer, accessors, full pipeline, determinism
 
+### [x] Step 29x: Ray Tracing System
+
+**Description:** Header-only real-time ray tracing system with BVH acceleration. Provides ray-AABB slab intersection, ray-sphere, ray-triangle (Möller–Trumbore), BVH construction and traversal, diffuse shading, and recursive reflection rays for ray-traced reflections.
+
+**Files:**
+- `engine/rendering/RayTracing.h` — Ray Tracing system header
+- `tests/ray_tracing_test.cpp` — Unit tests (198 assertions, all passing)
+
+**Features:**
+- **Methods:** BVH (accelerated), Naive (brute-force)
+- **Config:** method, maxBounces [0,8], maxDistance, enabled
+- **Ray:** origin, direction (normalized), maxDistance, pointAt
+- **RayHit:** hit flag, distance, point, normal, color, objectIndex, triangleIndex, frontFace
+- **RayTracingObject:** Triangle or Sphere primitive with color and AABB bounds
+- **RayTracingScene:** collection of objects with world bounds
+- **RayTracingInput:** ray, light position/color, ambient strength
+- **RayTracingResult:** primaryHit, color, backgroundColor, bouncesUsed, totalDistance, valid
+- **rayAABB:** Slab method intersection (Williams & Barr)
+- **raySphere:** Quadratic intersection (Shirley & Wang)
+- **rayTriangle:** Möller–Trumbore two-sided intersection
+- **buildBVH:** Recursive BVH construction with surface-area heuristic
+- **traverseBVH:** BVH traversal with nearest-first ordering
+- **intersectObject:** Intersects ray with triangle or sphere
+- **shadeDiffuse:** Diffuse shading with ambient + directional light + distance attenuation
+- **traceRay:** Full ray trace with reflection bounces (Fresnel)
+- **applyToBuffer:** Traces multiple rays through a scene
+- **Clamp:** maxBounces clamped to [0,8], maxDistance to [0,100000], channels to [0,1]
+- **Tests:** 198 assertions covering config, clamp, ray, AABB, sphere, triangle, BVH, shading, traceRay (primary/no-hit/reflection/disabled/naive-vs-BVH/empty), applyToBuffer, accessors, full pipeline, determinism
+

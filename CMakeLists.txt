@@ -1012,3 +1012,9 @@ target_link_libraries(edge_detection_test PRIVATE fm_engine_core)
 target_compile_options(edge_detection_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(edge_detection_test PRIVATE -fsanitize=address,undefined)
 
+# --- Ray Tracing Test (Step 29x) ---
+add_executable(ray_tracing_test tests/ray_tracing_test.cpp)
+target_link_libraries(ray_tracing_test PRIVATE fm_engine_core)
+target_compile_options(ray_tracing_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(ray_tracing_test PRIVATE -fsanitize=address,undefined)
+
