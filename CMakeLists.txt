@@ -967,3 +967,10 @@ target_compile_options(ssao_test PRIVATE
     -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(ssao_test PRIVATE
     -fsanitize=address,undefined)
+
+add_executable(temporal_aa_test tests/temporal_aa_test.cpp)
+target_link_libraries(temporal_aa_test PRIVATE fm_engine_core)
+target_compile_options(temporal_aa_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(temporal_aa_test PRIVATE
+    -fsanitize=address,undefined)

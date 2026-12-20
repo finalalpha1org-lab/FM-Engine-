@@ -274,3 +274,28 @@
   hemisphere, random-disk, and grid sampling methods with bilinear depth
   interpolation. Ported from standard MIT-licensed SSAO techniques.
 - **Tests:** `tests/ssao_test.cpp` — 140 checks, all passing.
+
+## Step 29q — Temporal Anti-Aliasing (TAA) System
+- **File:** `engine/rendering/TemporalAA.h` (header-only)
+- **Description:** Added a Temporal Anti-Aliasing post-processing system that
+  reduces subpixel aliasing by accumulating the current frame with previous
+  frames in screen space. Each pixel's color is blended with the history
+  buffer using the pixel's screen-space velocity, distributing the sampling
+  over multiple frames to produce effectively supersampled images at a
+  fraction of the cost. Supports clip-length and box-clip disocclusion
+  handling to reject stale history samples.
+- **Components:**
+  - `TemporalAAClipMode` enum — None, ClipLength, BoxClip
+  - `TemporalAAConfig` — blend factor, clip length, clip mode, use history, enabled
+  - `TemporalAAInput` — color, velocity, history color, has history, screen pos, depth buffer
+  - `TemporalAAResult` — blended color, current color, history color, history position,
+    history valid, blend factor
+  - `TemporalAARenderer` — clampBlend, clampClipLength, computeHistoryPosition,
+    isInBounds, sampleHistoryBilinear (nearest + bilinear), isVelocityInRange,
+    isVelocityInBox, clampChannel, computePixel, applyToBuffer, blendColors, accessors
+- **Algorithm:** Standard TAA: compute history position = currentPos - velocity,
+  sample history buffer with bilinear interpolation, check velocity against
+  clip mode, blend current + history by blendFactor. Disocclusion handling
+  rejects stale history when velocity exceeds clip threshold.
+  Ported from standard MIT-licensed TAA techniques.
+- **Tests:** `tests/temporal_aa_test.cpp` — 109 checks, all passing.
