@@ -778,3 +778,10 @@ target_compile_options(ssr_test PRIVATE
     -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(ssr_test PRIVATE
     -fsanitize=address,undefined)
+
+add_executable(gpu_particles_test tests/gpu_particles_test.cpp)
+target_link_libraries(gpu_particles_test PRIVATE fm_engine_core)
+target_compile_options(gpu_particles_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(gpu_particles_test PRIVATE
+    -fsanitize=address,undefined)
