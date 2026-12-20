@@ -195,17 +195,17 @@
 - [x] **19a — 2D physics engine** — `engine/physics/Physics2D.h` (header-only, ported from Godot's `godot_physics_2d` / Chipmunk2D algorithms). Complete 2D physics: `Shape2D` (Circle, Rectangle, Capsule, Segment, SeparationRay, ConvexPolygon, ConcavePolygon), `RigidBody2D` (mass/inertia, forces, impulses, damping, sleeping), `PhysicsWorld2D` (broadphase spatial grid, SAT + circle narrowphase with manifolds, warm-started sequential-impulse solver with restitution/friction, sub-stepping, ray cast). Joints: Pin, Hinge (limits + motor), Slider — all with accumulated-impulse clamping (Baumgarte stabilization). `tests/physics2d_test.cpp`: 55 checks (shapes, inertia, gravity, collision, restitution, friction, joints, ray cast, sleeping).
 
 ## Step 29m — Hue Shift System
-- **File:**  (header-only)
+- **File:** `engine/rendering/HueShift.h` (header-only)
 - **Description:** Added a hue shift post-processing system that rotates the hue
   of colors while preserving saturation and value. Supports both HSV and HSL
   color spaces.
 - **Components:**
-  -  enum — HSV or HSL color space
-  -  — angle (degrees), space, wrap mode, enabled
-  -  — color, screen position
-  -  — shifted color, original color, HSV/HSL representation, hue, sat, value
-  -  — rgbToHSV, hsvToRGB, rgbToHSL, hslToRGB, round-trip conversions
-  -  — applyHueShift, computePixel, applyToBuffer, angle/space/enabled accessors
+  - `HueSpace` enum — HSV or HSL color space
+  - `HueShiftConfig` — angle (degrees), space, wrap mode, enabled
+  - `HueShiftInput` — color, screen position
+  - `HueShiftResult` — shifted color, original color, HSV/HSL representation, hue, sat, value
+  - `ColorConverter` — rgbToHSV, hsvToRGB, rgbToHSL, hslToRGB, round-trip conversions
+  - `HueShiftRenderer` — applyHueShift, computePixel, applyToBuffer, angle/space/enabled accessors
 - **Algorithm:** Standard RGB→HSV/HSL conversion, hue rotation, wrap, back to RGB.
   Ported from standard MIT-licensed color conversion techniques.
-- **Tests:**  — 1397 checks, all passing.
+- **Tests:** `tests/hue_shift_test.cpp` — 1397 checks, all passing.
