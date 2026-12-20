@@ -771,3 +771,10 @@ target_compile_options(decal_test PRIVATE
     -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(decal_test PRIVATE
     -fsanitize=address,undefined)
+
+add_executable(ssr_test tests/ssr_test.cpp)
+target_link_libraries(ssr_test PRIVATE fm_engine_core)
+target_compile_options(ssr_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(ssr_test PRIVATE
+    -fsanitize=address,undefined)
