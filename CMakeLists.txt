@@ -705,6 +705,15 @@ target_compile_options(tween_test PRIVATE
 target_link_options(tween_test PRIVATE
     -fsanitize=address,undefined)
 
+# Step 28f: Networking RPC & State Sync Test
+add_executable(networking_rpc_test tests/networking_rpc_test.cpp engine/core/NetworkingRPC.cpp)
+target_link_libraries(networking_rpc_test PRIVATE fm_engine_core)
+target_compile_options(networking_rpc_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(networking_rpc_test PRIVATE
+    -fsanitize=address,undefined)
+
+
 
 
 
