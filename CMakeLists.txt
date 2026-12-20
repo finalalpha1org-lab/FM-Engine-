@@ -799,3 +799,10 @@ target_compile_options(volumetric_test PRIVATE
     -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(volumetric_test PRIVATE
     -fsanitize=address,undefined)
+
+add_executable(sdf_test tests/sdf_test.cpp)
+target_link_libraries(sdf_test PRIVATE fm_engine_core)
+target_compile_options(sdf_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(sdf_test PRIVATE
+    -fsanitize=address,undefined)
