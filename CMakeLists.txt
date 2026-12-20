@@ -736,3 +736,10 @@ target_compile_options(vehicle_physics_test PRIVATE
     -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(vehicle_physics_test PRIVATE
     -fsanitize=address,undefined)
+
+add_executable(input_event_test tests/input_event_test.cpp)
+target_link_libraries(input_event_test PRIVATE fm_engine_core)
+target_compile_options(input_event_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(input_event_test PRIVATE
+    -fsanitize=address,undefined)
