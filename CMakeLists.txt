@@ -1000,3 +1000,15 @@ target_link_libraries(pixelation_test PRIVATE fm_engine_core)
 target_compile_options(pixelation_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(pixelation_test PRIVATE -fsanitize=address,undefined)
 
+# --- Scanlines Test (Step 29v) ---
+add_executable(scanlines_test tests/scanlines_test.cpp)
+target_link_libraries(scanlines_test PRIVATE fm_engine_core)
+target_compile_options(scanlines_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(scanlines_test PRIVATE -fsanitize=address,undefined)
+
+# --- Edge Detection Test (Step 29w) ---
+add_executable(edge_detection_test tests/edge_detection_test.cpp)
+target_link_libraries(edge_detection_test PRIVATE fm_engine_core)
+target_compile_options(edge_detection_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(edge_detection_test PRIVATE -fsanitize=address,undefined)
+

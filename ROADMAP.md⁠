@@ -393,3 +393,47 @@
 - **Clamp:** Strength clamped to [0,1], blockSize clamped to [1,64], channel values clamped to [0,1]
 - **Tests:** 310 assertions covering config, clamp, block mapping, block average, computePixel, applyToBuffer, accessors, full pipeline, determinism
 
+### [x] Step 29v: Scanlines System
+
+**Description:** Header-only CRT-style scanline post-processing effect. Darkens alternating horizontal scanlines to simulate old CRT displays or create retro/retro-futuristic stylized looks. Line width controls scanline thickness, intensity controls darkening amount.
+
+**Files:**
+- `engine/rendering/Scanlines.h` — Scanlines system header
+- `tests/scanlines_test.cpp` — Unit tests (225 assertions, all passing)
+
+**Features:**
+- **Config:** intensity [0,1], lineWidth [1,16], enabled toggle
+- **ScanlineConfig:** intensity, lineWidth, enabled
+- **ScanlineInput:** color (Vec3), screen position (screenX, screenY)
+- **ScanlineResult:** color, originalColor, intensity, onScanline, valid
+- **isOnScanline:** Determines if pixel row is on a scanline (period = lineWidth + 1)
+- **scanlineMultiplier:** Returns darkening factor (1.0 - intensity for scanlines, 1.0 for gaps)
+- **computePixel:** Applies scanline darkening to a single pixel
+- **applyToBuffer:** Applies scanlines to a full framebuffer buffer
+- **Clamp:** Intensity clamped to [0,1], lineWidth clamped to [1,16], channel values clamped to [0,1]
+- **Tests:** 225 assertions covering config, clamp, scanline detection, multiplier, computePixel, applyToBuffer, accessors, full pipeline, determinism
+
+### [x] Step 29w: Edge Detection System
+
+**Description:** Header-only edge detection post-processing system. Applies Sobel and Laplacian operators to detect edges in the image and outputs an edge map (edges in white, flat areas in black). Uses standard 3×3 convolution kernels on luminance.
+
+**Files:**
+- `engine/rendering/EdgeDetection.h` — Edge Detection system header
+- `tests/edge_detection_test.cpp` — Unit tests (249 assertions, all passing)
+
+**Features:**
+- **Methods:** Sobel (gradient-based), Laplacian (second-derivative)
+- **Config:** method, threshold [0,1], strength [0,1], enabled toggle
+- **EdgeDetectionConfig:** method, threshold, strength, enabled
+- **EdgeDetectionInput:** color (Vec3), screen position, buffer dimensions
+- **EdgeDetectionResult:** color, originalColor, gradientX, gradientY, gradientMagnitude, edgeValue, valid
+- **Sobel Operator:** Standard 3×3 Gx/Gy gradient kernels on luminance
+- **Laplacian Operator:** 3×3 second-derivative kernel on luminance
+- **sampleLuminance:** Grayscale sampling with bounds clamping
+- **computePixel:** Detects edges at a single pixel position
+- **applyToBuffer:** Generates full edge map for the entire buffer
+- **Threshold:** Zeroes out edges below threshold
+- **Strength:** Scales output edge values
+- **Clamp:** Threshold clamped to [0,1], strength clamped to [0,1], channel values clamped to [0,1]
+- **Tests:** 249 assertions covering config, clamp, luminance sampling, Sobel gradients, Laplacian, threshold, strength, computePixel, applyToBuffer, accessors, full pipeline, determinism
+
