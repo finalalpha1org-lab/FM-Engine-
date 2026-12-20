@@ -657,5 +657,14 @@ target_compile_options(procedural_sky_test PRIVATE
 target_link_options(procedural_sky_test PRIVATE
     -fsanitize=address,undefined)
 
+# Step 27z: AudioStreamPlayer Test
+add_executable(audio_stream_player_test tests/audio_stream_player_test.cpp engine/audio/AudioMixer.cpp engine/audio/AudioDSP.cpp)
+target_link_libraries(audio_stream_player_test PRIVATE fm_engine_core)
+target_compile_options(audio_stream_player_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(audio_stream_player_test PRIVATE
+    -fsanitize=address,undefined)
+
+
 
 
