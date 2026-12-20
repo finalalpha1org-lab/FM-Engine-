@@ -1030,3 +1030,15 @@ target_link_libraries(gameplay_framework_test PRIVATE fm_engine_core)
 target_compile_options(gameplay_framework_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(gameplay_framework_test PRIVATE -fsanitize=address,undefined)
 
+# Step 30a: Custom Input Configuration (runtime rebinding, profiles, persistence)
+add_executable(input_configurator_test tests/input_configurator_test.cpp)
+target_link_libraries(input_configurator_test PRIVATE fm_engine_core)
+target_compile_options(input_configurator_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(input_configurator_test PRIVATE -fsanitize=address,undefined)
+
+# Step 30b: Save/Persistence System (save slots, metadata, serialization, checksums)
+add_executable(save_system_test tests/save_system_test.cpp)
+target_link_libraries(save_system_test PRIVATE fm_engine_core)
+target_compile_options(save_system_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(save_system_test PRIVATE -fsanitize=address,undefined)
+

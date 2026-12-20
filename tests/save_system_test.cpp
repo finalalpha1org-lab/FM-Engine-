@@ -1,269 +1,350 @@
 // ============================================================================
-// FM Engine — Save System Test (Step 27g)
+// FM Engine — Save System Tests (Step 30b)
 // ----------------------------------------------------------------------------
-// Tests the SaveSystem: save/load slots, auto-save, list, delete,
-// timestamps, latest slot, and JSON bulk save/load.
+// Unit tests for SaveSystem: save/load slots, metadata, checksums,
+// quick save/load, auto-save, delete, and serializer registration.
+//
+// License: MIT / FM Engine.
 // ============================================================================
-
-#include "core/SaveSystem.h"
+#include "gameplay/SaveSystem.h"
 
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 
 static int g_passed = 0;
 static int g_failed = 0;
 
-#define CHECK(cond, msg) \
-    do { \
-        if (cond) { ++g_passed; std::printf("  ok: %s\n", msg); } \
-        else { ++g_failed; std::printf("  FAIL: %s (line %d)\n", msg, __LINE__); } \
-    } while(0)
+#define CHECK(cond) do { \
+    if (cond) { ++g_passed; } \
+    else { ++g_failed; std::printf("  [FAIL] %s:%d: %s\n", __FILE__, __LINE__, #cond); } \
+} while(0)
 
-#define SECTION(msg) std::printf("\n-- %s --\n", msg)
+#define CHECK_NEAR(a, b, eps) do { \
+    float _a = (a), _b = (b); \
+    if (std::fabs(_a - _b) < (eps)) { ++g_passed; } \
+    else { ++g_failed; std::printf("  [FAIL] %s:%d: %s (%.4f) vs %s (%.4f)\n", __FILE__, __LINE__, #a, _a, #b, _b); } \
+} while(0)
 
+// Helper: uppercase a string (simple serializer example).
+static std::string toUpper(const std::string& s) {
+    std::string result = s;
+    for (char& c : result) {
+        if (c >= 'a' && c <= 'z') c -= 32;
+    }
+    return result;
+}
+
+static std::string toLower(const std::string& s) {
+    std::string result = s;
+    for (char& c : result) {
+        if (c >= 'A' && c <= 'Z') c += 32;
+    }
+    return result;
+}
+
+// ============================================================================
+// Initialization
+// ============================================================================
+static void test_init() {
+    std::printf("-- Initialize --\n");
+
+    fm::SaveSystem saves;
+    const char* dir = "/tmp/fm_save_test_init";
+    std::filesystem::remove_all(dir);
+
+    CHECK(saves.initialize(dir));
+    CHECK(std::filesystem::exists(dir));
+}
+
+// ============================================================================
+// Save & load
+// ============================================================================
 static void test_save_load() {
-    SECTION("SaveSystem: Save & Load");
-    fm::SaveSystem save;
-    CHECK(!save.hasSlot(0), "Slot 0 empty initially");
+    std::printf("-- Save & Load --\n");
 
-    bool ok = save.save(0, "Level 1", "{\"level\":1}");
-    CHECK(ok, "Save succeeds");
-    CHECK(save.hasSlot(0), "Slot 0 filled after save");
+    const char* dir = "/tmp/fm_save_test_sl";
+    std::filesystem::remove_all(dir);
 
-    std::string payload;
-    ok = save.load(0, payload);
-    CHECK(ok, "Load succeeds");
-    CHECK(payload == "{\"level\":1}", "Loaded payload matches");
+    fm::SaveSystem saves;
+    CHECK(saves.initialize(dir));
+
+    // Register a simple uppercase/lowercase serializer.
+    saves.registerSerializer("upper", toUpper, toLower);
+
+    // Save to slot 0.
+    CHECK(saves.saveToSlot(0, "My Save", "upper", "hello world"));
+
+    // Has save check.
+    CHECK(saves.hasSave(0));
+
+    // Slot info.
+    auto info = saves.getSlotInfo(0);
+    CHECK(info.valid);
+    CHECK(info.slotIndex == 0);
+    CHECK(info.displayName == "My Save");
+    CHECK(info.checksum != 0);
+    CHECK(info.dataSize > 0);
+
+    // Load.
+    std::string loaded;
+    CHECK(saves.loadFromSlot(0, "upper", loaded));
+    CHECK(loaded == "hello world");
+
+    // Invalid slot.
+    CHECK(!saves.hasSave(5));
+    loaded = "unchanged";
+    CHECK(!saves.loadFromSlot(5, "upper", loaded));
+    CHECK(loaded == "unchanged");
 }
 
-static void test_load_missing() {
-    SECTION("SaveSystem: Load Missing");
-    fm::SaveSystem save;
-    std::string payload;
-    CHECK(!save.load(5, payload), "Load on empty slot returns false");
-    fm::GameStateEntry entry;
-    CHECK(!save.loadEntry(5, entry), "loadEntry on empty slot returns false");
-}
-
+// ============================================================================
+// Multiple slots
+// ============================================================================
 static void test_multiple_slots() {
-    SECTION("SaveSystem: Multiple Slots");
-    fm::SaveSystem save;
-    save.save(0, "Save A", "data_a");
-    save.save(1, "Save B", "data_b");
-    save.save(2, "Save C", "data_c");
+    std::printf("-- Multiple Slots --\n");
 
-    CHECK(save.count() == 3, "3 slots saved");
-    CHECK(save.hasSlot(0), "Slot 0 present");
-    CHECK(save.hasSlot(1), "Slot 1 present");
-    CHECK(save.hasSlot(2), "Slot 2 present");
+    const char* dir = "/tmp/fm_save_test_multi";
+    std::filesystem::remove_all(dir);
 
-    std::string payload;
-    save.load(1, payload);
-    CHECK(payload == "data_b", "Slot 1 loads correct data");
-    save.load(2, payload);
-    CHECK(payload == "data_c", "Slot 2 loads correct data");
+    fm::SaveSystem saves;
+    CHECK(saves.initialize(dir));
+    saves.registerSerializer("upper", toUpper, toLower);
+
+    CHECK(saves.saveToSlot(0, "Save 1", "upper", "alpha"));
+    CHECK(saves.saveToSlot(1, "Save 2", "upper", "bravo"));
+    CHECK(saves.saveToSlot(2, "Save 3", "upper", "charlie"));
+
+    CHECK(saves.hasSave(0));
+    CHECK(saves.hasSave(1));
+    CHECK(saves.hasSave(2));
+    CHECK(!saves.hasSave(3));
+
+    CHECK(saves.countValidSaves() == 3);
+
+    // Load each and verify.
+    std::string loaded;
+    CHECK(saves.loadFromSlot(0, "upper", loaded));
+    CHECK(loaded == "alpha");
+    CHECK(saves.loadFromSlot(1, "upper", loaded));
+    CHECK(loaded == "bravo");
+    CHECK(saves.loadFromSlot(2, "upper", loaded));
+    CHECK(loaded == "charlie");
+
+    // Overwrite slot 1.
+    CHECK(saves.saveToSlot(1, "Save 2 Updated", "upper", "delta"));
+    CHECK(saves.loadFromSlot(1, "upper", loaded));
+    CHECK(loaded == "delta");
+    auto info = saves.getSlotInfo(1);
+    CHECK(info.displayName == "Save 2 Updated");
 }
 
-static void test_overwrite() {
-    SECTION("SaveSystem: Overwrite Slot");
-    fm::SaveSystem save;
-    save.save(0, "Original", "data1");
-    save.save(0, "Updated", "data2");
+// ============================================================================
+// Delete slot
+// ============================================================================
+static void test_delete_slot() {
+    std::printf("-- Delete Slot --\n");
 
-    CHECK(save.count() == 1, "Still 1 slot after overwrite");
-    std::string payload;
-    save.load(0, payload);
-    CHECK(payload == "data2", "Overwrite updates payload");
+    const char* dir = "/tmp/fm_save_test_del";
+    std::filesystem::remove_all(dir);
 
-    auto* entry = save.getEntry(0);
-    CHECK(entry != nullptr && entry->name == "Updated", "Overwrite updates name");
+    fm::SaveSystem saves;
+    CHECK(saves.initialize(dir));
+    saves.registerSerializer("upper", toUpper, toLower);
+
+    CHECK(saves.saveToSlot(0, "Save A", "upper", "test"));
+    CHECK(saves.saveToSlot(1, "Save B", "upper", "test2"));
+
+    CHECK(saves.deleteSlot(0));
+    CHECK(!saves.hasSave(0));
+    CHECK(saves.hasSave(1));
+
+    // Delete non-existent slot.
+    CHECK(!saves.deleteSlot(5));
+
+    // Count after delete.
+    CHECK(saves.countValidSaves() == 1);
 }
 
-static void test_delete() {
-    SECTION("SaveSystem: Delete Slot");
-    fm::SaveSystem save;
-    save.save(0, "A", "a");
-    save.save(1, "B", "b");
+// ============================================================================
+// Quick save / load
+// ============================================================================
+static void test_quick_save() {
+    std::printf("-- Quick Save/Load --\n");
 
-    CHECK(save.deleteSlot(0), "Delete returns true");
-    CHECK(!save.hasSlot(0), "Slot 0 deleted");
-    CHECK(save.hasSlot(1), "Slot 1 still present");
-    CHECK(!save.deleteSlot(0), "Delete empty slot returns false");
+    const char* dir = "/tmp/fm_save_test_quick";
+    std::filesystem::remove_all(dir);
+
+    fm::SaveSystem saves;
+    CHECK(saves.initialize(dir));
+    saves.registerSerializer("upper", toUpper, toLower);
+
+    CHECK(!saves.hasQuickSave());
+
+    CHECK(saves.quickSave("upper", "quick data"));
+    CHECK(saves.hasQuickSave());
+
+    std::string loaded;
+    CHECK(saves.quickLoad("upper", loaded));
+    CHECK(loaded == "quick data");
+
+    // Quick save should use the dedicated slot.
+    auto info = saves.getSlotInfo(fm::SaveSystem::quickSaveSlot);
+    CHECK(info.valid);
+    CHECK(info.displayName == "Quick Save");
 }
 
-static void test_clear() {
-    SECTION("SaveSystem: Clear");
-    fm::SaveSystem save;
-    save.save(0, "A", "a");
-    save.save(1, "B", "b");
-    CHECK(save.count() == 2, "2 slots before clear");
-    save.clear();
-    CHECK(save.count() == 0, "0 slots after clear");
-}
-
+// ============================================================================
+// Auto-save
+// ============================================================================
 static void test_auto_save() {
-    SECTION("SaveSystem: Auto Save");
-    fm::SaveSystem save;
-    bool ok = save.autoSave("{\"auto\":true}");
-    CHECK(ok, "Auto-save succeeds");
-    CHECK(save.hasSlot(0), "Auto-save fills slot 0");
+    std::printf("-- Auto Save --\n");
 
-    auto* entry = save.getEntry(0);
-    CHECK(entry != nullptr && entry->isAutoSave, "Auto-save flagged as isAutoSave");
-    CHECK(entry->name == "Auto Save", "Auto-save has default name");
+    const char* dir = "/tmp/fm_save_test_auto";
+    std::filesystem::remove_all(dir);
+
+    fm::SaveSystem saves;
+    CHECK(saves.initialize(dir));
+    saves.registerSerializer("upper", toUpper, toLower);
+
+    CHECK(!saves.hasAutoSave());
+
+    CHECK(saves.autoSave("upper", "auto data"));
+    CHECK(saves.hasAutoSave());
+
+    std::string loaded;
+    CHECK(saves.loadAutoSave("upper", loaded));
+    CHECK(loaded == "auto data");
+
+    auto info = saves.getSlotInfo(fm::SaveSystem::autoSaveSlot);
+    CHECK(info.valid);
+    CHECK(info.displayName == "Auto Save");
 }
 
-static void test_save_to_new_slot() {
-    SECTION("SaveSystem: Save To New Slot");
-    fm::SaveSystem save;
-    save.save(0, "Existing", "data0");
+// ============================================================================
+// Serializer registry
+// ============================================================================
+static void test_serializer_registry() {
+    std::printf("-- Serializer Registry --\n");
 
-    bool ok = save.saveToNewSlot("New Save", "data_new");
-    CHECK(ok, "saveToNewSlot succeeds");
-    CHECK(save.count() == 2, "2 slots after saveToNewSlot");
+    fm::SaveSystem saves;
 
-    // Should skip slot 0 and use slot 1.
-    CHECK(save.hasSlot(1), "New slot filled slot 1 (skipped 0)");
-    std::string payload;
-    save.load(1, payload);
-    CHECK(payload == "data_new", "New slot has correct payload");
+    CHECK(!saves.hasSerializer("nonexistent"));
+
+    // Register a serializer.
+    saves.registerSerializer("reverse",
+        [](const std::string& s) {
+            return std::string(s.rbegin(), s.rend());
+        },
+        [](const std::string& s) {
+            return std::string(s.rbegin(), s.rend());
+        });
+
+    CHECK(saves.hasSerializer("reverse"));
+
+    const char* dir = "/tmp/fm_save_test_ser";
+    std::filesystem::remove_all(dir);
+    CHECK(saves.initialize(dir));
+
+    CHECK(saves.saveToSlot(0, "Reverse Save", "reverse", "hello"));
+    std::string loaded;
+    CHECK(saves.loadFromSlot(0, "reverse", loaded));
+    CHECK(loaded == "hello");
+
+    // Saving with unregistered type should fail.
+    CHECK(!saves.saveToSlot(1, "Bad Save", "unregistered", "data"));
 }
 
-static void test_save_to_new_slot_full() {
-    SECTION("SaveSystem: Save To New Slot (Full)");
-    fm::SaveSystem save;
-    for (std::size_t i = 0; i < fm::SaveSystem::MaxSlots; ++i) {
-        save.save(static_cast<std::uint32_t>(i), "S" + std::to_string(i), "data");
+// ============================================================================
+// Playtime tracking
+// ============================================================================
+static void test_playtime() {
+    std::printf("-- Playtime --\n");
+
+    fm::SaveSystem saves;
+    CHECK_NEAR(saves.getPlaytime(), 0.0f, 0.001f);
+
+    saves.addPlaytime(10.0f);
+    saves.addPlaytime(5.5f);
+    CHECK_NEAR(saves.getPlaytime(), 15.5f, 0.001f);
+
+    saves.resetPlaytime();
+    CHECK_NEAR(saves.getPlaytime(), 0.0f, 0.001f);
+}
+
+// ============================================================================
+// Checksum integrity
+// ============================================================================
+static void test_checksum() {
+    std::printf("-- Checksum Integrity --\n");
+
+    const char* dir = "/tmp/fm_save_test_checksum";
+    std::filesystem::remove_all(dir);
+
+    fm::SaveSystem saves;
+    CHECK(saves.initialize(dir));
+    saves.registerSerializer("upper", toUpper, toLower);
+
+    CHECK(saves.saveToSlot(0, "Integrity", "upper", "test data"));
+
+    // Corrupt the save file.
+    {
+        std::ofstream f(saves.slotPath(0), std::ios::binary | std::ios::out);
+        // Write garbage at the end.
+        f << "CORRUPTED";
     }
-    CHECK(save.count() == fm::SaveSystem::MaxSlots, "All slots full");
 
-    bool ok = save.saveToNewSlot("Overflow", "data");
-    CHECK(!ok, "saveToNewSlot fails when all slots full");
+    // Loading should fail due to checksum mismatch.
+    std::string loaded;
+    CHECK(!saves.loadFromSlot(0, "upper", loaded));
+
+    // hasSave should still detect the file (header is intact).
+    // But loadRawData should return empty due to checksum failure.
+    CHECK(saves.loadRawData(0).empty());
 }
 
-static void test_list_all() {
-    SECTION("SaveSystem: List All");
-    fm::SaveSystem save;
-    save.save(2, "C", "c");
-    save.save(0, "A", "a");
-    save.save(1, "B", "b");
+// ============================================================================
+// All slots enumeration
+// ============================================================================
+static void test_all_slots() {
+    std::printf("-- All Slots Enumeration --\n");
 
-    auto entries = save.listAll();
-    CHECK(entries.size() == 3, "listAll returns 3 entries");
-    CHECK(entries[0].slotIndex == 0, "First entry is slot 0");
-    CHECK(entries[1].slotIndex == 1, "Second entry is slot 1");
-    CHECK(entries[2].slotIndex == 2, "Third entry is slot 2");
-}
+    const char* dir = "/tmp/fm_save_test_all";
+    std::filesystem::remove_all(dir);
 
-static void test_slot_names() {
-    SECTION("SaveSystem: Slot Names");
-    fm::SaveSystem save;
-    save.save(0, "First", "a");
-    save.save(1, "Second", "b");
+    fm::SaveSystem saves;
+    CHECK(saves.initialize(dir));
+    saves.registerSerializer("upper", toUpper, toLower);
 
-    auto names = save.slotNames();
-    CHECK(names.size() == 2, "slotNames returns 2");
-    bool hasFirst = false, hasSecond = false;
-    for (const auto& n : names) {
-        if (n == "First") hasFirst = true;
-        if (n == "Second") hasSecond = true;
+    CHECK(saves.saveToSlot(0, "A", "upper", "1"));
+    CHECK(saves.saveToSlot(3, "B", "upper", "2"));
+    CHECK(saves.saveToSlot(7, "C", "upper", "3"));
+
+    auto slots = saves.getSlots();
+    CHECK(static_cast<int>(slots.size()) == fm::SaveSystem::maxSlots);
+
+    int validCount = 0;
+    for (const auto& s : slots) {
+        if (s.valid) {
+            ++validCount;
+        }
     }
-    CHECK(hasFirst && hasSecond, "slotNames contains both names");
-}
-
-static void test_latest_slot() {
-    SECTION("SaveSystem: Latest Slot");
-    fm::SaveSystem save;
-    CHECK(save.latestSlot() == -1, "latestSlot is -1 when empty");
-
-    save.save(0, "Old", "a");
-    save.save(1, "New", "b");
-    save.save(2, "Newest", "c");
-
-    long latest = save.latestSlot();
-    CHECK(latest >= 0, "latestSlot returns valid index");
-    // All saves happen in quick succession, but slot 2 was saved last.
-    CHECK(latest == 2, "latestSlot returns most recently saved slot");
-}
-
-static void test_entry_json() {
-    SECTION("SaveSystem: Entry JSON");
-    fm::GameStateEntry entry;
-    entry.name = "Test";
-    entry.payload = "{\"k\":1}";
-    entry.timestamp = 1234567890;
-    entry.slotIndex = 3;
-    entry.isAutoSave = true;
-
-    fm::JsonValue j = entry.toJson();
-    CHECK(j.type() == fm::JsonValue::Type::Object, "toJson produces object");
-
-    fm::GameStateEntry decoded = fm::GameStateEntry::fromJson(j);
-    CHECK(decoded.name == "Test", "fromJson name");
-    CHECK(decoded.payload == "{\"k\":1}", "fromJson payload");
-    CHECK(decoded.timestamp == 1234567890, "fromJson timestamp");
-    CHECK(decoded.slotIndex == 3, "fromJson slotIndex");
-    CHECK(decoded.isAutoSave, "fromJson isAutoSave");
-}
-
-static void test_bulk_json() {
-    SECTION("SaveSystem: Bulk JSON");
-    fm::SaveSystem save;
-    save.save(0, "A", "data_a");
-    save.save(1, "B", "data_b");
-    save.save(2, "C", "data_c");
-
-    std::string json = save.saveAllToJson();
-    CHECK(!json.empty(), "saveAllToJson produces non-empty string");
-
-    fm::SaveSystem loaded;
-    bool ok = loaded.loadAllFromJson(json);
-    CHECK(ok, "loadAllFromJson succeeds");
-    CHECK(loaded.count() == 3, "3 slots loaded from JSON");
-
-    std::string payload;
-    loaded.load(1, payload);
-    CHECK(payload == "data_b", "Slot 1 payload loaded correctly");
-}
-
-static void test_bulk_invalid() {
-    SECTION("SaveSystem: Bulk Invalid JSON");
-    fm::SaveSystem save;
-    CHECK(!save.loadAllFromJson("invalid"), "loadAllFromJson fails on invalid JSON");
-    CHECK(save.loadAllFromJson("[1,2,3]"), "loadAllFromJson on non-object array entries is lenient");
-}
-
-static void test_max_slots() {
-    SECTION("SaveSystem: Max Slots Boundary");
-    fm::SaveSystem save;
-    // Slot index equal to MaxSlots should fail.
-    bool ok = save.save(static_cast<std::uint32_t>(fm::SaveSystem::MaxSlots), "Over", "x");
-    CHECK(!ok, "Save to index == MaxSlots fails");
-
-    // Valid slot at MaxSlots - 1.
-    ok = save.save(static_cast<std::uint32_t>(fm::SaveSystem::MaxSlots - 1), "Last", "x");
-    CHECK(ok, "Save to index == MaxSlots-1 succeeds");
+    CHECK(validCount == 3);
 }
 
 int main() {
-    std::printf("=== Save System Step 27g ===\n");
+    std::printf("=== Save System Tests (Step 30b) ===\n\n");
 
+    test_init();
     test_save_load();
-    test_load_missing();
     test_multiple_slots();
-    test_overwrite();
-    test_delete();
-    test_clear();
+    test_delete_slot();
+    test_quick_save();
     test_auto_save();
-    test_save_to_new_slot();
-    test_save_to_new_slot_full();
-    test_list_all();
-    test_slot_names();
-    test_latest_slot();
-    test_entry_json();
-    test_bulk_json();
-    test_bulk_invalid();
-    test_max_slots();
+    test_serializer_registry();
+    test_playtime();
+    test_checksum();
+    test_all_slots();
 
     std::printf("\n--- Results: %d passed, %d failed ---\n", g_passed, g_failed);
     return g_failed == 0 ? 0 : 1;

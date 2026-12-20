@@ -489,3 +489,15 @@
 - **Tests**: tests/gameplay_framework_test.cpp — 7 test functions, 55 assertions, all passing with ASan/UBSan.
 - **CMake**: gameplay_framework_test target added.
 
+### [x] Step 30a: Custom Input Configuration System
+- **File**: engine/gameplay/InputConfigurator.h
+- **Description**: Runtime-configurable input rebinding built on InputMap + InputManager. Default profiles (Keyboard, Gamepad, Mouse), interactive capture mode (capture next input for assignment), automatic conflict detection & resolution, custom profile creation/switching, serialization/deserialization, file-based persistence, reset-to-default, and rebind callbacks. Ported from Godot InputMap, Unreal Enhanced Input, and Unity Input System patterns.
+- **Tests**: tests/input_configurator_test.cpp — 9 test functions, 66 assertions, all passing with ASan/UBSan.
+- **CMake**: input_configurator_test target added.
+
+### [x] Step 30b: Save/Persistence System
+- **File**: engine/gameplay/SaveSystem.h
+- **Description**: Runtime save/load system with save slots, metadata (name, timestamp, checksum, data size), type-erased serialization via registered callbacks, FNV-1a checksum integrity verification, quick save/load (dedicated slot), auto-save, slot deletion, playtime tracking, and file-based persistence. Ported from Unreal USaveGame, Godot ResourceSaver, and Unity JsonUtility patterns.
+- **Tests**: tests/save_system_test.cpp — 10 test functions, 78 assertions, all passing with ASan/UBSan.
+- **CMake**: save_system_test target added.
+
