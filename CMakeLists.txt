@@ -365,6 +365,11 @@ target_sources(ui_theme_test PRIVATE engine/ui/UITheme.cpp)
 # Object pool system (Step 27p).
 add_executable(object_pool_test tests/object_pool_test.cpp)
 target_link_libraries(object_pool_test PRIVATE FMEngineCore)
+
+# Audio DSP system (Step 27q).
+add_executable(audio_dsp_test tests/audio_dsp_test.cpp)
+target_link_libraries(audio_dsp_test PRIVATE FMEngineCore)
+target_sources(audio_dsp_test PRIVATE engine/audio/AudioDSP.cpp)
 # Cross-platform backend bootstrap (selectBackend / createDefaultBackend).
 add_executable(backend_bootstrap_test tests/backend_bootstrap_test.cpp
                engine/rhi/null/NullBackend.cpp
@@ -579,6 +584,9 @@ if(FM_ASAN)
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(object_pool_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(object_pool_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(audio_dsp_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(audio_dsp_test PRIVATE
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(webgpu_backend_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(webgpu_backend_test PRIVATE
