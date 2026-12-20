@@ -883,3 +883,10 @@ target_compile_options(bloom_test PRIVATE
     -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(bloom_test PRIVATE
     -fsanitize=address,undefined)
+
+add_executable(film_grain_test tests/film_grain_test.cpp)
+target_link_libraries(film_grain_test PRIVATE fm_engine_core)
+target_compile_options(film_grain_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(film_grain_test PRIVATE
+    -fsanitize=address,undefined)
