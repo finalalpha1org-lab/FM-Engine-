@@ -501,3 +501,9 @@
 - **Tests**: tests/save_system_test.cpp — 10 test functions, 78 assertions, all passing with ASan/UBSan.
 - **CMake**: save_system_test target added.
 
+### [x] Step 31a: Network Transports (UDP + TCP)
+- **File**: engine/core/NetworkTransports.h
+- **Description**: Real socket-based transport implementations for the networking layer. UDPTransport (unreliable, unordered datagrams for position updates, voice) and TCPTransport (reliable, ordered stream with length-prefixed framing for chat, RPCs, state sync). Both non-blocking, thread-safe, POSIX sockets. Supports bind/listen/accept for server-side, connect for client-side, sendTo for peer-to-peer UDP. Integrates seamlessly with NetworkTransport and NetworkMessage serialization. Ported from Enet, GameNetworkingSockets, and GafferOnGames patterns.
+- **Tests**: tests/network_transports_test.cpp — 11 test functions, 86 assertions, all passing with ASan/UBSan.
+- **CMake**: network_transports_test target added.
+

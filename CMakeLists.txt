@@ -1042,3 +1042,9 @@ target_link_libraries(save_system_test PRIVATE fm_engine_core)
 target_compile_options(save_system_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(save_system_test PRIVATE -fsanitize=address,undefined)
 
+# Step 31a: Network Transports (UDP + TCP real socket implementations)
+add_executable(network_transports_test tests/network_transports_test.cpp)
+target_link_libraries(network_transports_test PRIVATE fm_engine_core)
+target_compile_options(network_transports_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(network_transports_test PRIVATE -fsanitize=address,undefined)
+
