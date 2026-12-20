@@ -932,3 +932,10 @@ target_compile_options(grayscale_test PRIVATE
     -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(grayscale_test PRIVATE
     -fsanitize=address,undefined)
+
+add_executable(sepia_test tests/sepia_test.cpp)
+target_link_libraries(sepia_test PRIVATE fm_engine_core)
+target_compile_options(sepia_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(sepia_test PRIVATE
+    -fsanitize=address,undefined)
