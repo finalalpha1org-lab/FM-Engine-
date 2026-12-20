@@ -806,3 +806,10 @@ target_compile_options(sdf_test PRIVATE
     -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(sdf_test PRIVATE
     -fsanitize=address,undefined)
+
+add_executable(sss_test tests/sss_test.cpp)
+target_link_libraries(sss_test PRIVATE fm_engine_core)
+target_compile_options(sss_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(sss_test PRIVATE
+    -fsanitize=address,undefined)
