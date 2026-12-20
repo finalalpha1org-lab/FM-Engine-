@@ -855,3 +855,10 @@ target_compile_options(clear_coat_test PRIVATE
     -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(clear_coat_test PRIVATE
     -fsanitize=address,undefined)
+
+add_executable(morph_targets_test tests/morph_targets_test.cpp)
+target_link_libraries(morph_targets_test PRIVATE fm_engine_core)
+target_compile_options(morph_targets_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(morph_targets_test PRIVATE
+    -fsanitize=address,undefined)
