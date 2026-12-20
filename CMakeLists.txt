@@ -785,3 +785,10 @@ target_compile_options(gpu_particles_test PRIVATE
     -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(gpu_particles_test PRIVATE
     -fsanitize=address,undefined)
+
+add_executable(water_test tests/water_test.cpp)
+target_link_libraries(water_test PRIVATE fm_engine_core)
+target_compile_options(water_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(water_test PRIVATE
+    -fsanitize=address,undefined)
