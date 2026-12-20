@@ -251,3 +251,26 @@
   matrix to distribute quantization error, reducing visible banding.
   Ported from standard MIT-licensed posterization techniques.
 - **Tests:** `tests/posterize_test.cpp` — 171 checks, all passing.
+
+## Step 29p — SSAO (Screen Space Ambient Occlusion) System
+- **File:** `engine/rendering/SSAO.h` (header-only)
+- **Description:** Added a Screen Space Ambient Occlusion post-processing system
+  that approximates indirect lighting occlusion by sampling the depth buffer
+  around each pixel. The algorithm compares the depth of each sample against
+  the pixel's depth: samples that are significantly closer (occluders)
+  contribute to the occlusion value, reducing the ambient light reaching the
+  surface. Produces the soft, natural contact shadows used by AAA game engines.
+- **Components:**
+  - `SSAOMethod` enum — Hemisphere, RandomDisk, Grid
+  - `SSAOConfig` — radius, bias, sample count, method, intensity, bilinear, enabled
+  - `SSAOInput` — color, normal, depth, screen position, depth buffer
+  - `SSAOResult` — modulated color, original color, occlusion, ambient, sample stats
+  - `SSAORenderer` — clampLevels, clampRadius, clampBias, clampIntensity,
+    hemisphereDirection, randomDiskDirection, sampleDepth (nearest + bilinear),
+    computePixel, applyToBuffer, accessors
+- **Algorithm:** Standard SSAO: generate sample directions, offset in screen
+  space, sample depth buffer, compare with bias, accumulate occlusion factors,
+  average, modulate color by ambient = 1 - occlusion * intensity. Supports
+  hemisphere, random-disk, and grid sampling methods with bilinear depth
+  interpolation. Ported from standard MIT-licensed SSAO techniques.
+- **Tests:** `tests/ssao_test.cpp` — 140 checks, all passing.

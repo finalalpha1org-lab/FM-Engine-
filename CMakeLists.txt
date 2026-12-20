@@ -960,3 +960,10 @@ target_compile_options(posterize_test PRIVATE
     -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(posterize_test PRIVATE
     -fsanitize=address,undefined)
+
+add_executable(ssao_test tests/ssao_test.cpp)
+target_link_libraries(ssao_test PRIVATE fm_engine_core)
+target_compile_options(ssao_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(ssao_test PRIVATE
+    -fsanitize=address,undefined)
