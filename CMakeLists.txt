@@ -631,3 +631,12 @@ target_compile_options(constraints3d_test PRIVATE
     -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(constraints3d_test PRIVATE
     -fsanitize=address,undefined)
+
+# Step 27w: TextServer Test
+add_executable(text_server_test tests/text_server_test.cpp)
+target_link_libraries(text_server_test PRIVATE fm_engine_core)
+target_compile_options(text_server_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(text_server_test PRIVATE
+    -fsanitize=address,undefined)
+
