@@ -862,3 +862,10 @@ target_compile_options(morph_targets_test PRIVATE
     -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(morph_targets_test PRIVATE
     -fsanitize=address,undefined)
+
+add_executable(terrain_erosion_test tests/terrain_erosion_test.cpp)
+target_link_libraries(terrain_erosion_test PRIVATE fm_engine_core)
+target_compile_options(terrain_erosion_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(terrain_erosion_test PRIVATE
+    -fsanitize=address,undefined)
