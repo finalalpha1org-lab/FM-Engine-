@@ -1024,3 +1024,9 @@ target_link_libraries(advanced_ai_test PRIVATE fm_engine_core)
 target_compile_options(advanced_ai_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(advanced_ai_test PRIVATE -fsanitize=address,undefined)
 
+# Step 29z: Gameplay Framework (input actions, player/camera controllers, state machine, game mode, gameplay context)
+add_executable(gameplay_framework_test tests/gameplay_framework_test.cpp)
+target_link_libraries(gameplay_framework_test PRIVATE fm_engine_core)
+target_compile_options(gameplay_framework_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(gameplay_framework_test PRIVATE -fsanitize=address,undefined)
+

@@ -483,3 +483,9 @@
 **Files**: `engine/ai/AdvancedAI.h` (header-only), `tests/advanced_ai_test.cpp` (90 tests).
 
 **Status**: Complete. 90 tests passing (ASan + UBSan clean).
+### [x] Step 29z: Gameplay Framework
+- **File**: engine/gameplay/GameplayFramework.h
+- **Description**: Header-only gameplay framework with InputActionSystem (edge detection, cooldown, repeat, movement input), PlayerController (walk/run/strafe/jump/sprint/look with acceleration smoothing), CameraController (FirstPerson/ThirdPerson/Orbit modes with smoothing + zoom + orbit), GameStateMachine (Loading/Playing/Paused/GameOver with transition callbacks), GameMode (base class with scoring and win/lose hooks), and GameplayContext (owns Scene/InputManager/InputMap/controllers/state machine/game mode, drives the update loop, creates player/camera, manages game lifecycle). Bridges the gap between a rendering engine and a game engine.
+- **Tests**: tests/gameplay_framework_test.cpp — 7 test functions, 55 assertions, all passing with ASan/UBSan.
+- **CMake**: gameplay_framework_test target added.
+
