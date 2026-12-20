@@ -981,3 +981,10 @@ target_compile_options(chromatic_aberration_test PRIVATE
     -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(chromatic_aberration_test PRIVATE
     -fsanitize=address,undefined)
+
+# --- Dithering Test (Step 29s) ---
+add_executable(dithering_test tests/dithering_test.cpp)
+target_link_libraries(dithering_test PRIVATE fm_engine_core)
+target_compile_options(dithering_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(dithering_test PRIVATE -fsanitize=address,undefined)
+

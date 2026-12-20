@@ -323,3 +323,28 @@
   source buffer at offset position, assemble per-channel output.
   Ported from standard MIT-licensed chromatic aberration techniques.
 - **Tests:** `tests/chromatic_aberration_test.cpp` — 82 checks, all passing.
+
+### [x] Step 29s: Dithering System
+
+**Description:** Header-only dithering system supporting ordered (Bayer 4×4, 8×8) and stochastic (blue noise, white noise) dithering algorithms. Reduces color banding by adding deterministic noise patterns to rendered output before display. All algorithms are MIT-licensed standard techniques.
+
+**Files:**
+- `engine/rendering/Dithering.h` — Dithering system header
+- `tests/dithering_test.cpp` — Unit tests (1164 assertions, all passing)
+
+**Features:**
+- **Methods:** Bayer 4×4 ordered dither, Bayer 8×8 ordered dither, blue noise dither, white noise dither
+- **Config:** Method selection, strength (0.0-1.0), seed for deterministic noise, enable/disable toggle
+- **DitheringConfig:** method, strength, seed, enabled
+- **DitheringInput:** color (Vec3), screen position (screenX, screenY)
+- **DitheringResult:** dithered color, originalColor, ditherValue, ditherOffset, valid
+- **Bayer 4×4:** Standard 16-element ordered matrix, normalized to [0,1]
+- **Bayer 8×8:** Recursively constructed 64-element matrix, normalized to [0,1]
+- **Blue Noise:** Deterministic hash-based noise (Wang integer hash), good for dithering patterns
+- **White Noise:** Deterministic hash-based noise
+- **computePixel:** Dithers a single pixel color at a screen position
+- **applyToBuffer:** Applies dithering to a full framebuffer buffer
+- **Deterministic:** Same seed + coordinates produce identical results
+- **Clamp:** Strength clamped to [0,1], channel values clamped to [0,1]
+- **Tests:** 1164 assertions covering config, clamp, Bayer matrices, noise, computeDither, computePixel, applyToBuffer, accessors, and full pipeline
+
