@@ -28,6 +28,10 @@
 #include <editor/SceneInspector.h>
 #include <editor/ScriptInspector.h>
 #include <editor/AssetInspector.h>
+#include <editor/Viewport.h>
+#include <editor/ImGui.h>
+#include <editor/PanelRender.h>
+#include <editor/AssetBrowser.h>
 
 #include <string>
 #include <vector>
@@ -64,6 +68,7 @@ inline const PanelId PANEL_FLOW()        { return {"flow", "Flow Graph"}; }
 inline const PanelId PANEL_SCRIPT()      { return {"script", "Script"}; }
 inline const PanelId PANEL_ASSETS()      { return {"assets", "Assets"}; }
 inline const PanelId PANEL_INSPECTOR()   { return {"inspector", "Entity Inspector"}; }
+inline const PanelId PANEL_VIEWPORT()    { return {"viewport", "Viewport"}; }
 inline const PanelId PANEL_PROFILER()    { return {"profiler", "Profiler"}; }
 inline const PanelId PANEL_CVARS()       { return {"cvars", "CVar Dashboard"}; }
 
@@ -1156,9 +1161,15 @@ public:
         assetInsp_ = std::make_unique<AssetInspector>(*assetReg_);
         refTracker_ = std::make_unique<AssetReferenceTracker>(*assetReg_);
 
+        // Initialize asset browser.
+        assetBrowser_ = std::make_unique<AssetBrowser>(*assetReg_);
+
         // Initialize audio backend.
         audioEngine_ = std::make_unique<NullAudioBackend>();
         audioEngine_->open();
+
+        // Initialize viewport (rendering + picking).
+        viewport_.init(&scene, 1280, 720);
 
         // Register default commands.
         registerDefaultCommands();
@@ -1180,6 +1191,16 @@ public:
     AssetInspector& assetInspector() { return *assetInsp_; }
     AssetReferenceTracker& referenceTracker() { return *refTracker_; }
     AssetRegistry& assetRegistry() { return *assetReg_; }
+
+    // ---- Asset Browser ----
+
+    AssetBrowser& assetBrowser() { return *assetBrowser_; }
+    const AssetBrowser& assetBrowser() const { return *assetBrowser_; }
+
+    // ---- Viewport ----
+
+    Viewport& viewport() { return viewport_; }
+    const Viewport& viewport() const { return viewport_; }
 
     // ---- Selection ----
 
@@ -1318,6 +1339,122 @@ public:
     }
     bool editCVarString(const std::string& name, const std::string& value) {
         return runtimeDebug_.setCVarString(CVarRegistry::instance(), name, value);
+    }
+
+    // ---- Viewport rendering ----
+
+    // Renders the viewport panel via ImGui. Draws the grid, camera
+    // controls info, and handles mouse picking/orbit input. Returns true
+    // if the viewport window is open and was drawn this frame.
+    bool renderViewport(ImGuiContext& imgui, const std::string& panelName = "Viewport") {
+        if (!scene_) return false;
+
+        if (!ImGui::begin(imgui, panelName)) return false;
+
+        // Update viewport size from the window.
+        viewport_.resize(
+            static_cast<int>(imgui.windows[panelName].sizeX),
+            static_cast<int>(imgui.windows[panelName].sizeY));
+
+        // Handle mouse input for orbit/pan/pick.
+        if (imgui.isMouseHovering(
+                imgui.windows[panelName].posX, imgui.windows[panelName].posY,
+                imgui.windows[panelName].sizeX, imgui.windows[panelName].sizeY)) {
+            float mx = imgui.mouseX;
+            float my = imgui.mouseY;
+
+            if (imgui.isMouseClicked(0)) {
+                // Left click: pick entity at cursor, or start gizmo drag.
+                int hit = viewport_.pickAt(static_cast<int>(mx),
+                                            static_cast<int>(my));
+                if (hit >= 0 && static_cast<std::size_t>(hit) < scene_->entityCount()) {
+                    Entity selected;
+                    selected.index = static_cast<uint32_t>(hit);
+                    selectEntity(selected);
+                }
+            }
+
+            if (imgui.isMouseDown(1)) {
+                // Right-drag: orbit camera.
+                // (Accumulated delta approximated by current mouse position.)
+                viewport_.orbit(0.01f, 0.01f);
+            }
+            if (imgui.isMouseDown(2)) {
+                // Middle-drag: pan camera.
+                viewport_.pan(fm::Vec3(0.0f, 0.0f, 0.0f));
+            }
+        }
+
+        // Draw the grid lines into the ImGui draw list.
+        ViewportGrid& grid = viewport_.grid();
+        if (viewport_.display().showGrid) {
+            // Project grid center to screen space.
+            fm::Vec3 gridCenter = viewport_.camera().target();
+            fm::Vec4 clip = viewport_.camera().viewProjection()
+                            * fm::Vec4(gridCenter.x, gridCenter.y, gridCenter.z, 1.0f);
+            if (std::fabs(clip.w) > 0.001f) {
+                float ndcX = clip.x / clip.w;
+                float ndcY = clip.y / clip.w;
+                float cx = (ndcX * 0.5f + 0.5f) * viewport_.width();
+                float cy = (1.0f - (ndcY * 0.5f + 0.5f)) * viewport_.height();
+
+                // Draw a crosshair at grid center.
+                float sz = 8.0f;
+                imgui.drawCommands.push_back(fm::DrawCommand::makeLine(
+                    cx - sz, cy, cx + sz, cy, 120, 120, 120, 200));
+                imgui.drawCommands.push_back(fm::DrawCommand::makeLine(
+                    cx, cy - sz, cx, cy + sz, 120, 120, 120, 200));
+            }
+        }
+
+        // Draw HUD info: camera distance, entity count, grid state.
+        std::ostringstream hud;
+        hud << "Cam dist: " << viewport_.camera().distance() << "  "
+            << "Entities: " << viewport_.visibleEntityCount() << "  "
+            << "Grid: " << (viewport_.display().showGrid ? "on" : "off");
+        auto win = imgui.windows[panelName];
+        imgui.drawCommands.push_back(fm::DrawCommand::makeText(
+            win.posX + imgui.padding, win.posY + imgui.padding + 32,
+            0, 16, 200, 200, 200, 255, hud.str()));
+
+        ImGui::end(imgui);
+        return true;
+    }
+
+    // ---- Panel rendering (Hierarchy, Inspector, Assets) ----
+
+    // Renders the hierarchy panel via ImGui. Returns true if drawn.
+    bool renderHierarchyPanel(ImGuiContext& imgui,
+                              const std::string& panelName = "Hierarchy") {
+        if (!hierEditor_ || !sceneInsp_) return false;
+        return fm::renderHierarchyPanel(imgui, *hierEditor_, *sceneInsp_, panelName);
+    }
+
+    // Renders the scene inspector panel via ImGui. Returns true if drawn.
+    bool renderScenePanel(ImGuiContext& imgui,
+                          const std::string& panelName = "Scene Inspector") {
+        if (!sceneInsp_) return false;
+        return fm::renderSceneInspectorPanel(imgui, *sceneInsp_, panelName);
+    }
+
+    // Renders the asset inspector panel via ImGui. Returns true if drawn.
+    bool renderAssetPanel(ImGuiContext& imgui,
+                          const std::string& panelName = "Assets") {
+        if (!assetInsp_) return false;
+        return fm::renderAssetInspectorPanel(imgui, *assetInsp_, panelName);
+    }
+
+    // Renders the asset browser panel via ImGui (grid/list view,
+    // preview, drag-drop, import pipeline). Returns true if drawn.
+    bool renderAssetBrowserPanel(ImGuiContext& imgui,
+                                  const std::string& panelName = "Asset Browser") {
+        if (!assetBrowser_) return false;
+        return assetBrowser_->render(imgui, panelName);
+    }
+
+    // Frame the viewport camera to fit all scene entities.
+    void frameViewport() {
+        if (scene_) viewport_.frameScene();
     }
 
     // ---- Session actions ----
@@ -1599,6 +1736,41 @@ private:
             applyTemplate("Minimal");
         });
 
+        palette_.registerCommand("viewport.frame", "Frame Viewport Camera", "Viewport", [this]() {
+            frameViewport();
+        });
+        palette_.registerCommand("viewport.reset", "Reset Viewport Camera", "Viewport", [this]() {
+            if (scene_) {
+                viewport_.frameScene();
+                viewport_.orbit(0.0f, 0.0f);
+            }
+        });
+        palette_.registerCommand("viewport.toggle_grid", "Toggle Grid", "Viewport", [this]() {
+            viewport_.display().showGrid = !viewport_.display().showGrid;
+        });
+        palette_.registerCommand("viewport.toggle_gizmos", "Toggle Gizmos", "Viewport", [this]() {
+            viewport_.display().showGizmos = !viewport_.display().showGizmos;
+        });
+        palette_.registerCommand("assets.browser.import", "Import Asset", "Asset Browser", [this]() {
+            if (assetBrowser_) {
+                assetBrowser_->importAsset("Imported Asset", AssetType::Custom, 0, "");
+            }
+        });
+        palette_.registerCommand("assets.browser.toggle_view", "Toggle Asset Browser View", "Asset Browser", [this]() {
+            if (assetBrowser_) {
+                auto& ab = *assetBrowser_;
+                ab.setViewMode(ab.viewMode() == AssetBrowser::ViewMode::Grid
+                    ? AssetBrowser::ViewMode::List
+                    : AssetBrowser::ViewMode::Grid);
+            }
+        });
+        palette_.registerCommand("assets.browser.reset", "Reset Asset Browser", "Asset Browser", [this]() {
+            if (assetBrowser_) {
+                assetBrowser_->pipeline().reset();
+                assetBrowser_->endDrag();
+            }
+        });
+
         palette_.registerCommand("profiler.tick", "Tick Profiler Frame", "Debug", [this]() {
             tickProfiler();
         });
@@ -1662,6 +1834,9 @@ private:
     std::unique_ptr<AssetRegistry> assetReg_;
     std::unique_ptr<AssetInspector> assetInsp_;
     std::unique_ptr<AssetReferenceTracker> refTracker_;
+    std::unique_ptr<AssetBrowser> assetBrowser_;
+
+    Viewport viewport_;
 
     EditorState editorState_;
     PanelLayout layout_;

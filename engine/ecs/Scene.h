@@ -4,6 +4,8 @@
 #include "Entity.h"
 #include "Transform.h"
 
+#include "../core/JSON.h"
+
 #include <string>
 #include <unordered_map>
 #include <memory>
@@ -235,12 +237,91 @@ public:
     }
 
     // ---- Prefab / archetype ----
-    // Registers a prefab (a template entity with its components).
-    // Instantiate returns a new entity with the same components.
-    // (For now, prefabs are entity templates; full serialization is future work.)
+    // A prefab is a serializable template entity: it stores a Transform
+    // and a set of named component flags (camera, skeleton, animator).
+    // Instantiation creates a new entity with the same transform and
+    // components, ready for use in a scene.
     struct Prefab {
-        std::vector<Entity> components;
+        std::string name;
+        Transform transform;
+        bool hasCamera = false;
+        bool hasSkeleton = false;
+        bool hasAnimator = false;
+        std::string tag;
+        std::string displayName;
+
+        // Serialize to a JSON object (for save/load).
+        JSONValue toJson() const {
+            JSONObject obj;
+            obj.emplace_back("name", JSONValue(name));
+
+            JSONValue positionArr({
+                JSONValue(transform.position.x),
+                JSONValue(transform.position.y),
+                JSONValue(transform.position.z)});
+            obj.emplace_back("position", positionArr);
+
+            JSONValue rotationArr({
+                JSONValue(transform.rotation.x),
+                JSONValue(transform.rotation.y),
+                JSONValue(transform.rotation.z),
+                JSONValue(transform.rotation.w)});
+            obj.emplace_back("rotation", rotationArr);
+
+            JSONValue scaleArr({
+                JSONValue(transform.scale.x),
+                JSONValue(transform.scale.y),
+                JSONValue(transform.scale.z)});
+            obj.emplace_back("scale", scaleArr);
+
+            obj.emplace_back("hasCamera", JSONValue(hasCamera));
+            obj.emplace_back("hasSkeleton", JSONValue(hasSkeleton));
+            obj.emplace_back("hasAnimator", JSONValue(hasAnimator));
+            obj.emplace_back("tag", JSONValue(tag));
+            obj.emplace_back("displayName", JSONValue(displayName));
+
+            return JSONValue(obj);
+        }
+
+        // Deserialize from a JSON object.
+        bool fromJson(const JSONValue& j) {
+            if (j.find("name") == nullptr) return false;
+            name = j.find("name")->as_string();
+
+            if (j.find("position") != nullptr && j.find("position")->as_array().size() >= 3) {
+                transform.position = Vec3(
+                    static_cast<float>(j.find("position")->as_array()[0].as_double()),
+                    static_cast<float>(j.find("position")->as_array()[1].as_double()),
+                    static_cast<float>(j.find("position")->as_array()[2].as_double()));
+            }
+            if (j.find("rotation") != nullptr && j.find("rotation")->as_array().size() >= 4) {
+                transform.rotation = Quat(
+                    static_cast<float>(j.find("rotation")->as_array()[0].as_double()),
+                    static_cast<float>(j.find("rotation")->as_array()[1].as_double()),
+                    static_cast<float>(j.find("rotation")->as_array()[2].as_double()),
+                    static_cast<float>(j.find("rotation")->as_array()[3].as_double()));
+            }
+            if (j.find("scale") != nullptr && j.find("scale")->as_array().size() >= 3) {
+                transform.scale = Vec3(
+                    static_cast<float>(j.find("scale")->as_array()[0].as_double()),
+                    static_cast<float>(j.find("scale")->as_array()[1].as_double()),
+                    static_cast<float>(j.find("scale")->as_array()[2].as_double()));
+            }
+            if (j.find("hasCamera") != nullptr)
+                hasCamera = j.find("hasCamera")->as_bool();
+            if (j.find("hasSkeleton") != nullptr)
+                hasSkeleton = j.find("hasSkeleton")->as_bool();
+            if (j.find("hasAnimator") != nullptr)
+                hasAnimator = j.find("hasAnimator")->as_bool();
+            if (j.find("tag") != nullptr)
+                tag = j.find("tag")->as_string();
+            if (j.find("displayName") != nullptr)
+                displayName = j.find("displayName")->as_string();
+            return true;
+        }
     };
+
+    // Registers a prefab (a template entity with its components).
     void registerPrefab(const std::string& name, const Prefab& prefab) {
         prefabs_[name] = prefab;
     }
@@ -260,10 +341,60 @@ public:
         return names;
     }
     std::size_t prefabCount() const { return prefabs_.size(); }
+
+    // Instantiates a prefab: creates a new entity with the prefab's
+    // transform and component flags applied.
     Entity instantiatePrefab(const std::string& name) {
         auto it = prefabs_.find(name);
         if (it == prefabs_.end()) return Entity{0, 0};
-        return createEntity();
+        const Prefab& p = it->second;
+
+        Entity entity = createEntity();
+        transforms_.get(entity) = p.transform;
+
+        if (p.hasCamera)
+            cameras_.add(entity, Camera{});
+        if (p.hasSkeleton)
+            skeletons_.add(entity, Skeleton{});
+        if (p.hasAnimator)
+            animators_.add(entity, Animator{});
+
+        if (!p.tag.empty())
+            setTag(entity, p.tag);
+        if (!p.displayName.empty())
+            setName(entity, p.displayName);
+
+        return entity;
+    }
+
+    // Serializes all registered prefabs to a JSON string.
+    std::string serializePrefabs() const {
+        std::vector<JSONValue> prefabArray;
+        for (const auto& [name, prefab] : prefabs_) {
+            prefabArray.push_back(prefab.toJson());
+        }
+        JSONObject rootObj;
+        rootObj.emplace_back("prefabs", JSONValue(prefabArray));
+        JSONValue root(rootObj);
+        return root.dump();
+    }
+
+    // Deserializes prefabs from a JSON string, replacing existing ones.
+    bool deserializePrefabs(const std::string& jsonText) {
+        JSONValue root;
+        std::string err;
+        if (!JSONValue::parse(jsonText, root, &err)) return false;
+        const JSONValue* prefabs = root.find("prefabs");
+        if (prefabs == nullptr || prefabs->type() != JSONValue::Type::Array)
+            return false;
+
+        prefabs_.clear();
+        for (const JSONValue& pj : prefabs->as_array()) {
+            Prefab p;
+            if (!p.fromJson(pj)) return false;
+            prefabs_[p.name] = p;
+        }
+        return true;
     }
 
     // ---- Undo / Redo command stack ----

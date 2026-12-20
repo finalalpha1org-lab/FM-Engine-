@@ -448,7 +448,8 @@ public:
     void saveAsPrefab(const std::string& name, const Entity& entity) {
         if (!scene_ || !scene_->isAlive(entity)) return;
         Scene::Prefab p;
-        p.components.push_back(entity);
+        p.name = name;
+        p.transform = scene_->getTransform(entity);
         registerPrefab(name, p);
     }
 
@@ -478,7 +479,7 @@ public:
         for (const auto& [name, p] : registry_) {
             PrefabInfo pi;
             pi.name = name;
-            pi.componentCount = static_cast<int>(p.components.size());
+            pi.componentCount = 0;  // Prefab stores component flags, not a component list.
             out.push_back(pi);
         }
         return out;

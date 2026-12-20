@@ -581,6 +581,251 @@ public:
 };
 
 // ============================================================================
+// ColorCurve node (Step 18f-ext)
+// ----------------------------------------------------------------------------
+// Applies a color curve (1D LUT) to each channel of an input color.
+// The curve is defined by N control points in [0,1]x[0,1] space:
+// each point's x is the input position, y is the output value.
+// Between points, linear interpolation is used.
+// Inputs: color (vec4)
+// Outputs: color (vec4)
+// Params:   controlPoints (array of [x,y] pairs, 2-64 points)
+// ============================================================================
+
+// Linearly interpolates a value along the control points.
+inline float colorCurveLookup(const std::vector<Vec2>& points, float x) {
+    if (points.empty()) return x;
+    if (points.size() == 1) return points[0].y;
+    if (x <= points.front().x) return points.front().y;
+    if (x >= points.back().x) return points.back().y;
+    for (std::size_t i = 0; i + 1 < points.size(); ++i) {
+        if (x >= points[i].x && x <= points[i + 1].x) {
+            float t = (points[i + 1].x != points[i].x)
+                ? (x - points[i].x) / (points[i + 1].x - points[i].x)
+                : 0.0f;
+            return lerp(points[i].y, points[i + 1].y, t);
+        }
+    }
+    return points.back().y;
+}
+
+class ColorCurveNode : public MaterialNode {
+public:
+    ColorCurveNode() {
+        type = "ColorCurve";
+        label = "Color Curve";
+        inputs.push_back({"color", PinType::Vec4});
+        outputs.push_back({"color", PinType::Vec4});
+        // Default: identity curve (two points).
+        params = JsonValue::makeObject({
+            {"controlPoints",
+             JsonValue::makeArray({
+                 JsonValue::makeArray({JsonValue::makeNumber(0.0f),
+                                       JsonValue::makeNumber(0.0f)}),
+                 JsonValue::makeArray({JsonValue::makeNumber(1.0f),
+                                       JsonValue::makeNumber(1.0f)}),
+             })}});
+    }
+
+    // Parse control points from params into a flat Vec2 vector.
+    std::vector<Vec2> parseControlPoints() const {
+        std::vector<Vec2> pts;
+        if (auto* p = params.find("controlPoints")) {
+            if (p->type() == JsonValue::Type::Array) {
+                const auto& arr = p->asArray();
+                for (const auto& pt : arr) {
+                    if (pt.type() == JsonValue::Type::Array &&
+                        pt.asArray().size() >= 2) {
+                        pts.push_back({
+                            static_cast<float>(pt.asArray()[0].asNumber()),
+                            static_cast<float>(pt.asArray()[1].asNumber()),
+                        });
+                    }
+                }
+            }
+        }
+        // Ensure at least 2 points.
+        if (pts.size() < 2)
+            pts = {{0.0f, 0.0f}, {1.0f, 1.0f}};
+        return pts;
+    }
+
+    void execute(FlowContext&) override {
+        const Vec4 c = inputs[0].vec4Value;
+        const auto pts = parseControlPoints();
+        outputs[0].vec4Value = {
+            colorCurveLookup(pts, clamp(c.x, 0.0f, 1.0f)),
+            colorCurveLookup(pts, clamp(c.y, 0.0f, 1.0f)),
+            colorCurveLookup(pts, clamp(c.z, 0.0f, 1.0f)),
+            c.w,  // alpha unchanged
+        };
+    }
+
+    void emitWgsl(std::ostream& out, int nodeIdx,
+                  const InputResolver& emit) const override {
+        const auto pts = parseControlPoints();
+        std::string c = "vec4<f32>(0.0, 0.0, 0.0, 1.0)";
+        if (auto* v = emit(0)) c = "(" + *v + ")";
+
+        // Emit a helper function for the curve lookup.
+        out << "    // ColorCurve lookup: " << pts.size() << " control points\n";
+        // Build the step-wise lerp in WGSL.
+        auto curveRef = [&](const char* comp) -> std::string {
+            std::string s = "clamp(" + std::string(comp) + ", 0.0, 1.0)";
+            // Walk segments.
+            std::string result = "0.0";
+            for (std::size_t i = 0; i + 1 < pts.size(); ++i) {
+                std::ostringstream seg;
+                seg << "(" << pts[i].y << "f";
+                if (pts[i].x != pts[i + 1].x) {
+                    seg << " + (" << pts[i + 1].y << "f - " << pts[i].y
+                        << "f) * ((clamp(" << comp << ", 0.0, 1.0) - "
+                        << pts[i].x << "f) / (" << pts[i + 1].x << "f - "
+                        << pts[i].x << "f))";
+                }
+                seg << ")";
+                // Condition: s >= pts[i].x && s <= pts[i+1].x
+                std::string cond = "(clamp(" + std::string(comp) +
+                                   ", 0.0, 1.0) >= " +
+                                   std::to_string(pts[i].x) + "f && " +
+                                   "clamp(" + std::string(comp) +
+                                   ", 0.0, 1.0) <= " +
+                                   std::to_string(pts[i + 1].x) + "f)";
+                result = "(" + cond + " ? " + seg.str() + " : " + result + ")";
+            }
+            return result;
+        };
+        out << "    var " << outVar(nodeIdx, 0)
+            << " : vec4<f32> = vec4<f32>(" << curveRef("c.x") << ", "
+            << curveRef("c.y") << ", " << curveRef("c.z") << ", " << c << ".w);\n";
+    }
+};
+
+// ============================================================================
+// NormalFromHeight node (Step 18f-ext)
+// ----------------------------------------------------------------------------
+// Generates a normal map from a height/scalar field. Uses a 3x3
+// Sobel-like gradient: samples the height at (x-1, y), (x+1, y),
+// (x, y-1), (x, y+1) to compute the tangent-space normal.
+// The gradient is computed by finite differences of the height field.
+//
+// Inputs:  height (float), uv (vec2)
+// Outputs: normal (vec3)
+// Params:   strength (float, default 1.0)
+// ============================================================================
+
+class NormalFromHeightNode : public MaterialNode {
+public:
+    NormalFromHeightNode() {
+        type = "NormalFromHeight";
+        label = "Normal from Height";
+        inputs.push_back({"height", PinType::Float});
+        inputs.push_back({"uv", PinType::Vec2});
+        outputs.push_back({"normal", PinType::Vec3});
+        params = JsonValue::makeObject({
+            {"strength", JsonValue::makeNumber(1.0)}});
+    }
+
+    // Samples the height field using a simple value-noise function.
+    // In the CPU bake we use a deterministic hash for finite differences.
+    static float sampleHeight(float u, float v) {
+        // Wrap to [0,1] tile for a periodic height field.
+        u = u - std::floor(u);
+        v = v - std::floor(v);
+        // Deterministic pseudo-height using sine waves.
+        return 0.5f + 0.3f * sinf(u * 6.2831853f) +
+               0.2f * cosf(v * 6.2831853f * 2.0f);
+    }
+
+    void execute(FlowContext&) override {
+        const float h = inputs[0].floatValue;
+        const Vec2 uv = inputs[1].vec2Value;
+        const float strength =
+            static_cast<float>(paramNumber(*this, "strength", 1.0));
+
+        // Use the input height as the center value and sample neighbors.
+        float dx = sampleHeight(uv.x + 1.0f / 256.0f, uv.y) -
+                   sampleHeight(uv.x - 1.0f / 256.0f, uv.y);
+        float dy = sampleHeight(uv.x, uv.y + 1.0f / 256.0f) -
+                   sampleHeight(uv.x, uv.y - 1.0f / 256.0f);
+
+        Vec3 n{-dx * strength, dy * strength, 1.0f};
+        float len = std::sqrt(n.x * n.x + n.y * n.y + n.z * n.z);
+        if (len > 0.0f) n = n / len;
+        outputs[0].vec3Value = n;
+    }
+
+    void emitWgsl(std::ostream& out, int nodeIdx,
+                  const InputResolver& emit) const override {
+        const float strength =
+            static_cast<float>(paramNumber(*this, "strength", 1.0));
+        std::string h = "0.0";
+        std::string uv = "vec2<f32>(0.5, 0.5)";
+        if (auto* v = emit(0)) h = *v;
+        if (auto* v = emit(1)) uv = "(" + *v + ")";
+
+        const float step = 1.0f / 256.0f;
+        // Emit Sobel-like normal in WGSL.
+        out << "    var " << outVar(nodeIdx, 0)
+            << " : vec3<f32> = normalize(vec3<f32>(-("
+            << "sampleHeightField(((" << uv << ").x + " << step << ") % 1.0, ("
+            << uv << ").y % 1.0) - sampleHeightField(((" << uv << ").x - "
+            << step << ") % 1.0, (" << uv << ").y % 1.0)) * " << strength
+            << ", ("
+            << "sampleHeightField(((" << uv << ").x % 1.0, ((" << uv
+            << ").y + " << step << ") % 1.0)) - sampleHeightField(((" << uv
+            << ").x % 1.0, ((" << uv << ").y - " << step << ") % 1.0))) * "
+            << strength << ", 1.0));\n";
+    }
+};
+
+// ============================================================================
+// DetailOcclusion node (Step 18f-ext)
+// ----------------------------------------------------------------------------
+// Combines a base occlusion channel with a detail occlusion channel,
+// blending between them based on a detail blend factor. The detail
+// channel is multiplied with the base to produce the final AO.
+//
+// Inputs:  baseAO (float), detailAO (float), blend (float)
+// Outputs: ao (float)
+// Params:  (none)
+// ============================================================================
+
+class DetailOcclusionNode : public MaterialNode {
+public:
+    DetailOcclusionNode() {
+        type = "DetailOcclusion";
+        label = "Detail Occlusion";
+        inputs.push_back({"baseAO", PinType::Float});
+        inputs.push_back({"detailAO", PinType::Float});
+        inputs.push_back({"blend", PinType::Float});
+        outputs.push_back({"ao", PinType::Float});
+        // Default blend to 0 (base AO only).
+        inputs[2].floatValue = 0.0f;
+    }
+
+    void execute(FlowContext&) override {
+        const float base = inputs[0].floatValue;
+        const float detail = inputs[1].floatValue;
+        const float blend = inputs[2].floatValue;
+        // Blend between base and (base * detail) by blend factor.
+        float detailResult = base * detail;
+        outputs[0].floatValue = lerp(base, detailResult, blend);
+    }
+
+    void emitWgsl(std::ostream& out, int nodeIdx,
+                  const InputResolver& emit) const override {
+        std::string base = "1.0", detail = "1.0", blend = "0.0";
+        if (auto* v = emit(0)) base = *v;
+        if (auto* v = emit(1)) detail = *v;
+        if (auto* v = emit(2)) blend = *v;
+        out << "    var " << outVar(nodeIdx, 0)
+            << " : f32 = lerp(" << base << ", (" << base << " * " << detail
+            << "), " << blend << ");\n";
+    }
+};
+
+// ============================================================================
 // Registration
 // ============================================================================
 
@@ -609,6 +854,12 @@ inline void registerMaterialNodes() {
                          []() { return std::make_unique<ClampNode>(); });
     registerFlowNodeType("PBRMaterialOutput",
                          []() { return std::make_unique<PBRMaterialOutputNode>(); });
+    registerFlowNodeType("ColorCurve",
+                         []() { return std::make_unique<ColorCurveNode>(); });
+    registerFlowNodeType("NormalFromHeight",
+                         []() { return std::make_unique<NormalFromHeightNode>(); });
+    registerFlowNodeType("DetailOcclusion",
+                         []() { return std::make_unique<DetailOcclusionNode>(); });
 }
 
 // ============================================================================

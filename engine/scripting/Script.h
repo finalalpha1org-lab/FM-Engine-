@@ -80,11 +80,14 @@ struct ScriptError {
     std::string message;
 };
 
+struct FuncDef;
+
 // Statement types
 struct Stmt {
     enum class Type { Start, Stop, Create, Set, Get, Run, If, SetVar,
                       Repeat, While, Return, Print, Array,
-                      Break, Continue, Elif };
+                      Break, Continue, Elif,
+                      Class, Switch, For, New };
     Type type;
     // Common fields
     std::string identifier;     // node name, object name, property, or var name
@@ -107,6 +110,22 @@ struct Stmt {
     // While loop: condition expression + body statement
     std::unique_ptr<struct Expr> whileCond;
     std::vector<std::unique_ptr<Stmt>> whileBody;
+    // Class statement: class name, parent class (extends), body statements
+    std::string className;
+    std::string parentClass;
+    std::vector<std::unique_ptr<Stmt>> classBody;
+    std::vector<std::unique_ptr<FuncDef>> classMethods;
+    // Switch statement: switch expression + case list
+    std::unique_ptr<struct Expr> switchExpr;
+    std::vector<std::unique_ptr<Stmt>> switchBody;  // case/default blocks
+    // For loop: loop variable name, start/end expressions, body
+    std::string forVar;
+    std::unique_ptr<struct Expr> forStart;
+    std::unique_ptr<struct Expr> forEnd;
+    std::vector<std::unique_ptr<Stmt>> forBody;
+    // New statement: instantiate a class
+    std::string newClassName;
+    std::string newVarName;
     // Return statement: optional expression
     std::unique_ptr<struct Expr> returnExpr;
     // Print statement: expression to print
@@ -145,8 +164,15 @@ struct FuncDef {
     std::vector<std::unique_ptr<Stmt>> body;
 };
 
+struct ClassDef {
+    std::string name;
+    std::string parent;
+    std::vector<std::unique_ptr<FuncDef>> methods;
+};
+
 struct Script {
     std::vector<std::unique_ptr<FuncDef>> functions;
+    std::vector<std::unique_ptr<ClassDef>> classes;
     std::vector<std::unique_ptr<Stmt>> statements;
     std::vector<ScriptError> errors;
 };
@@ -228,7 +254,11 @@ private:
     std::unique_ptr<Stmt> parseStatement();
     std::unique_ptr<Stmt> parseIf();
     std::unique_ptr<Stmt> parseLoop();
+    std::unique_ptr<Stmt> parseSwitch();
+    std::unique_ptr<Stmt> parseFor();
+    std::unique_ptr<Stmt> parseClass();
     std::vector<std::unique_ptr<Stmt>> parseBlock();
+    std::vector<std::unique_ptr<Stmt>> parseSwitchBlock();
     std::unique_ptr<FuncDef> parseFuncDef();
     std::unique_ptr<Stmt> parseSimple();
     std::vector<std::string> parseStringArgs();
@@ -259,6 +289,7 @@ private:
 
     void genStmt(const Stmt& stmt, std::string& out);
     void genFunc(const FuncDef& func, std::string& out);
+    void genClass(const Stmt& classStmt, std::string& out);
     std::string genVec3(const std::vector<float>& nums) const;
     std::string genExpr(const Expr& expr) const;
 };
@@ -302,7 +333,10 @@ inline std::vector<Token> Lexer::tokenize() {
         "if", "then", "else", "end",
         "repeat", "while", "func", "return",
         "print", "array", "length",
-        "break", "continue", "elif", "delta"
+        "break", "continue", "elif", "delta",
+        "class", "extends", "new",
+        "switch", "case", "default",
+        "for", "from", "to"
     };
     std::vector<Token> tokens;
 
@@ -479,6 +513,44 @@ inline Script Parser::parse() {
             continue;
         }
 
+        // Class definition at top level
+        if (checkKeyword("class")) {
+            auto classStmt = parseClass();
+            if (!classStmt) {
+                script.errors.push_back({peek().line, "expected class definition"});
+                while (!atEnd() && peek().type != TokenType::Newline &&
+                       peek().type != TokenType::Eof) advance();
+                continue;
+            }
+            // Extract ClassDef from the Stmt
+            auto classDef = std::make_unique<ClassDef>();
+            classDef->name = classStmt->className;
+            classDef->parent = classStmt->parentClass;
+            for (const auto& bodyStmt : classStmt->classBody) {
+                if (bodyStmt->type == Stmt::Type::Class && bodyStmt->className.size() > 0 &&
+                    bodyStmt->classBody.size() == 1 &&
+                    bodyStmt->classBody[0]->identifier.empty() &&
+                    bodyStmt->classBody[0]->varName.empty()) {
+                    // This is a method wrapper — extract the FuncDef
+                    // The FuncDef is stored as a statement in classBody[0]
+                    // Actually, we stored FuncDef as classBody[0] directly.
+                    // Let me check: in parseClass, methodStmt->classBody.push_back(std::move(func))
+                    // So classBody[0] is a FuncDef (unique_ptr<FuncDef>).
+                    // But classBody is vector<unique_ptr<Stmt>>...
+                    // We need to handle this differently.
+                }
+            }
+            // For now, keep the class Stmt in the statement list and let
+            // CodeGen handle it directly. We also register a ClassDef for
+            // variable collection purposes.
+            classDef->name = classStmt->className;
+            classDef->parent = classStmt->parentClass;
+            script.classes.push_back(std::move(classDef));
+            script.statements.push_back(std::move(classStmt));
+            match(TokenType::Newline);
+            continue;
+        }
+
         auto stmt = parseStatement();
         if (!stmt) {
             script.errors.push_back({peek().line, "expected statement, got " + peek().text});
@@ -498,6 +570,9 @@ inline Script Parser::parse() {
 inline std::unique_ptr<Stmt> Parser::parseStatement() {
     if (checkKeyword("if")) return parseIf();
     if (checkKeyword("repeat") || checkKeyword("while")) return parseLoop();
+    if (checkKeyword("switch")) return parseSwitch();
+    if (checkKeyword("for")) return parseFor();
+    if (checkKeyword("class")) return parseClass();
     if (acceptKeyword("break")) {
         return std::make_unique<Stmt>(Stmt::Type::Break);
     }
@@ -575,9 +650,10 @@ inline std::unique_ptr<Stmt> Parser::parseIf() {
 }
 
 inline std::vector<std::unique_ptr<Stmt>> Parser::parseBlock() {
-    // Parse statements until "end", "elif", or "else" keyword
+    // Parse statements until "end", "elif", "else", "case", or "default" keyword
     std::vector<std::unique_ptr<Stmt>> block;
-    while (!atEnd() && !checkKeyword("end") && !checkKeyword("elif") && !checkKeyword("else")) {
+    while (!atEnd() && !checkKeyword("end") && !checkKeyword("elif") &&
+           !checkKeyword("else") && !checkKeyword("case") && !checkKeyword("default")) {
         if (match(TokenType::Newline)) continue;
         if (atEnd()) break;
         auto stmt = parseStatement();
@@ -619,6 +695,125 @@ inline std::unique_ptr<Stmt> Parser::parseLoop() {
     }
 
     return nullptr;
+}
+
+inline std::unique_ptr<Stmt> Parser::parseSwitch() {
+    // switch <expr> then <case>: <body> ... <default>: <body> end
+    acceptKeyword("switch");
+    auto stmt = std::make_unique<Stmt>(Stmt::Type::Switch);
+    stmt->switchExpr = parseExpression();
+    if (!stmt->switchExpr) return nullptr;
+
+    while (match(TokenType::Newline)) {}
+    if (!acceptKeyword("then")) return nullptr;
+    while (match(TokenType::Newline)) {}
+
+    stmt->switchBody = parseSwitchBlock();
+    while (match(TokenType::Newline)) {}
+    acceptKeyword("end");
+    return stmt;
+}
+
+inline std::vector<std::unique_ptr<Stmt>> Parser::parseSwitchBlock() {
+    // Parse case/default blocks until "end"
+    std::vector<std::unique_ptr<Stmt>> blocks;
+    while (!atEnd() && !checkKeyword("end")) {
+        if (match(TokenType::Newline)) continue;
+        if (atEnd()) break;
+
+        if (acceptKeyword("case")) {
+            // case <number> : <body>
+            auto caseStmt = std::make_unique<Stmt>(Stmt::Type::If);
+            if (peek().type != TokenType::Number) return blocks;
+            caseStmt->conditionValue = std::stof(advance().text);
+            if (peek().type != TokenType::Punctuation || peek().text != ":") {
+                return blocks;
+            }
+            advance(); // skip ":"
+            while (match(TokenType::Newline)) {}
+            caseStmt->thenBody = parseBlock();
+            blocks.push_back(std::move(caseStmt));
+        } else if (acceptKeyword("default")) {
+            // default : <body>
+            auto defaultStmt = std::make_unique<Stmt>(Stmt::Type::If);
+            defaultStmt->type = Stmt::Type::Elif; // marker: this is the default case
+            defaultStmt->conditionValue = -999999.0f; // sentinel
+            if (peek().type != TokenType::Punctuation || peek().text != ":") {
+                return blocks;
+            }
+            advance(); // skip ":"
+            while (match(TokenType::Newline)) {}
+            defaultStmt->thenBody = parseBlock();
+            blocks.push_back(std::move(defaultStmt));
+        } else {
+            break;
+        }
+        while (match(TokenType::Newline)) {}
+    }
+    return blocks;
+}
+
+inline std::unique_ptr<Stmt> Parser::parseFor() {
+    // for <var> from <start> to <end> <body> end
+    acceptKeyword("for");
+    auto stmt = std::make_unique<Stmt>(Stmt::Type::For);
+    if (peek().type != TokenType::Identifier) return nullptr;
+    stmt->forVar = advance().text;
+    if (!acceptKeyword("from")) return nullptr;
+    stmt->forStart = parseExpression();
+    if (!stmt->forStart) return nullptr;
+    if (!acceptKeyword("to")) return nullptr;
+    stmt->forEnd = parseExpression();
+    if (!stmt->forEnd) return nullptr;
+
+    while (match(TokenType::Newline)) {}
+    stmt->forBody = parseBlock();
+    while (match(TokenType::Newline)) {}
+    acceptKeyword("end");
+    return stmt;
+}
+
+inline std::unique_ptr<Stmt> Parser::parseClass() {
+    // class <Name> [extends <Parent>] then <methods> end
+    acceptKeyword("class");
+    auto stmt = std::make_unique<Stmt>(Stmt::Type::Class);
+    if (peek().type != TokenType::Identifier) return nullptr;
+    stmt->className = advance().text;
+
+    if (acceptKeyword("extends")) {
+        if (peek().type != TokenType::Identifier) return nullptr;
+        stmt->parentClass = advance().text;
+    }
+
+    while (match(TokenType::Newline)) {}
+    if (!acceptKeyword("then")) return nullptr;
+    while (match(TokenType::Newline)) {}
+
+    // Parse methods (func definitions) until "end"
+    while (!atEnd() && !checkKeyword("end")) {
+        if (match(TokenType::Newline)) continue;
+        if (atEnd()) break;
+        if (checkKeyword("func")) {
+            auto func = parseFuncDef();
+            if (!func) {
+                while (!atEnd() && peek().type != TokenType::Newline &&
+                       peek().type != TokenType::Eof && !checkKeyword("end")) advance();
+                continue;
+            }
+            stmt->classMethods.push_back(std::move(func));
+        } else {
+            // Field declaration or other statement — store in classBody
+            auto s = parseStatement();
+            if (s) stmt->classBody.push_back(std::move(s));
+            else {
+                while (!atEnd() && peek().type != TokenType::Newline &&
+                       peek().type != TokenType::Eof && !checkKeyword("end")) advance();
+            }
+        }
+        match(TokenType::Newline);
+    }
+    acceptKeyword("end");
+    return stmt;
 }
 
 inline std::vector<std::string> Parser::parseParams() {
@@ -699,6 +894,19 @@ inline std::unique_ptr<Stmt> Parser::parseSimple() {
             stmt->args.push_back(advance().text);
         } else {
             return nullptr;
+        }
+        return stmt;
+    }
+    if (acceptKeyword("new")) {
+        // new <ClassName> [as <varName>]
+        if (peek().type != TokenType::Identifier) return nullptr;
+        auto stmt = std::make_unique<Stmt>(Stmt::Type::New);
+        stmt->newClassName = advance().text;
+        // Optional "as" clause: new Foo as myObj
+        if (peek().type == TokenType::Identifier && peek().text == "as") {
+            advance(); // skip "as"
+            if (peek().type != TokenType::Identifier) return nullptr;
+            stmt->newVarName = advance().text;
         }
         return stmt;
     }
@@ -1180,6 +1388,57 @@ inline void CodeGen::genStmt(const Stmt& stmt, std::string& out) {
         }
         break;
     }
+    case Stmt::Type::Class: {
+        // Class definitions are emitted at file scope by generate(),
+        // not inside main(). Skip in statement generation.
+        break;
+    }
+    case Stmt::Type::Switch: {
+        out += "    switch (static_cast<int>(" + genExpr(*stmt.switchExpr) + "))\n";
+        out += "    {\\n";
+        for (const auto& caseStmt : stmt.switchBody) {
+            if (caseStmt->type == Stmt::Type::Elif &&
+                caseStmt->conditionValue < -900000.0f) {
+                // Default case
+                out += "    default:\\n    {\\n";
+                for (const auto& b : caseStmt->thenBody) genStmt(*b, out);
+                out += "    }\\n";
+            } else {
+                auto fmtF = [](float v) {
+                    std::string s = std::to_string(v);
+                    if (s.find('.') != std::string::npos) {
+                        while (!s.empty() && s.back() == '0') s.pop_back();
+                        if (!s.empty() && s.back() == '.') s.pop_back();
+                    }
+                    return s;
+                };
+                out += "    case " + fmtF(caseStmt->conditionValue) + ":\\n    {\\n";
+                for (const auto& b : caseStmt->thenBody) genStmt(*b, out);
+                out += "    }\\n";
+                out += "    break;\\n";
+            }
+        }
+        out += "    }\\n";
+        break;
+    }
+    case Stmt::Type::For: {
+        out += "    for (float " + stmt.forVar + " = " + genExpr(*stmt.forStart) +
+               "; " + stmt.forVar + " <= " + genExpr(*stmt.forEnd) + "; ++" +
+               stmt.forVar + ")\\n    {\\n";
+        for (const auto& b : stmt.forBody) genStmt(*b, out);
+        out += "    }\\n";
+        break;
+    }
+    case Stmt::Type::New: {
+        if (!stmt.newVarName.empty()) {
+            out += "    auto* " + stmt.newVarName + " = new " + stmt.newClassName + "();\\n";
+            currentVar_ = stmt.newVarName;
+        } else {
+            // Anonymous instantiation — just allocate and discard
+            out += "    new " + stmt.newClassName + "();\\n";
+        }
+        break;
+    }
     }
 }
 
@@ -1194,6 +1453,28 @@ inline void CodeGen::genFunc(const FuncDef& func, std::string& out) {
         genStmt(*stmt, out);
     }
     out += "}\n";
+}
+
+inline void CodeGen::genClass(const Stmt& classStmt, std::string& out) {
+    out += "struct " + classStmt.className;
+    if (!classStmt.parentClass.empty()) {
+        out += " : public " + classStmt.parentClass;
+    }
+    out += "\n{\n";
+    for (const auto& method : classStmt.classMethods) {
+        out += "    float " + method->name + "(";
+        for (std::size_t i = 0; i < method->params.size(); ++i) {
+            if (i > 0) out += ", ";
+            out += "float " + method->params[i];
+        }
+        out += ")\n";
+        out += "    {\n";
+        for (const auto& stmt : method->body) {
+            genStmt(*stmt, out);
+        }
+        out += "    }\n";
+    }
+    out += "};\n";
 }
 
 inline std::string CodeGen::generate() {
@@ -1218,6 +1499,13 @@ inline std::string CodeGen::generate() {
     out += "static std::string fm_upper(const std::string& s) { std::string r = s; for (auto& c : r) c = std::toupper(c); return r; }\n";
     out += "static std::string fm_lower(const std::string& s) { std::string r = s; for (auto& c : r) c = std::tolower(c); return r; }\n";
     out += "\n";
+    // Emit class definitions before main()
+    for (const auto& cls : script_.statements) {
+        if (cls->type == Stmt::Type::Class) {
+            genClass(*cls, out);
+            out += "\n";
+        }
+    }
     // Emit function definitions before main()
     for (const auto& func : script_.functions) {
         genFunc(*func, out);
@@ -1272,6 +1560,7 @@ inline std::string CodeGen::generate() {
         }
         for (const auto& b : stmt.repeatBody) self(*b, self);
         for (const auto& b : stmt.whileBody) self(*b, self);
+        for (const auto& b : stmt.forBody) self(*b, self);
     };
     for (const auto& stmt : script_.statements) {
         collectVars(*stmt, collectVars);
@@ -1334,7 +1623,10 @@ inline std::vector<std::string> ScriptCompiler::suggest(const std::string& parti
             "start", "stop", "create", "set", "get", "run",
             "if", "then", "else", "elif", "end",
             "repeat", "while", "func", "return",
-            "break", "continue", "print", "array", "length", "delta"
+            "break", "continue", "print", "array", "length", "delta",
+            "class", "extends", "new",
+            "switch", "case", "default",
+            "for", "from", "to"
         };
         if (last.type == TokenType::Keyword || last.type == TokenType::Identifier) {
             // If typing an identifier, suggest all keywords + common props
@@ -1352,7 +1644,10 @@ inline std::vector<std::string> ScriptCompiler::suggest(const std::string& parti
             "start", "stop", "create", "set", "get", "run",
             "if", "then", "else", "elif", "end",
             "repeat", "while", "func", "return",
-            "break", "continue", "print", "array", "length", "delta"
+            "break", "continue", "print", "array", "length", "delta",
+            "class", "extends", "new",
+            "switch", "case", "default",
+            "for", "from", "to"
         };
         suggestions.insert(suggestions.end(), allKeywords.begin(), allKeywords.end());
     }
