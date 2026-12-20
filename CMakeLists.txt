@@ -681,6 +681,15 @@ target_compile_options(classdb_test PRIVATE
 target_link_options(classdb_test PRIVATE
     -fsanitize=address,undefined)
 
+# Step 28c: ScriptServer Test
+add_executable(script_server_test tests/script_server_test.cpp engine/scripting/ScriptServer.cpp engine/scripting/ClassDB.cpp)
+target_link_libraries(script_server_test PRIVATE fm_engine_core)
+target_compile_options(script_server_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(script_server_test PRIVATE
+    -fsanitize=address,undefined)
+
+
 
 
 
