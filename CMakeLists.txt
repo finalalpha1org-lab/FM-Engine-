@@ -848,3 +848,10 @@ target_compile_options(parallax_mapping_test PRIVATE
     -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(parallax_mapping_test PRIVATE
     -fsanitize=address,undefined)
+
+add_executable(clear_coat_test tests/clear_coat_test.cpp)
+target_link_libraries(clear_coat_test PRIVATE fm_engine_core)
+target_compile_options(clear_coat_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(clear_coat_test PRIVATE
+    -fsanitize=address,undefined)
