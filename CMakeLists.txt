@@ -994,3 +994,9 @@ target_link_libraries(invert_test PRIVATE fm_engine_core)
 target_compile_options(invert_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(invert_test PRIVATE -fsanitize=address,undefined)
 
+# --- Pixelation Test (Step 29u) ---
+add_executable(pixelation_test tests/pixelation_test.cpp)
+target_link_libraries(pixelation_test PRIVATE fm_engine_core)
+target_compile_options(pixelation_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(pixelation_test PRIVATE -fsanitize=address,undefined)
+

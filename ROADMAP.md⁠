@@ -369,3 +369,27 @@
 - **Clamp:** Strength clamped to [0,1], channel values clamped to [0,1]
 - **Tests:** 224 assertions covering config, clamp, inversion, computePixel, applyToBuffer, accessors, full pipeline, determinism
 
+### [x] Step 29u: Pixelation System
+
+**Description:** Header-only pixelation (mosaic / block-averaging) post-processing system. Divides the image into uniform N×N blocks and replaces each pixel's color with the block's average color. Produces a stylized pixelated or mosaic look. A strength parameter allows partial pixelation by blending between original and block-average colors.
+
+**Files:**
+- `engine/rendering/Pixelation.h` — Pixelation system header
+- `tests/pixelation_test.cpp` — Unit tests (310 assertions, all passing)
+
+**Features:**
+- **Config:** block size [1,64], strength [0,1], method (PerPixel/Precomputed), enabled toggle
+- **PixelationConfig:** blockSize, strength, method, enabled
+- **PixelationInput:** color (Vec3), screen position (screenX, screenY), bufferWidth
+- **PixelationResult:** color, originalColor, blockAverageColor, blockX, blockY, strength, valid
+- **Block Mapping:** Determines block indices via integer division
+- **Block Average:** Computes average color of all pixels in a N×N block
+- **Precomputed Mode:** Computes each block average once for full-buffer efficiency
+- **PerPixel Mode:** Samples neighbors on-the-fly for single-pixel queries
+- **computePixel:** Pixelates a single pixel using block averaging
+- **applyToBuffer:** Applies pixelation to a full framebuffer buffer
+- **Partial Pixelation:** Strength blending: result = lerp(original, blockAvg, strength)
+- **Non-square & Odd Buffers:** Handles non-square buffers and edge-clipped blocks
+- **Clamp:** Strength clamped to [0,1], blockSize clamped to [1,64], channel values clamped to [0,1]
+- **Tests:** 310 assertions covering config, clamp, block mapping, block average, computePixel, applyToBuffer, accessors, full pipeline, determinism
+
