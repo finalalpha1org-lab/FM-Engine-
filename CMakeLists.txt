@@ -876,3 +876,10 @@ target_compile_options(depth_of_field_test PRIVATE
     -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(depth_of_field_test PRIVATE
     -fsanitize=address,undefined)
+
+add_executable(bloom_test tests/bloom_test.cpp)
+target_link_libraries(bloom_test PRIVATE fm_engine_core)
+target_compile_options(bloom_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(bloom_test PRIVATE
+    -fsanitize=address,undefined)
