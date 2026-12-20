@@ -689,6 +689,15 @@ target_compile_options(script_server_test PRIVATE
 target_link_options(script_server_test PRIVATE
     -fsanitize=address,undefined)
 
+# Step 28d: UI Controls Test
+add_executable(ui_controls_test tests/ui_controls_test.cpp)
+target_link_libraries(ui_controls_test PRIVATE fm_engine_core)
+target_compile_options(ui_controls_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(ui_controls_test PRIVATE
+    -fsanitize=address,undefined)
+
+
 
 
 
