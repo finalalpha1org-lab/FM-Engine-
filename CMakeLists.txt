@@ -792,3 +792,10 @@ target_compile_options(water_test PRIVATE
     -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(water_test PRIVATE
     -fsanitize=address,undefined)
+
+add_executable(volumetric_test tests/volumetric_test.cpp)
+target_link_libraries(volumetric_test PRIVATE fm_engine_core)
+target_compile_options(volumetric_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(volumetric_test PRIVATE
+    -fsanitize=address,undefined)
