@@ -379,6 +379,11 @@ target_link_libraries(signal_system_test PRIVATE FMEngineCore)
 add_executable(animation_player_test tests/animation_player_test.cpp)
 target_link_libraries(animation_player_test PRIVATE FMEngineCore)
 target_sources(animation_player_test PRIVATE engine/animation/AnimationPlayer.cpp)
+
+# Tilemap system (Step 27t).
+add_executable(tilemap_test tests/tilemap_test.cpp)
+target_link_libraries(tilemap_test PRIVATE FMEngineCore)
+target_sources(tilemap_test PRIVATE engine/rendering/Tilemap.cpp)
 # Cross-platform backend bootstrap (selectBackend / createDefaultBackend).
 add_executable(backend_bootstrap_test tests/backend_bootstrap_test.cpp
                engine/rhi/null/NullBackend.cpp
@@ -602,6 +607,9 @@ if(FM_ASAN)
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(animation_player_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(animation_player_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(tilemap_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(tilemap_test PRIVATE
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(webgpu_backend_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(webgpu_backend_test PRIVATE
