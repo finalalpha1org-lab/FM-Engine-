@@ -904,3 +904,10 @@ target_compile_options(vignette_test PRIVATE
     -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(vignette_test PRIVATE
     -fsanitize=address,undefined)
+
+add_executable(gamma_correction_test tests/gamma_correction_test.cpp)
+target_link_libraries(gamma_correction_test PRIVATE fm_engine_core)
+target_compile_options(gamma_correction_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(gamma_correction_test PRIVATE
+    -fsanitize=address,undefined)
