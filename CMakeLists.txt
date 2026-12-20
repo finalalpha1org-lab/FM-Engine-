@@ -813,3 +813,10 @@ target_compile_options(sss_test PRIVATE
     -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(sss_test PRIVATE
     -fsanitize=address,undefined)
+
+add_executable(hair_test tests/hair_test.cpp)
+target_link_libraries(hair_test PRIVATE fm_engine_core)
+target_compile_options(hair_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(hair_test PRIVATE
+    -fsanitize=address,undefined)
