@@ -243,6 +243,12 @@ target_link_libraries(scripting_class_switch_for_test PRIVATE FMEngineCore)
 add_executable(audio_3d_spatialization_test tests/audio_3d_spatialization_test.cpp)
 target_link_libraries(audio_3d_spatialization_test PRIVATE FMEngineCore)
 
+# Audio 3D spatialization engine (Step 28g): standalone spatializer with
+# occlusion zones, reverb zones, HRTF, smoothing, LOD/priority.
+add_executable(audio_3d_engine_test tests/audio_3d_engine_test.cpp)
+target_link_libraries(audio_3d_engine_test PRIVATE FMEngineCore)
+target_sources(audio_3d_engine_test PRIVATE engine/audio/Audio3D.cpp)
+
 # Navigation & pathfinding: NavGrid, NavMesh, A*, NavAgent.
 add_executable(navigation_pathfinding_test tests/navigation_pathfinding_test.cpp)
 target_link_libraries(navigation_pathfinding_test PRIVATE FMEngineCore)
@@ -504,6 +510,9 @@ if(FM_ASAN)
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(audio_3d_spatialization_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(audio_3d_spatialization_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(audio_3d_engine_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(audio_3d_engine_test PRIVATE
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(navigation_pathfinding_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(navigation_pathfinding_test PRIVATE
