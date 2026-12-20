@@ -918,3 +918,10 @@ target_compile_options(sharpening_test PRIVATE
     -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(sharpening_test PRIVATE
     -fsanitize=address,undefined)
+
+add_executable(color_lut_test tests/color_lut_test.cpp)
+target_link_libraries(color_lut_test PRIVATE fm_engine_core)
+target_compile_options(color_lut_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(color_lut_test PRIVATE
+    -fsanitize=address,undefined)
