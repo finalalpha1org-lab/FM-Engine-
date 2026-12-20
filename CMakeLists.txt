@@ -337,6 +337,11 @@ target_link_libraries(fog_test PRIVATE FMEngineCore)
 add_executable(audio_mixer_test tests/audio_mixer_test.cpp)
 target_link_libraries(audio_mixer_test PRIVATE FMEngineCore)
 target_sources(audio_mixer_test PRIVATE engine/audio/AudioMixer.cpp)
+
+# Animation state machine & blend trees (Step 27k).
+add_executable(anim_state_machine_test tests/anim_state_machine_test.cpp)
+target_link_libraries(anim_state_machine_test PRIVATE FMEngineCore)
+target_sources(anim_state_machine_test PRIVATE engine/animation/AnimStateMachine.cpp)
 # Cross-platform backend bootstrap (selectBackend / createDefaultBackend).
 add_executable(backend_bootstrap_test tests/backend_bootstrap_test.cpp
                engine/rhi/null/NullBackend.cpp
@@ -533,6 +538,9 @@ if(FM_ASAN)
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(audio_mixer_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(audio_mixer_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(anim_state_machine_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(anim_state_machine_test PRIVATE
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(webgpu_backend_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(webgpu_backend_test PRIVATE
