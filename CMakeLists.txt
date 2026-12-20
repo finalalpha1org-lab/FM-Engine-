@@ -834,3 +834,10 @@ target_compile_options(motion_blur_test PRIVATE
     -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(motion_blur_test PRIVATE
     -fsanitize=address,undefined)
+
+add_executable(tone_mapping_test tests/tone_mapping_test.cpp)
+target_link_libraries(tone_mapping_test PRIVATE fm_engine_core)
+target_compile_options(tone_mapping_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(tone_mapping_test PRIVATE
+    -fsanitize=address,undefined)
