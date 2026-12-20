@@ -209,3 +209,25 @@
 - **Algorithm:** Standard RGB→HSV/HSL conversion, hue rotation, wrap, back to RGB.
   Ported from standard MIT-licensed color conversion techniques.
 - **Tests:** `tests/hue_shift_test.cpp` — 1397 checks, all passing.
+
+## Step 29n — Color Balance System
+- **File:**  (header-only)
+- **Description:** Added a color balance post-processing system that adjusts the
+  per-channel gains (red, green, blue) independently with tone-range weighting.
+  Each tone range (shadows, midtones, highlights) has its own set of gains,
+  and the effective gain is computed by blending across tone ranges based on
+  the pixel's BT.709 luminance.
+- **Components:**
+  -  — per-channel gains for shadows/midtones/highlights,
+    tone range boundaries, enabled
+  -  — color, screen position
+  -  — balanced color, original color, per-range gains,
+    effective gain, luminance, tone weights
+  -  — computeLuminance (BT.709), computeToneWeights,
+    blendGains, clampChannel, computePixel, applyToBuffer, per-channel accessors
+- **Algorithm:** Standard tone-range color balance: shadow weight tapers from
+  1.0 to 0.0 across [0, shadowBoundary], midtone weight is 1.0 across
+  [shadowBoundary, highlightBoundary], highlight weight tapers from 0.0 to 1.0
+  across [highlightBoundary, 1.0]. Per-channel gains blended across ranges.
+  Ported from standard MIT-licensed color balance techniques.
+- **Tests:**  — 143 checks, all passing.

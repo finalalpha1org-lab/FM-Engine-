@@ -946,3 +946,10 @@ target_compile_options(hue_shift_test PRIVATE
     -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(hue_shift_test PRIVATE
     -fsanitize=address,undefined)
+
+add_executable(color_balance_test tests/color_balance_test.cpp)
+target_link_libraries(color_balance_test PRIVATE fm_engine_core)
+target_compile_options(color_balance_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(color_balance_test PRIVATE
+    -fsanitize=address,undefined)
