@@ -649,4 +649,13 @@ target_compile_options(subviewport_test PRIVATE
 target_link_options(subviewport_test PRIVATE
     -fsanitize=address,undefined)
 
+# Step 27y: ProceduralSky Test
+add_executable(procedural_sky_test tests/procedural_sky_test.cpp engine/rendering/ProceduralSky.cpp)
+target_link_libraries(procedural_sky_test PRIVATE fm_engine_core)
+target_compile_options(procedural_sky_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(procedural_sky_test PRIVATE
+    -fsanitize=address,undefined)
+
+
 
