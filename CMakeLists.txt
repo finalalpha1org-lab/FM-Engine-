@@ -820,3 +820,10 @@ target_compile_options(hair_test PRIVATE
     -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(hair_test PRIVATE
     -fsanitize=address,undefined)
+
+add_executable(contact_shadows_test tests/contact_shadows_test.cpp)
+target_link_libraries(contact_shadows_test PRIVATE fm_engine_core)
+target_compile_options(contact_shadows_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(contact_shadows_test PRIVATE
+    -fsanitize=address,undefined)
