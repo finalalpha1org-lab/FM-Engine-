@@ -374,6 +374,11 @@ target_sources(audio_dsp_test PRIVATE engine/audio/AudioDSP.cpp)
 # Signal system (Step 27r).
 add_executable(signal_system_test tests/signal_system_test.cpp)
 target_link_libraries(signal_system_test PRIVATE FMEngineCore)
+
+# Animation player system (Step 27s).
+add_executable(animation_player_test tests/animation_player_test.cpp)
+target_link_libraries(animation_player_test PRIVATE FMEngineCore)
+target_sources(animation_player_test PRIVATE engine/animation/AnimationPlayer.cpp)
 # Cross-platform backend bootstrap (selectBackend / createDefaultBackend).
 add_executable(backend_bootstrap_test tests/backend_bootstrap_test.cpp
                engine/rhi/null/NullBackend.cpp
@@ -594,6 +599,9 @@ if(FM_ASAN)
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(signal_system_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(signal_system_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(animation_player_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(animation_player_test PRIVATE
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(webgpu_backend_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(webgpu_backend_test PRIVATE
