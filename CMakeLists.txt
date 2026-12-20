@@ -743,3 +743,10 @@ target_compile_options(input_event_test PRIVATE
     -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(input_event_test PRIVATE
     -fsanitize=address,undefined)
+
+add_executable(navmesh3d_test tests/navmesh3d_test.cpp)
+target_link_libraries(navmesh3d_test PRIVATE fm_engine_core)
+target_compile_options(navmesh3d_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(navmesh3d_test PRIVATE
+    -fsanitize=address,undefined)

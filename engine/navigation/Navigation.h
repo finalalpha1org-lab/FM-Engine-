@@ -413,37 +413,59 @@ public:
         }
         std::reverse(rawPath.begin(), rawPath.end());
 
-        // Simplify: remove collinear points (ray-cast simplification).
+        // Simplify: ray-cast path simplification (line-of-sight check).
+        // Starting from the first point, try to connect directly to each
+        // subsequent point. If the line segment stays on walkable triangles,
+        // skip intermediate points. This produces much shorter paths than
+        // simple collinear removal.
         out.waypoints.push_back(start);
+
+        // Build the full candidate path.
+        std::vector<Vec2> candidates;
+        candidates.push_back(start);
         for (std::size_t i = 0; i < rawPath.size(); ++i) {
-            out.waypoints.push_back(rawPath[i]);
+            candidates.push_back(rawPath[i]);
         }
-        out.waypoints.push_back(goal);
+        candidates.push_back(goal);
 
-        // Remove collinear intermediate points.
-        std::vector<Vec2> simplified;
-        simplified.push_back(out.waypoints.front());
-        for (std::size_t i = 1; i + 1 < out.waypoints.size(); ++i) {
-            const Vec2& a = simplified.back();
-            const Vec2& b = out.waypoints[i];
-            const Vec2& c = out.waypoints[i + 1];
-            Vec2 ab = b - a;
-            Vec2 bc = c - b;
-            // Check if b is on the line from a to c (cross product ~0).
-            float cross = ab.x * bc.y - ab.y * bc.x;
-            if (std::abs(cross) > 0.01f) {
-                simplified.push_back(b);
+        std::size_t current = 0;
+        while (current + 1 < candidates.size()) {
+            // Try to find the furthest point visible from candidates[current].
+            std::size_t furthest = current + 1;
+            for (std::size_t probe = candidates.size() - 1; probe > current + 1; --probe) {
+                if (lineOfSight(mesh_, candidates[current], candidates[probe])) {
+                    furthest = probe;
+                    break;
+                }
             }
+            out.waypoints.push_back(candidates[furthest]);
+            current = furthest;
         }
-        simplified.push_back(out.waypoints.back());
-
-        out.waypoints = simplified;
         out.valid = true;
         return true;
     }
 
 private:
     const NavMesh& mesh_;
+
+    // Check if a straight line between two points stays on walkable
+    // triangles (line-of-sight test via triangle adjacency).
+    static bool lineOfSight(const NavMesh& mesh, const Vec2& a, const Vec2& b) {
+        // Sample points along the segment.
+        float dist = (b - a).length();
+        if (dist < 1e-6f) return true;
+
+        int samples = static_cast<int>(dist / (mesh.cellSize * 0.5f)) + 1;
+        if (samples < 2) samples = 2;
+
+        for (int i = 1; i < samples; ++i) {
+            float t = static_cast<float>(i) / static_cast<float>(samples);
+            Vec2 p = a + (b - a) * t;
+            int tri = mesh.triangleContaining(p);
+            if (tri < 0) return false;
+        }
+        return true;
+    }
 };
 
 // ============================================================================
