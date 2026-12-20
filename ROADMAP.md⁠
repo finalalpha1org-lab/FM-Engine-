@@ -299,3 +299,27 @@
   rejects stale history when velocity exceeds clip threshold.
   Ported from standard MIT-licensed TAA techniques.
 - **Tests:** `tests/temporal_aa_test.cpp` — 109 checks, all passing.
+
+## Step 29r — Chromatic Aberration System
+- **File:** `engine/rendering/ChromaticAberration.h` (header-only)
+- **Description:** Added a chromatic aberration post-processing system that
+  simulates the optical lens defect where different color channels are
+  refracted by different amounts. Red and blue channels are offset
+  radially (stronger at image edges), producing the classic color fringing
+  effect used for stylized rendering and cinematic looks.
+- **Components:**
+  - `ChromaticAberrationMethod` enum — Radial, RadialFalloff, Directional
+  - `ChromaticAberrationConfig` — amount, center, radial falloff, method, enabled
+  - `ChromaticAberrationInput` — color, screen position, source buffer
+  - `ChromaticAberrationResult` — aberrated color, original color, offset,
+    radial distance, sample position, falloff
+  - `ChromaticAberrationRenderer` — clampAmount, clampFalloff, toNormalized,
+    computeRadialDistance, computeRadialFalloff (smoothstep), computeChannelOffset,
+    computeDirectionalOffset, sampleSource (nearest + bilinear),
+    computePixel, applyToBuffer, accessors
+- **Algorithm:** Standard chromatic aberration: compute normalized position,
+  radial distance from center, smoothstep falloff, offset each channel
+  (red outward, blue inward, green center) by amount * falloff, sample
+  source buffer at offset position, assemble per-channel output.
+  Ported from standard MIT-licensed chromatic aberration techniques.
+- **Tests:** `tests/chromatic_aberration_test.cpp` — 82 checks, all passing.

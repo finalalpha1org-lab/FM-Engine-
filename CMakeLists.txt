@@ -974,3 +974,10 @@ target_compile_options(temporal_aa_test PRIVATE
     -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(temporal_aa_test PRIVATE
     -fsanitize=address,undefined)
+
+add_executable(chromatic_aberration_test tests/chromatic_aberration_test.cpp)
+target_link_libraries(chromatic_aberration_test PRIVATE fm_engine_core)
+target_compile_options(chromatic_aberration_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(chromatic_aberration_test PRIVATE
+    -fsanitize=address,undefined)
