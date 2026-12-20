@@ -347,6 +347,11 @@ target_sources(anim_state_machine_test PRIVATE engine/animation/AnimStateMachine
 add_executable(input_rebinder_test tests/input_rebinder_test.cpp)
 target_link_libraries(input_rebinder_test PRIVATE FMEngineCore)
 target_sources(input_rebinder_test PRIVATE engine/platform/InputRebinder.cpp)
+
+# Sprite animation system (Step 27m).
+add_executable(sprite_animation_test tests/sprite_animation_test.cpp)
+target_link_libraries(sprite_animation_test PRIVATE FMEngineCore)
+target_sources(sprite_animation_test PRIVATE engine/rendering/SpriteAnimation.cpp)
 # Cross-platform backend bootstrap (selectBackend / createDefaultBackend).
 add_executable(backend_bootstrap_test tests/backend_bootstrap_test.cpp
                engine/rhi/null/NullBackend.cpp
@@ -549,6 +554,9 @@ if(FM_ASAN)
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(input_rebinder_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(input_rebinder_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(sprite_animation_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(sprite_animation_test PRIVATE
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(webgpu_backend_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(webgpu_backend_test PRIVATE
