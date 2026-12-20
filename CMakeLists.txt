@@ -897,3 +897,10 @@ target_compile_options(lens_distortion_test PRIVATE
     -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(lens_distortion_test PRIVATE
     -fsanitize=address,undefined)
+
+add_executable(vignette_test tests/vignette_test.cpp)
+target_link_libraries(vignette_test PRIVATE fm_engine_core)
+target_compile_options(vignette_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(vignette_test PRIVATE
+    -fsanitize=address,undefined)
