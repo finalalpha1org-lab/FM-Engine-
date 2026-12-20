@@ -953,3 +953,10 @@ target_compile_options(color_balance_test PRIVATE
     -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(color_balance_test PRIVATE
     -fsanitize=address,undefined)
+
+add_executable(posterize_test tests/posterize_test.cpp)
+target_link_libraries(posterize_test PRIVATE fm_engine_core)
+target_compile_options(posterize_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(posterize_test PRIVATE
+    -fsanitize=address,undefined)

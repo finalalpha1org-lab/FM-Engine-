@@ -231,3 +231,23 @@
   across [highlightBoundary, 1.0]. Per-channel gains blended across ranges.
   Ported from standard MIT-licensed color balance techniques.
 - **Tests:** `tests/color_balance_test.cpp` — 143 checks, all passing.
+
+## Step 29o — Posterize System
+- **File:** `engine/rendering/Posterize.h` (header-only)
+- **Description:** Added a posterize post-processing system that reduces the
+  number of distinct color values in an image by quantizing each color channel
+  to a smaller set of discrete levels. Supports nearest, floor, and ordered
+  dithering (Bayer 4x4) quantization methods with per-channel level counts.
+- **Components:**
+  - `PosterizeMethod` enum — Nearest, Floor, Dither
+  - `PosterizeConfig` — per-channel level counts [2, 1024], method, dither strength, enabled
+  - `PosterizeInput` — color, screen position
+  - `PosterizeResult` — posterized color, original color, per-channel levels,
+    quantized values, quantization errors
+  - `PosterizeRenderer` — clampLevels, quantizeNearest, quantizeFloor,
+    bayerDither, quantizeDither, clamp01, computePixel, applyToBuffer, accessors
+- **Algorithm:** Standard color quantization: scale channel to level count,
+  round/floor to nearest integer, scale back. Ordered dithering uses 4x4 Bayer
+  matrix to distribute quantization error, reducing visible banding.
+  Ported from standard MIT-licensed posterization techniques.
+- **Tests:** `tests/posterize_test.cpp` — 171 checks, all passing.
