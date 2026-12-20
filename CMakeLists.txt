@@ -764,3 +764,10 @@ target_compile_options(lod_test PRIVATE
     -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(lod_test PRIVATE
     -fsanitize=address,undefined)
+
+add_executable(decal_test tests/decal_test.cpp)
+target_link_libraries(decal_test PRIVATE fm_engine_core)
+target_compile_options(decal_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(decal_test PRIVATE
+    -fsanitize=address,undefined)
