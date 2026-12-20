@@ -348,3 +348,24 @@
 - **Clamp:** Strength clamped to [0,1], channel values clamped to [0,1]
 - **Tests:** 1164 assertions covering config, clamp, Bayer matrices, noise, computeDither, computePixel, applyToBuffer, accessors, and full pipeline
 
+### [x] Step 29t: Invert System
+
+**Description:** Header-only color inversion (negative) post-processing system. Inverts each color channel via v → 1.0 - v to produce photographic negatives. A strength parameter allows partial inversion by blending between original and fully inverted colors.
+
+**Files:**
+- `engine/rendering/Invert.h` — Invert system header
+- `tests/invert_test.cpp` — Unit tests (224 assertions, all passing)
+
+**Features:**
+- **Config:** strength [0,1] (1.0 = full inversion), enabled toggle
+- **InvertConfig:** strength, enabled
+- **InvertInput:** color (Vec3)
+- **InvertResult:** color, originalColor, fullyInvertedColor, strength, valid
+- **invertChannel:** Single-channel inversion: v → 1.0 - v
+- **invertColor:** Full Vec3 color inversion
+- **computePixel:** Inverts a single pixel color with strength blending
+- **applyToBuffer:** Applies inversion to a full framebuffer buffer
+- **Partial Inversion:** Strength blending: result = lerp(original, inverted, strength)
+- **Clamp:** Strength clamped to [0,1], channel values clamped to [0,1]
+- **Tests:** 224 assertions covering config, clamp, inversion, computePixel, applyToBuffer, accessors, full pipeline, determinism
+

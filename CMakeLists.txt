@@ -988,3 +988,9 @@ target_link_libraries(dithering_test PRIVATE fm_engine_core)
 target_compile_options(dithering_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(dithering_test PRIVATE -fsanitize=address,undefined)
 
+# --- Invert Test (Step 29t) ---
+add_executable(invert_test tests/invert_test.cpp)
+target_link_libraries(invert_test PRIVATE fm_engine_core)
+target_compile_options(invert_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(invert_test PRIVATE -fsanitize=address,undefined)
+
