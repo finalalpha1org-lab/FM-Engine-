@@ -665,6 +665,15 @@ target_compile_options(audio_stream_player_test PRIVATE
 target_link_options(audio_stream_player_test PRIVATE
     -fsanitize=address,undefined)
 
+# Step 28a: Cutscene Test
+add_executable(cutscene_test tests/cutscene_test.cpp engine/animation/Cutscene.cpp engine/animation/AnimationPlayer.cpp)
+target_link_libraries(cutscene_test PRIVATE fm_engine_core)
+target_compile_options(cutscene_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(cutscene_test PRIVATE
+    -fsanitize=address,undefined)
+
+
 
 
 
