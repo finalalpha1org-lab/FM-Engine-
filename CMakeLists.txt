@@ -623,3 +623,11 @@ if(FM_ASAN)
     target_compile_options(webgpu_backend_test PRIVATE
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
 endif()
+
+# Step 27v: 3D Constraints & Joints Test
+add_executable(constraints3d_test tests/constraints3d_test.cpp)
+target_link_libraries(constraints3d_test PRIVATE fm_engine_core)
+target_compile_options(constraints3d_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(constraints3d_test PRIVATE
+    -fsanitize=address,undefined)
