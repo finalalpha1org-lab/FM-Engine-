@@ -249,6 +249,11 @@ add_executable(audio_3d_engine_test tests/audio_3d_engine_test.cpp)
 target_link_libraries(audio_3d_engine_test PRIVATE FMEngineCore)
 target_sources(audio_3d_engine_test PRIVATE engine/audio/Audio3D.cpp)
 
+# AI behavior tree & steering behaviors (Step 28h).
+add_executable(behavior_tree_test tests/behavior_tree_test.cpp)
+target_link_libraries(behavior_tree_test PRIVATE FMEngineCore)
+target_sources(behavior_tree_test PRIVATE engine/ai/BehaviorTree.cpp)
+
 # Navigation & pathfinding: NavGrid, NavMesh, A*, NavAgent.
 add_executable(navigation_pathfinding_test tests/navigation_pathfinding_test.cpp)
 target_link_libraries(navigation_pathfinding_test PRIVATE FMEngineCore)
@@ -513,6 +518,9 @@ if(FM_ASAN)
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(audio_3d_engine_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(audio_3d_engine_test PRIVATE
+        -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    target_link_options(behavior_tree_test PRIVATE -fsanitize=address,undefined)
+    target_compile_options(behavior_tree_test PRIVATE
         -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     target_link_options(navigation_pathfinding_test PRIVATE -fsanitize=address,undefined)
     target_compile_options(navigation_pathfinding_test PRIVATE
