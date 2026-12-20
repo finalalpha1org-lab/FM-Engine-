@@ -673,6 +673,15 @@ target_compile_options(cutscene_test PRIVATE
 target_link_options(cutscene_test PRIVATE
     -fsanitize=address,undefined)
 
+# Step 28b: ClassDB Test
+add_executable(classdb_test tests/classdb_test.cpp engine/scripting/ClassDB.cpp)
+target_link_libraries(classdb_test PRIVATE fm_engine_core)
+target_compile_options(classdb_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(classdb_test PRIVATE
+    -fsanitize=address,undefined)
+
+
 
 
 
