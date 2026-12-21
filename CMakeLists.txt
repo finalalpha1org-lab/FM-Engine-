@@ -1083,3 +1083,9 @@ add_executable(retargeting_test tests/retargeting_test.cpp
 target_link_libraries(retargeting_test PRIVATE FMEngineCore)
 target_compile_options(retargeting_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(retargeting_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(anim_compression_test tests/anim_compression_test.cpp
+               engine/animation/AnimationClip.cpp)
+target_link_libraries(anim_compression_test PRIVATE FMEngineCore)
+target_compile_options(anim_compression_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(anim_compression_test PRIVATE -fsanitize=address,undefined)
