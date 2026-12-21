@@ -709,3 +709,12 @@
 - **Tests**: tests/script_vm_test.cpp — 28 test functions, 88 assertions, all passing with ASan/UBSan.
 - **CMake**: script_vm_test target added.
 
+### [x] Step 31nn: Replication Graph (Complete)
+- **Goal**: Optimized network replication for large worlds. Entity clustering, replication groups, client-side prediction, interpolation, and interest-based update scheduling.
+- **Key Components**: ReplicationGroup (named groups with update frequency/priority/predictable/interpolate flags), EntityState (position/velocity/timestamp), InterpolationBuffer (time-based interpolation between snapshots), EntityPrediction (client-side prediction with server reconciliation), ReplicationCluster (spatial cluster of entities with AABB bounds), ClientInterest (per-client proximity-based cluster filtering), ReplicationGraph (manager: clusters, groups, clients, prediction, interpolation, update scheduling).
+- **Open Source**: Port from Unreal Engine Replication Graph, Unity Netcode, Mirror Networking (MIT licensed open-source patterns).
+- **File**: engine/core/ReplicationGraph.h
+- **Description**: In-engine replication graph system. ReplicationGroup defines named entity groups with shared update frequency, priority, and prediction/interpolation flags. ReplicationCluster groups entities by spatial proximity — only clusters near a client's interest region are replicated. InterpolationBuffer provides smooth render-time interpolation of entity transforms between received snapshots using time-based alpha blending. EntityPrediction provides client-side state prediction with reconciliation against server snapshots (snaps to server state when newer). ReplicationGraph manages clusters, groups, clients, predictions, and interpolations. The step() method advances update frequencies and updates client interest based on proximity. getClustersForClient() returns only interested+dirty clusters for bandwidth optimization. Thread-safe via mutex. No existing engine systems modified.
+- **Tests**: tests/replication_graph_test.cpp — 25 test functions, 89 assertions, all passing with ASan/UBSan.
+- **CMake**: replication_graph_test target added.
+

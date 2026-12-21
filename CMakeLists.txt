@@ -1235,3 +1235,12 @@ add_executable(script_vm_test tests/script_vm_test.cpp)
 target_link_libraries(script_vm_test PRIVATE FMEngineCore)
 target_compile_options(script_vm_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(script_vm_test PRIVATE -fsanitize=address,undefined)
+
+# ============================================================================
+# Step 31nn: Replication Graph — Test
+# ============================================================================
+
+add_executable(replication_graph_test tests/replication_graph_test.cpp)
+target_link_libraries(replication_graph_test PRIVATE FMEngineCore)
+target_compile_options(replication_graph_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(replication_graph_test PRIVATE -fsanitize=address,undefined)
