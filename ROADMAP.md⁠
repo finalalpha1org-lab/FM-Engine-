@@ -655,3 +655,12 @@
 - **Tests**: tests/world_partition_test.cpp — 17 test functions, 120 assertions, all passing with ASan/UBSan.
 - **CMake**: world_partition_test target added.
 
+### [x] Step 31hh: Virtual Shadow Maps System (Complete)
+- **Goal**: Global depth atlas with dynamic page allocation for shadow casters — replaces per-light shadow maps with a unified atlas supporting many casters, LRU eviction, and per-caster relevance tracking.
+- **Key Components**: ShadowAtlasConfig (atlas/page dimensions, bias, PCF settings), VSMPage (atlas tile with UV coords, state, caster ID, LRU frame count, depth range), VSMPageState enum (Free/Allocated/Pending/Retired), VSMShadowCaster (caster with bounds, light direction, priority, visibility, page assignment), VSMCasterPriority enum (Low/Normal/High/Critical), VSMShadowResult (shadow lookup result), VSMShadowAtlas (config, caster management, page allocation, residency, render plan, shadow lookup, stats).
+- **Open Source**: Port from Unreal Virtual Shadow Maps, Frostbite Depth Buffer Atlas, Unity Shadow Atlas (MIT/similar patterns).
+- **File**: engine/rendering/VirtualShadowMap.h
+- **Description**: In-engine virtual shadow map system. The atlas is a square depth texture divided into pages (tiles). Each shadow caster is dynamically allocated a page in the atlas. Page allocation is based on relevance (visibility, view distance, priority) with LRU eviction when the atlas is full. Critical-priority casters are never evicted. Page states: Free (available), Pending (allocated, not yet rendered), Allocated (rendered, valid), Retired (freed, data still valid for one frame). The updateResidency method frees pages of invisible casters, sorts visible casters by priority then view distance, and allocates pages (reusing free/retired pages or evicting LRU non-critical pages). The render plan returns casters to render with their page UV coordinates. Shadow lookup projects a world-space point into the caster's light-space and checks the page UV range, returning page validity, depth, and shadow data. Stats include atlas utilization, page counts by state, and caster list. Composes existing ShadowMap.h and RHI infrastructure. Thread-safe via mutex. No existing engine systems modified.
+- **Tests**: tests/virtual_shadow_map_test.cpp — 18 test functions, 118 assertions, all passing with ASan/UBSan.
+- **CMake**: virtual_shadow_map_test target added.
+

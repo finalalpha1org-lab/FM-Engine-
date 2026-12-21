@@ -1214,3 +1214,8 @@ add_executable(world_partition_test tests/world_partition_test.cpp)
 target_link_libraries(world_partition_test PRIVATE FMEngineCore)
 target_compile_options(world_partition_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(world_partition_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(virtual_shadow_map_test tests/virtual_shadow_map_test.cpp)
+target_link_libraries(virtual_shadow_map_test PRIVATE FMEngineCore)
+target_compile_options(virtual_shadow_map_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(virtual_shadow_map_test PRIVATE -fsanitize=address,undefined)
