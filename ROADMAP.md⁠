@@ -574,3 +574,12 @@
 - **Tests**: tests/procedural_animation_test.cpp — 13 test functions, 88 assertions, all passing with ASan/UBSan.
 - **CMake**: procedural_animation_test target added.
 
+### [x] Step 31y: Undo/Redo System (Complete)
+- **Goal**: General-purpose undo/redo command system for editor and runtime use, with named stacks, transaction grouping, and action coalescing.
+- **Key Components**: UndoAction (abstract base), PropertyChangeAction (records before/after values with apply callbacks), UndoRedoStack (depth-limited stack with merging and transactions), UndoRedoSystem (global manager with named stacks), UndoScope (RAII transaction helper).
+- **Open Source**: Port from Godot UndoRedo, Qt QUndoStack, Unreal UObject history (MIT patterns).
+- **File**: engine/core/UndoRedoSystem.h
+- **Description**: Command-pattern undo/redo system. UndoAction is the abstract base with undo()/redo() virtual methods, label/description for UI, and optional coalescing via isMergeable()/coalesceKey()/mergeWith(). PropertyChangeAction captures a property's before/after values with apply callbacks and supports merging consecutive changes to the same property. UndoRedoStack manages the undo/redo stacks with configurable depth limits, action merging (coalescing), transaction grouping (multiple actions collapsed into a single composite), change notification callbacks, and label snapshots. UndoRedoSystem is a singleton managing multiple named stacks (Scene, Materials, Global, etc.) with convenience methods for push/undo/redo/canUndo/canRedo/labels/transactions, plus a global fallback stack. UndoScope is an RAII helper that begins a transaction on construction and commits it on destruction. Composite actions undo in reverse order and redo in forward order. Thread-safe via mutex on all stack operations.
+- **Tests**: tests/undo_redo_test.cpp — 27 test functions, 199 assertions, all passing with ASan/UBSan.
+- **CMake**: undo_redo_test target added.
+
