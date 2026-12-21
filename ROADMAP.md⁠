@@ -664,3 +664,12 @@
 - **Tests**: tests/virtual_shadow_map_test.cpp — 18 test functions, 118 assertions, all passing with ASan/UBSan.
 - **CMake**: virtual_shadow_map_test target added.
 
+### [x] Step 31ii: Material Instance System (Complete)
+- **Goal**: Runtime material instances with parameter overrides, parameter collections, and dynamic per-frame updates — Unreal-style material instance system composing the existing Material struct.
+- **Key Components**: MaterialParameter (named typed parameter: Scalar/Vector2/Vector3/Vector4/Texture/Mask with value, bounds, toggle), ParameterCollection (shared named group of parameters), MaterialInstance (runtime copy of base material with selective parameter overrides), MaterialInstanceDynamic (per-frame updateable instance with dirty tracking), MaterialInstanceManager (singleton managing instances and collections).
+- **Open Source**: Port from Unreal Material Instances, Unity MaterialPropertyBlock, Godot ShaderParams (MIT/similar patterns).
+- **File**: engine/material/MaterialInstance.h
+- **Description**: In-engine material instance system. MaterialParameter is a named, typed parameter (Scalar, Vector2, Vector3, Vector4, Texture, Mask) with values, optional bounds, and a toggle flag. ParameterCollection is a named group of parameters that can be shared across multiple instances (for global parameters like sun direction, time, fog color). MaterialInstance is a runtime copy of a base Material that inherits all base parameters and selectively overrides them via setScalarOverride/setVector3Override/setVector4Override/setTextureOverride. The getEffectiveMaterial() method resolves overrides to produce the final material. Parameter resolution priority: bound collections (highest) → instance overrides → base material values. MaterialInstanceDynamic extends MaterialInstance with per-frame update capability (setScalar/setVector3/setVector4) and dirty tracking for GPU upload. MaterialInstanceManager is the singleton that creates and manages instances (createInstance, createDynamicInstance) and collections (createCollection), with lookup, removal, and bulk operations (applyCollectionToAll). Removing a collection automatically unbinds it from all instances. Thread-safe via mutex. No existing engine systems modified.
+- **Tests**: tests/material_instance_test.cpp — 18 test functions, 127 assertions, all passing with ASan/UBSan.
+- **CMake**: material_instance_test target added.
+

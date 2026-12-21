@@ -1219,3 +1219,8 @@ add_executable(virtual_shadow_map_test tests/virtual_shadow_map_test.cpp)
 target_link_libraries(virtual_shadow_map_test PRIVATE FMEngineCore)
 target_compile_options(virtual_shadow_map_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(virtual_shadow_map_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(material_instance_test tests/material_instance_test.cpp)
+target_link_libraries(material_instance_test PRIVATE FMEngineCore)
+target_compile_options(material_instance_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(material_instance_test PRIVATE -fsanitize=address,undefined)
