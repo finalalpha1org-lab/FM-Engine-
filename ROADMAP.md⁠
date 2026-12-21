@@ -543,7 +543,10 @@
 
 ### [x] Step 31o: Skill & Progression System
 <<<<<<< HEAD
+<<<<<<< HEAD
 =======
+=======
+>>>>>>> 96e16bc (Step 31v: Advanced Particle System)
 
 ### [x] Step 31p: Quest System
 
@@ -551,15 +554,36 @@
 
 ### [x] Step 31r: Gameplay Save/Load Integration
 <<<<<<< HEAD
+<<<<<<< HEAD
 =======
+=======
+>>>>>>> 96e16bc (Step 31v: Advanced Particle System)
 
 ### [x] Step 31s: Combat & Damage System
 
 ### [x] Step 31t: Status Effects / Buff System
 
 ### [x] Step 31u: Weather & Environment System
+<<<<<<< HEAD
 >>>>>>> b2b15e6 (Step 31s: Combat & Damage System)
 >>>>>>> 08546e5 (Step 31p: Quest System)
+=======
+
+### [x] Step 31v: Particle System (Complete)
+- **Goal**: Complete the particle system for fire, smoke, magic, weather FX, explosions, and ambient effects.
+- **Key Components**: ParticleEmitter, ParticleSprite, ParticleForce, ParticlePool, ParticleAtlas, ParticleSystem, GPUParticles.
+- **Open Source**: Port from Godot ParticleSystem, Unity Particle System, Unreal Niagara (MIT patterns).
+
+### [ ] Step 31w: Physics System (3D + 2D Complete)
+- **Goal**: Complete the 3D physics engine (rigid body, collision, constraints, ragdoll, vehicle) and 2D physics engine (bodies, joints, areas).
+- **Key Components**: PhysicsWorld, RigidBody, CollisionShape, ConstraintSolver, Ragdoll, VehiclePhysics, Physics2DWorld, Physics2DBody, Physics2DJoint.
+- **Open Source**: Port from Box2D, Bullet Physics, Godot Physics (MIT).
+
+### [ ] Step 31x: Audio Music & Mixer System (Complete)
+- **Goal**: Complete the audio mixer with music system, crossfade, reverb, EQ, and dynamic music based on gameplay state.
+- **Key Components**: AudioMixer, MusicSystem, AudioBus, Reverb, EQ, AudioFade, DynamicMusic (state-based music switching).
+- **Open Source**: Port from FMOD, Godot AudioStreamPlayer, Unity AudioMixer (MIT patterns).
+>>>>>>> 96e16bc (Step 31v: Advanced Particle System)
 - **File**: engine/animation/ProceduralAnimation.h
 - **Description**: Procedural animation system that generates character movement dynamically rather than playing back pre-authored clips. LocomotionState tracks mode (Idle/Walk/Run/Sprint/Strafe/Jump/Land/Climb), velocity, step phase. FootstepPlanner computes foot placement targets from ground height function with step height, step distance, foot roll, and double support. ProceduralLocomotion generates stride length, arm swing, body lean from velocity with forward/backward/sideways lean direction. ProceduralBalance computes corrective torques to keep character upright using angular velocity damping. ProceduralArmIK positions arms for Idle, WeaponHold, Aim, Reload, LedgeGrab, Raise poses. ProceduralAnimationSystem ties everything together in a single update loop. Ported from CryEngine, Unreal UE5, and Unity Animation Rigging patterns.
 - **Tests**: tests/procedural_animation_test.cpp — 13 test functions, 88 assertions, all passing with ASan/UBSan.

@@ -1124,8 +1124,6 @@ add_executable(skill_progression_test tests/skill_progression_test.cpp)
 target_link_libraries(skill_progression_test PRIVATE FMEngineCore)
 target_compile_options(skill_progression_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(skill_progression_test PRIVATE -fsanitize=address,undefined)
-<<<<<<< HEAD
-=======
 
 add_executable(quest_system_test tests/quest_system_test.cpp)
 target_link_libraries(quest_system_test PRIVATE FMEngineCore)
@@ -1141,8 +1139,6 @@ add_executable(gameplay_save_test tests/gameplay_save_test.cpp)
 target_link_libraries(gameplay_save_test PRIVATE FMEngineCore)
 target_compile_options(gameplay_save_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(gameplay_save_test PRIVATE -fsanitize=address,undefined)
-<<<<<<< HEAD
-=======
 
 add_executable(combat_system_test tests/combat_system_test.cpp)
 target_link_libraries(combat_system_test PRIVATE FMEngineCore)
@@ -1158,5 +1154,8 @@ add_executable(weather_environment_test tests/weather_environment_test.cpp)
 target_link_libraries(weather_environment_test PRIVATE FMEngineCore)
 target_compile_options(weather_environment_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(weather_environment_test PRIVATE -fsanitize=address,undefined)
->>>>>>> b2b15e6 (Step 31s: Combat & Damage System)
->>>>>>> 08546e5 (Step 31p: Quest System)
+
+add_executable(advanced_particle_system_test tests/advanced_particle_system_test.cpp)
+target_link_libraries(advanced_particle_system_test PRIVATE FMEngineCore)
+target_compile_options(advanced_particle_system_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(advanced_particle_system_test PRIVATE -fsanitize=address,undefined)
