@@ -1233,3 +1233,12 @@ add_executable(upscaling_test tests/upscaling_test.cpp)
 target_link_libraries(upscaling_test PRIVATE FMEngineCore)
 target_compile_options(upscaling_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(upscaling_test PRIVATE -fsanitize=address,undefined)
+
+# ============================================================================
+# Step 31kk: Chaos Physics System — Test
+# ============================================================================
+
+add_executable(chaos_physics_test tests/chaos_physics_test.cpp)
+target_link_libraries(chaos_physics_test PRIVATE FMEngineCore)
+target_compile_options(chaos_physics_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(chaos_physics_test PRIVATE -fsanitize=address,undefined)

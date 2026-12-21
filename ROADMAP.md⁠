@@ -682,3 +682,12 @@
 - **Tests**: tests/upscaling_test.cpp — 22 test functions, 214 assertions, all passing with ASan/UBSan.
 - **CMake**: upscaling_test target added.
 
+### [x] Step 31kk: Chaos Physics System (Complete)
+- **Goal**: Procedural destruction and advanced simulation: geometry fracture, damage-based destruction, cloth with tearing, and a unified chaos simulation manager.
+- **Key Components**: FracturePattern enum (None, Voxel, Voronoi, Random, Convex), FractureOptions, Damageable (health/damage accumulation), Fragment (rigid-body shard), FracturedMesh (destructible mesh with fracture generation), ChaosCloth (PBD cloth with tearing), ChaosDestructionVolume (damage region), ChaosSimulationManager (singleton managing all chaos assets).
+- **Open Source**: Port from Unreal Chaos destruction, Bullet fracture patterns, Godot Physics (MIT licensed open-source patterns).
+- **File**: engine/physics/ChaosPhysics.h
+- **Description**: In-engine chaos physics system. FracturedMesh holds original geometry and generates fragments on fracture using Voxel (grid), Voronoi (random seed cells), Random (planar), or Convex decomposition patterns. Damageable accumulates damage and triggers destruction at a health threshold. Fragments are rigid-body shards with position, velocity, mass, and AABB bounds, integrated with gravity each frame. ChaosCloth is a PBD cloth system with structural constraints, per-constraint stiffness, and tear-on-stress support. ChaosDestructionVolume applies damage to overlapping meshes, automatically fracturing destroyed ones. ChaosSimulationManager manages all chaos assets (meshes, cloth, volumes), steps the simulation each frame, fires destruction callbacks, and provides thread-safe stats. No existing engine systems modified.
+- **Tests**: tests/chaos_physics_test.cpp — 25 test functions, 147 assertions, all passing with ASan/UBSan.
+- **CMake**: chaos_physics_test target added.
+
