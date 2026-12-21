@@ -1271,3 +1271,12 @@ add_executable(bvh_raytracing_test tests/bvh_raytracing_test.cpp)
 target_link_libraries(bvh_raytracing_test PRIVATE FMEngineCore)
 target_compile_options(bvh_raytracing_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(bvh_raytracing_test PRIVATE -fsanitize=address,undefined)
+
+# ============================================================================
+# Option C: Audio Occlusion & Reverb System — Test
+# ============================================================================
+
+add_executable(audio_occlusion_test tests/audio_occlusion_test.cpp)
+target_link_libraries(audio_occlusion_test PRIVATE FMEngineCore)
+target_compile_options(audio_occlusion_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(audio_occlusion_test PRIVATE -fsanitize=address,undefined)

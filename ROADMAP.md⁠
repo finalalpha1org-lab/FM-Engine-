@@ -744,3 +744,12 @@
 - **Tests**: tests/bvh_raytracing_test.cpp — 23 test functions, 74 assertions, all passing with ASan/UBSan.
 - **CMake**: bvh_raytracing_test target added.
 
+### [x] Option C: Audio Occlusion & Reverb System (Complete)
+- **Goal**: Deep audio occlusion and reverb system with raycast-based occlusion, spatial reverb probes, and advanced audio emitters.
+- **Key Components**: AudioEmitter (advanced source with position/velocity/direction/priority/occlusion/reverb properties, multi-ray occlusion casting, DSP filter params), OcclusionProbe (spatial probe casting multiple rays to determine occlusion fraction, average hit distance), ReverbProbe (spatial reverb with impulse response params — decay, damping, spread, early reflections, quadratic falloff), AudioOcclusionSystem (manager: registers emitters/probes/colliders, casts occlusion rays with slab method, computes per-emitter occlusion/reverb/gain, audibility sorting by priority).
+- **Open Source**: Port from Unreal Audio System, FMOD Studio, Wwise, OpenAL (MIT licensed).
+- **File**: engine/audio/AudioOcclusionSystem.h
+- **Description**: In-engine audio occlusion and reverb system. AudioEmitter is an advanced audio source with position, velocity, direction, priority, occlusion/reverb properties, and DSP filter parameters (lowpass/highpass frequencies that scale with occlusion). OcclusionProbe casts multiple rays in a cone from source to listener and computes the fraction of rays that hit colliders, providing average hit distance for distance-based occlusion. ReverbProbe defines spatial reverb zones with Schroeder-style parameters (decay, damping, spread, early reflections) and quadratic falloff. AudioOcclusionSystem manages all emitters, probes, and collider AABBs, casting occlusion rays using the slab method on each update. Only hits closer than the listener distance count as occlusion. Emitters are sorted by priority for audibility. Builds on existing Audio3D.h and AudioDSP.h. No existing engine systems modified.
+- **Tests**: tests/audio_occlusion_test.cpp — 28 test functions, 102 assertions, all passing with ASan/UBSan.
+- **CMake**: audio_occlusion_test target added.
+
