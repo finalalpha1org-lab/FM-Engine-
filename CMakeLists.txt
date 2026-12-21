@@ -1119,3 +1119,8 @@ add_executable(inventory_system_test tests/inventory_system_test.cpp)
 target_link_libraries(inventory_system_test PRIVATE FMEngineCore)
 target_compile_options(inventory_system_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(inventory_system_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(skill_progression_test tests/skill_progression_test.cpp)
+target_link_libraries(skill_progression_test PRIVATE FMEngineCore)
+target_compile_options(skill_progression_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(skill_progression_test PRIVATE -fsanitize=address,undefined)
