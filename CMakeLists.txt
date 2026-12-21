@@ -1189,3 +1189,8 @@ add_executable(asset_loader_test tests/asset_loader_test.cpp)
 target_link_libraries(asset_loader_test PRIVATE FMEngineCore)
 target_compile_options(asset_loader_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(asset_loader_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(debug_console_test tests/debug_console_test.cpp)
+target_link_libraries(debug_console_test PRIVATE FMEngineCore)
+target_compile_options(debug_console_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(debug_console_test PRIVATE -fsanitize=address,undefined)

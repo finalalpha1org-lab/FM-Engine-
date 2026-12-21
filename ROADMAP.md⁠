@@ -610,3 +610,12 @@
 - **Tests**: tests/asset_loader_test.cpp — 33 test functions, 136 assertions, all passing with ASan/UBSan.
 - **CMake**: asset_loader_test target added.
 
+### [x] Step 31cc: Debug Console System (Complete)
+- **Goal**: In-game debug console with command registration, parsing, history, tab completion, output logging, and overlay UI.
+- **Key Components**: ConsoleCommand (named command with help + callback), ConsoleEntry (typed output line: Output/System/Error/Input/Command), DebugConsole (command registry, execution, input handling, history, completion, output buffer, overlay state, stats).
+- **Open Source**: Port from Godot debugger console, Unity console window, Unreal debug command system (MIT patterns).
+- **File**: engine/core/DebugConsole.h
+- **Description**: In-game debug console system. ConsoleCommand holds a name, help text, and callback that receives parsed args and returns (output, success). ConsoleEntry is a single typed output line (Output, System, Error, Input, Command) with timestamp. DebugConsole is the central system: registerCommand/unregisterCommand for managing commands (with dedup and name validation), executeCommand for parsing a command line string into name+args and dispatching, executeCommandArgs for direct invocation, parseCommandLine for tokenization (handles extra whitespace), processInput for character-level input (printable, backspace, enter, tab), processKey for platform key events (arrows for history, Enter, Backspace, Tab, Escape), history navigation (up/down with dedup, max 256), tab completion (single match fills full name, multiple matches fill common prefix or list), output buffer (capped at 500 lines, typed entries, range access, clear), overlay state (open/close/toggle with callbacks), and execution stats (count, error count). Unknown commands produce error entries and count as errors. Thread-safe via mutex on commands, history, and output. No existing engine systems modified.
+- **Tests**: tests/debug_console_test.cpp — 37 test functions, 117 assertions, all passing with ASan/UBSan.
+- **CMake**: debug_console_test target added.
+
