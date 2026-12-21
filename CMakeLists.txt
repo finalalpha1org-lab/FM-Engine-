@@ -1077,3 +1077,9 @@ add_executable(motion_matching_test tests/motion_matching_test.cpp
 target_link_libraries(motion_matching_test PRIVATE FMEngineCore)
 target_compile_options(motion_matching_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(motion_matching_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(retargeting_test tests/retargeting_test.cpp
+               engine/animation/AnimationClip.cpp)
+target_link_libraries(retargeting_test PRIVATE FMEngineCore)
+target_compile_options(retargeting_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(retargeting_test PRIVATE -fsanitize=address,undefined)
