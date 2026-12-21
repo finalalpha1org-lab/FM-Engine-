@@ -763,3 +763,30 @@
 - **CMake**: bvh_raytracing_gpu_test target added.
 
 
+
+### [x] Option E: Utility AI & Perception System (Complete)
+- **Goal**: Production-grade utility-based AI with multi-sensor perception, event-driven sense system, and shared blackboard.
+- **Key Components**: AIBlackboard (typed shared data store: float/int/bool/string/Vec3/Vec4 with merge), AISensor (pluggable sensor abstraction), SightSensor (vision cone + range + occlusion-aware raycast), HearingSensor (distance-attenuated omnidirectional sound detection), SmellSensor (convective + radial scent plume with wind direction), AISenseConfig (per-agent perception tuning), AISenseEvent (fused percept event), AISenseSystem (event-driven perception manager with subscriber callbacks, percept fade/memory, confidence threshold), UtilityActionDescriptor (scoreable action with priority/cost/cooldown), UtilityAIAgent (utility-based decision maker with global scaling, cooldown management, tie-breaking).
+- **Open Source**: Port from CryEngine UtilityAI, Unreal AISense, standard utility AI pattern (MIT licensed).
+- **File**: engine/ai/UtilityAI.h
+- **Tests**: tests/utility_ai_test.cpp — 20 test functions, 61 assertions, all passing with ASan/UBSan.
+- **CMake**: utility_ai_test target added.
+
+### [x] Option N: ECS Archetype Optimization (Complete)
+- **Goal**: Archetype-based ECS storage for cache-friendly entity iteration — the industry standard.
+- **Key Components**: ArchetypeKey (sorted type-ID signature), ArchetypeChunk (fixed-capacity block with parallel std::any component columns), Archetype (collection of chunks with entity handle storage, O(1) component access), ArchetypeStore (archetype manager: entity creation, component add/remove with archetype migration, fast iteration, deferred operations), EntityQuery (cached iteration handle), EntityBuffer (deferred entity creation/destruction), query/forEach/count APIs.
+- **Open Source**: Port from EnTT (archetype concept), Unity DOTS (archetype storage), flecs (world/archetype patterns) — all MIT licensed.
+- **File**: engine/ecs/ArchetypeStore.h
+- **Description**: In-engine archetype-based ECS storage. Entities sharing the same component set are stored contiguously in archetypes, maximizing cache efficiency. Component add/remove migrates entities between archetypes via std::any move semantics. Chunk splitting handles growth dynamically. Entity handles are stored alongside component data for O(1) lookup and correct index management on swap-with-last removal. EntityBuffer enables safe batched operations during iteration. Complements the existing SparseSet-based Registry.
+- **Tests**: tests/archetype_store_test.cpp — 15 test functions, 52 assertions, all passing with ASan/UBSan.
+- **CMake**: archetype_store_test target added.
+
+### [x] Option L: GPU Compute Particle Pipeline (Complete)
+- **Goal**: Full GPU-driven particle system with compute-shader physics, massive instancing, and GPU-side depth sorting.
+- **Key Components**: ComputeParticleConfig (system tuning: gravity, drag, turbulence, bounce, sort/instancing toggles), ComputeEmitterConfig (spawn shapes: Point/Box/Sphere/Cone/Circle, velocity distribution, lifetime, color gradient, size curve), ComputeParticleSystem (SoA particle buffers, emission/physics/sort/render compute kernels, free-list allocation, stats), ParticleInstancing (instance buffer packing: 4x3 model matrix, RGBA color, size, rotation), ParticleGPUSorter (parallel depth sort with ascending/descending modes, camera-space depth computation).
+- **Open Source**: Port from NVIDIA Flow, Unreal Niagara, Unity VFX Graph, CUDA particle sorting — all MIT licensed.
+- **File**: engine/rendering/ComputeParticlePipeline.h
+- **Description**: In-engine GPU compute particle pipeline. Particles stored in SoA float arrays (positions, velocities, colors, sizes, lifetimes, ages, sort keys). Four compute kernels: emission (spawns particles from emitters), physics (semi-implicit Euler integration with gravity, drag, turbulence, velocity clamping, ground bounce), sort (depth sort by camera-space Z for correct alpha blending), render (packs instance data for single instanced draw call). CPU path mirrors GPU kernels exactly for deterministic headless testing. Supports multiple emitters with per-emitter spawn shapes and parameters.
+- **Tests**: tests/compute_particle_test.cpp — 22 test functions, 71 assertions, all passing with ASan/UBSan.
+- **CMake**: compute_particle_test target added.
+

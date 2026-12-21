@@ -1289,3 +1289,31 @@ add_executable(bvh_raytracing_gpu_test tests/bvh_raytracing_gpu_test.cpp)
 target_link_libraries(bvh_raytracing_gpu_test PRIVATE FMEngineCore)
 target_compile_options(bvh_raytracing_gpu_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(bvh_raytracing_gpu_test PRIVATE -fsanitize=address,undefined)
+
+# ============================================================================
+# Option E: Utility AI & Perception System — Test
+# ============================================================================
+
+add_executable(utility_ai_test tests/utility_ai_test.cpp)
+target_link_libraries(utility_ai_test PRIVATE FMEngineCore)
+target_compile_options(utility_ai_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(utility_ai_test PRIVATE -fsanitize=address,undefined)
+
+# ============================================================================
+# Option N: ECS Archetype Optimization — Test
+# ============================================================================
+
+add_executable(archetype_store_test tests/archetype_store_test.cpp)
+target_link_libraries(archetype_store_test PRIVATE FMEngineCore)
+target_compile_options(archetype_store_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(archetype_store_test PRIVATE -fsanitize=address,undefined)
+
+# ============================================================================
+# Option L: GPU Compute Particle Pipeline — Test
+# ============================================================================
+
+add_executable(compute_particle_test tests/compute_particle_test.cpp)
+target_link_libraries(compute_particle_test PRIVATE FMEngineCore)
+target_compile_options(compute_particle_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(compute_particle_test PRIVATE -fsanitize=address,undefined)
+
