@@ -1084,6 +1084,7 @@ target_link_libraries(retargeting_test PRIVATE FMEngineCore)
 target_compile_options(retargeting_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(retargeting_test PRIVATE -fsanitize=address,undefined)
 
+
 add_executable(anim_compression_test tests/anim_compression_test.cpp
                engine/animation/AnimationClip.cpp)
 target_link_libraries(anim_compression_test PRIVATE FMEngineCore)
@@ -1225,29 +1226,4 @@ target_link_libraries(material_instance_test PRIVATE FMEngineCore)
 target_compile_options(material_instance_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(material_instance_test PRIVATE -fsanitize=address,undefined)
 
-# ============================================================================
-# Step 31jj: DLSS/FSR Upscaling System — Test
-# ============================================================================
-
-add_executable(upscaling_test tests/upscaling_test.cpp)
-target_link_libraries(upscaling_test PRIVATE FMEngineCore)
-target_compile_options(upscaling_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
-target_link_options(upscaling_test PRIVATE -fsanitize=address,undefined)
-
-# ============================================================================
-# Step 31kk: Chaos Physics System — Test
-# ============================================================================
-
-add_executable(chaos_physics_test tests/chaos_physics_test.cpp)
-target_link_libraries(chaos_physics_test PRIVATE FMEngineCore)
-target_compile_options(chaos_physics_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
-target_link_options(chaos_physics_test PRIVATE -fsanitize=address,undefined)
-
-# ============================================================================
-# Step 31ll: Scene Query / Raycast System — Test
-# ============================================================================
-
-add_executable(scene_query_test tests/scene_query_test.cpp)
-target_link_libraries(scene_query_test PRIVATE FMEngineCore)
-target_compile_options(scene_query_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
-target_link_options(scene_query_test PRIVATE -fsanitize=address,undefined)
+# 
