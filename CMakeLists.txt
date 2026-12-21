@@ -1174,3 +1174,8 @@ add_executable(undo_redo_test tests/undo_redo_test.cpp)
 target_link_libraries(undo_redo_test PRIVATE FMEngineCore)
 target_compile_options(undo_redo_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(undo_redo_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(scene_manager_system_test tests/scene_manager_system_test.cpp)
+target_link_libraries(scene_manager_system_test PRIVATE FMEngineCore)
+target_compile_options(scene_manager_system_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(scene_manager_system_test PRIVATE -fsanitize=address,undefined)

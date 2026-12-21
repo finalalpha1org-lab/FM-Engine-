@@ -583,3 +583,12 @@
 - **Tests**: tests/undo_redo_test.cpp — 27 test functions, 199 assertions, all passing with ASan/UBSan.
 - **CMake**: undo_redo_test target added.
 
+### [x] Step 31z: Advanced Scene Manager System (Complete)
+- **Goal**: High-level scene management with world partitioning, streaming, scene dependencies, and lifecycle states.
+- **Key Components**: SceneLifecycleState (Unloaded/Loading/Loaded/Active/Paused/Unloading), SceneChunk (world-space partition), SceneDependency (layered scene dependencies), SceneStreamRequest (async loading/unloading), SceneManagerSystem (world partitioning, proximity streaming, lifecycle management, dependency resolution).
+- **Open Source**: Port from Unreal World Partition, Unity SceneManager, Godot SceneTree (MIT patterns).
+- **File**: engine/core/SceneManagerSystem.h
+- **Description**: Advanced scene manager built on top of the existing SceneManager. Divides the world into spatial chunks that load/unload based on proximity to a stream reference position. Tracks scene lifecycle states (Unloaded, Loading, Loaded, Active, Paused, Unloading) with callbacks. Manages scene dependencies (scene B depends on scene A being loaded first) with bidirectional dependent tracking. Supports async streaming requests with progress, completion, failure, and cancellation. Multiple named scenes with activation/pause/resume lifecycle. Proximity-based chunk streaming loads chunks within loadDistance and unloads beyond unloadDistance. Scene state changes fire callbacks. Thread-safe via mutex on state and request operations. Composes the existing SceneManager without modification.
+- **Tests**: tests/scene_manager_system_test.cpp — 37 test functions, 155 assertions, all passing with ASan/UBSan.
+- **CMake**: scene_manager_system_test target added.
+
