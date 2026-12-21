@@ -1204,3 +1204,8 @@ add_executable(debug_visualizer_test tests/debug_visualizer_test.cpp)
 target_link_libraries(debug_visualizer_test PRIVATE FMEngineCore)
 target_compile_options(debug_visualizer_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(debug_visualizer_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(localization_test tests/localization_test.cpp)
+target_link_libraries(localization_test PRIVATE FMEngineCore)
+target_compile_options(localization_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(localization_test PRIVATE -fsanitize=address,undefined)
