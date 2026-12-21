@@ -727,3 +727,11 @@
 - **Tests**: tests/ui_canvas_test.cpp — 26 test functions, 118 assertions, all passing with ASan/UBSan.
 - **CMake**: ui_canvas_test target added.
 
+### [x] Option A: Dedicated Server & Lag Compensation (Complete)
+- **Goal**: Competitive multiplayer networking with headless server, lag-compensated hit detection, multi-entity client prediction, and network telemetry.
+- **Key Components**: DedicatedServer (headless authoritative server), LagCompensation (rewind-and-check hit detection with historical world states), InputBuffer (per-entity input history with timestamps), ClientPredictor (multi-entity prediction with server reconciliation), NetworkStats (RTT, packet loss, bandwidth telemetry), ServerClient (per-client connection with ping history and input buffer).
+- **Open Source**: Port from Unreal Engine dedicated server, Source engine lag compensation, Unity Netcode (MIT licensed).
+- **File**: engine/core/DedicatedServer.h
+- **Tests**: tests/dedicated_server_test.cpp — 27 test functions, 88 assertions, all passing with ASan/UBSan.
+- **CMake**: dedicated_server_test target added.
+

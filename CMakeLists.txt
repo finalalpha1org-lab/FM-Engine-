@@ -1253,3 +1253,12 @@ add_executable(ui_canvas_test tests/ui_canvas_test.cpp)
 target_link_libraries(ui_canvas_test PRIVATE FMEngineCore)
 target_compile_options(ui_canvas_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(ui_canvas_test PRIVATE -fsanitize=address,undefined)
+
+# ============================================================================
+# Option A: Dedicated Server & Lag Compensation — Test
+# ============================================================================
+
+add_executable(dedicated_server_test tests/dedicated_server_test.cpp)
+target_link_libraries(dedicated_server_test PRIVATE FMEngineCore)
+target_compile_options(dedicated_server_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(dedicated_server_test PRIVATE -fsanitize=address,undefined)
