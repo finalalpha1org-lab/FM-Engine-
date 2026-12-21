@@ -1184,3 +1184,8 @@ add_executable(entity_serialization_test tests/entity_serialization_test.cpp)
 target_link_libraries(entity_serialization_test PRIVATE FMEngineCore)
 target_compile_options(entity_serialization_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(entity_serialization_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(asset_loader_test tests/asset_loader_test.cpp)
+target_link_libraries(asset_loader_test PRIVATE FMEngineCore)
+target_compile_options(asset_loader_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(asset_loader_test PRIVATE -fsanitize=address,undefined)
