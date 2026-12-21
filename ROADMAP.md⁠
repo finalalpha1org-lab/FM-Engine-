@@ -762,3 +762,4 @@
 - **Tests**: tests/bvh_raytracing_gpu_test.cpp — 28 test functions, 80 assertions, all passing with ASan/UBSan.
 - **CMake**: bvh_raytracing_gpu_test target added.
 
+
