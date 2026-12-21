@@ -1209,3 +1209,8 @@ add_executable(localization_test tests/localization_test.cpp)
 target_link_libraries(localization_test PRIVATE FMEngineCore)
 target_compile_options(localization_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(localization_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(world_partition_test tests/world_partition_test.cpp)
+target_link_libraries(world_partition_test PRIVATE FMEngineCore)
+target_compile_options(world_partition_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(world_partition_test PRIVATE -fsanitize=address,undefined)
