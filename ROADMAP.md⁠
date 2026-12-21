@@ -700,3 +700,12 @@
 - **Tests**: tests/scene_query_test.cpp — 25 test functions, 98 assertions, all passing with ASan/UBSan.
 - **CMake**: scene_query_test target added.
 
+### [x] Step 31mm: Script VM (Bytecode Virtual Machine) (Complete)
+- **Goal**: A register-based bytecode virtual machine for sandboxed script execution at runtime — no recompile needed. Compiles a simple script language to bytecode, then interprets it with a VM supporting locals, globals, function calls, control flow, arithmetic, and engine object access.
+- **Key Components**: VMValue (variant type: null/bool/int/float/string/Vec2/Vec3/Vec4/object), OpCode (30+ instruction types), Instruction (bytecode with 6 operands), ScriptFunction (compiled function with bytecode + constants + globals), ScriptModule (functions + globals), ScriptVM (interpreter with call stack, register file, call depth limit), ScriptCompiler (recursive descent: tokenizer → parser → bytecode), ScriptVMManager (module management, hot-reload, execution, thread-safe).
+- **Open Source**: Port from Lua VM (stack-based), Unreal Engine VM (register-based), Godot ScriptServer (MIT licensed open-source patterns).
+- **File**: engine/scripting/ScriptVM.h
+- **Description**: In-engine script VM. VMValue is a variant type supporting null, bool, int, float, string, Vec2, Vec3, Vec4, and object pointer with type conversion helpers (toNumber, toBool). The OpCode enum defines 30+ instructions covering constants (PushInt/Float/String/Null), variables (Load/Store Local/Global), arithmetic (Add/Sub/Mul/Div/Mod/Neg), comparison (Eq/Neq/Lt/Lte/Gt/Gte), control flow (Jump/JumpIfTrue/JumpIfFalse), function calls (Call/Return), object access (NewObject/GetField/SetField), and Print/End. ScriptCompiler is a recursive descent parser with a full tokenizer supporting integers, floats, strings, identifiers, keywords, and operators (including multi-char ==, !=, <=, >=). Expression parsing uses precedence climbing: parseExpr (comparison) → parseAdditive (+/-) → parseTerm (*/%/) → parseFactor (primary + unary). ScriptVM interprets bytecode with a deque-based call stack (stable references for recursion), register-based locals, and a 256-depth call limit. ScriptVMManager manages modules with add/reload/remove, hot-reload preserving globals, and thread-safe execution. No existing engine systems modified.
+- **Tests**: tests/script_vm_test.cpp — 28 test functions, 88 assertions, all passing with ASan/UBSan.
+- **CMake**: script_vm_test target added.
+

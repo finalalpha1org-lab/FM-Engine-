@@ -1227,3 +1227,11 @@ target_compile_options(material_instance_test PRIVATE -fsanitize=address,undefin
 target_link_options(material_instance_test PRIVATE -fsanitize=address,undefined)
 
 # 
+# ============================================================================
+# Step 31mm: Script VM (Bytecode Virtual Machine) — Test
+# ============================================================================
+
+add_executable(script_vm_test tests/script_vm_test.cpp)
+target_link_libraries(script_vm_test PRIVATE FMEngineCore)
+target_compile_options(script_vm_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(script_vm_test PRIVATE -fsanitize=address,undefined)
