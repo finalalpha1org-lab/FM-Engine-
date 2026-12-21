@@ -934,9 +934,152 @@ target_link_options(grayscale_test PRIVATE
     -fsanitize=address,undefined)
 
 add_executable(sepia_test tests/sepia_test.cpp)
-add_executable(hue_shift_test tests/hue_shift_test.cpp)
 target_link_libraries(sepia_test PRIVATE fm_engine_core)
 target_compile_options(sepia_test PRIVATE
     -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(sepia_test PRIVATE
     -fsanitize=address,undefined)
+
+add_executable(hue_shift_test tests/hue_shift_test.cpp)
+target_link_libraries(hue_shift_test PRIVATE fm_engine_core)
+target_compile_options(hue_shift_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(hue_shift_test PRIVATE
+    -fsanitize=address,undefined)
+
+add_executable(color_balance_test tests/color_balance_test.cpp)
+target_link_libraries(color_balance_test PRIVATE fm_engine_core)
+target_compile_options(color_balance_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(color_balance_test PRIVATE
+    -fsanitize=address,undefined)
+
+add_executable(posterize_test tests/posterize_test.cpp)
+target_link_libraries(posterize_test PRIVATE fm_engine_core)
+target_compile_options(posterize_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(posterize_test PRIVATE
+    -fsanitize=address,undefined)
+
+add_executable(ssao_test tests/ssao_test.cpp)
+target_link_libraries(ssao_test PRIVATE fm_engine_core)
+target_compile_options(ssao_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(ssao_test PRIVATE
+    -fsanitize=address,undefined)
+
+add_executable(temporal_aa_test tests/temporal_aa_test.cpp)
+target_link_libraries(temporal_aa_test PRIVATE fm_engine_core)
+target_compile_options(temporal_aa_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(temporal_aa_test PRIVATE
+    -fsanitize=address,undefined)
+
+add_executable(chromatic_aberration_test tests/chromatic_aberration_test.cpp)
+target_link_libraries(chromatic_aberration_test PRIVATE fm_engine_core)
+target_compile_options(chromatic_aberration_test PRIVATE
+    -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(chromatic_aberration_test PRIVATE
+    -fsanitize=address,undefined)
+
+# --- Dithering Test (Step 29s) ---
+add_executable(dithering_test tests/dithering_test.cpp)
+target_link_libraries(dithering_test PRIVATE fm_engine_core)
+target_compile_options(dithering_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(dithering_test PRIVATE -fsanitize=address,undefined)
+
+# --- Invert Test (Step 29t) ---
+add_executable(invert_test tests/invert_test.cpp)
+target_link_libraries(invert_test PRIVATE fm_engine_core)
+target_compile_options(invert_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(invert_test PRIVATE -fsanitize=address,undefined)
+
+# --- Pixelation Test (Step 29u) ---
+add_executable(pixelation_test tests/pixelation_test.cpp)
+target_link_libraries(pixelation_test PRIVATE fm_engine_core)
+target_compile_options(pixelation_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(pixelation_test PRIVATE -fsanitize=address,undefined)
+
+# --- Scanlines Test (Step 29v) ---
+add_executable(scanlines_test tests/scanlines_test.cpp)
+target_link_libraries(scanlines_test PRIVATE fm_engine_core)
+target_compile_options(scanlines_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(scanlines_test PRIVATE -fsanitize=address,undefined)
+
+# --- Edge Detection Test (Step 29w) ---
+add_executable(edge_detection_test tests/edge_detection_test.cpp)
+target_link_libraries(edge_detection_test PRIVATE fm_engine_core)
+target_compile_options(edge_detection_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(edge_detection_test PRIVATE -fsanitize=address,undefined)
+
+# --- Ray Tracing Test (Step 29x) ---
+add_executable(ray_tracing_test tests/ray_tracing_test.cpp)
+target_link_libraries(ray_tracing_test PRIVATE fm_engine_core)
+target_compile_options(ray_tracing_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(ray_tracing_test PRIVATE -fsanitize=address,undefined)
+
+# Step 29y: Advanced AI System (utility AI, GOAP, perception, nav-mesh agents)
+add_executable(advanced_ai_test tests/advanced_ai_test.cpp)
+target_link_libraries(advanced_ai_test PRIVATE fm_engine_core)
+target_compile_options(advanced_ai_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(advanced_ai_test PRIVATE -fsanitize=address,undefined)
+
+# Step 29z: Gameplay Framework (input actions, player/camera controllers, state machine, game mode, gameplay context)
+add_executable(gameplay_framework_test tests/gameplay_framework_test.cpp)
+target_link_libraries(gameplay_framework_test PRIVATE fm_engine_core)
+target_compile_options(gameplay_framework_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(gameplay_framework_test PRIVATE -fsanitize=address,undefined)
+
+# Step 30a: Custom Input Configuration (runtime rebinding, profiles, persistence)
+add_executable(input_configurator_test tests/input_configurator_test.cpp)
+target_link_libraries(input_configurator_test PRIVATE fm_engine_core)
+target_compile_options(input_configurator_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(input_configurator_test PRIVATE -fsanitize=address,undefined)
+
+# Step 30b: Save/Persistence System (save slots, metadata, serialization, checksums)
+add_executable(save_system_test tests/save_system_test.cpp)
+target_link_libraries(save_system_test PRIVATE fm_engine_core)
+target_compile_options(save_system_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(save_system_test PRIVATE -fsanitize=address,undefined)
+
+# Step 31a: Network Transports (UDP + TCP real socket implementations)
+add_executable(network_transports_test tests/network_transports_test.cpp)
+target_link_libraries(network_transports_test PRIVATE fm_engine_core)
+target_compile_options(network_transports_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(network_transports_test PRIVATE -fsanitize=address,undefined)
+
+# Step 31b: Client-Server Netcode (prediction, reconciliation, interpolation, lag compensation)
+add_executable(netcode_test tests/netcode_test.cpp)
+target_link_libraries(netcode_test PRIVATE fm_engine_core)
+target_compile_options(netcode_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(netcode_test PRIVATE -fsanitize=address,undefined)
+
+# Step 31c: Server Replication / Entity State Synchronization
+add_executable(network_replication_test tests/network_replication_test.cpp)
+target_link_libraries(network_replication_test PRIVATE fm_engine_core)
+target_compile_options(network_replication_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(network_replication_test PRIVATE -fsanitize=address,undefined)
+
+# Step 31d: Procedural Animation & Locomotion System
+add_executable(procedural_animation_test tests/procedural_animation_test.cpp)
+target_link_libraries(procedural_animation_test PRIVATE fm_engine_core)
+target_compile_options(procedural_animation_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(procedural_animation_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(blend_trees_test tests/blend_trees_test.cpp
+               engine/animation/AnimationClip.cpp)
+target_link_libraries(blend_trees_test PRIVATE FMEngineCore)
+target_compile_options(blend_trees_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(blend_trees_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(motion_matching_test tests/motion_matching_test.cpp
+               engine/animation/AnimationClip.cpp)
+target_link_libraries(motion_matching_test PRIVATE FMEngineCore)
+target_compile_options(motion_matching_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(motion_matching_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(retargeting_test tests/retargeting_test.cpp
+               engine/animation/AnimationClip.cpp)
+target_link_libraries(retargeting_test PRIVATE FMEngineCore)
+target_compile_options(retargeting_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(retargeting_test PRIVATE -fsanitize=address,undefined)

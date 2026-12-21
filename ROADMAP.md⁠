@@ -209,3 +209,325 @@
 - **Algorithm:** Standard RGB→HSV/HSL conversion, hue rotation, wrap, back to RGB.
   Ported from standard MIT-licensed color conversion techniques.
 - **Tests:** `tests/hue_shift_test.cpp` — 1397 checks, all passing.
+
+## Step 29n — Color Balance System
+- **File:** `engine/rendering/ColorBalance.h` (header-only)
+- **Description:** Added a color balance post-processing system that adjusts the
+  per-channel gains (red, green, blue) independently with tone-range weighting.
+  Each tone range (shadows, midtones, highlights) has its own set of gains,
+  and the effective gain is computed by blending across tone ranges based on
+  the pixel's BT.709 luminance.
+- **Components:**
+  - `ColorBalanceConfig` — per-channel gains for shadows/midtones/highlights,
+    tone range boundaries, enabled
+  - `ColorBalanceInput` — color, screen position
+  - `ColorBalanceResult` — balanced color, original color, per-range gains,
+    effective gain, luminance, tone weights
+  - `ColorBalanceRenderer` — computeLuminance (BT.709), computeToneWeights,
+    blendGains, clampChannel, computePixel, applyToBuffer, per-channel accessors
+- **Algorithm:** Standard tone-range color balance: shadow weight tapers from
+  1.0 to 0.0 across [0, shadowBoundary], midtone weight is 1.0 across
+  [shadowBoundary, highlightBoundary], highlight weight tapers from 0.0 to 1.0
+  across [highlightBoundary, 1.0]. Per-channel gains blended across ranges.
+  Ported from standard MIT-licensed color balance techniques.
+- **Tests:** `tests/color_balance_test.cpp` — 143 checks, all passing.
+
+## Step 29o — Posterize System
+- **File:** `engine/rendering/Posterize.h` (header-only)
+- **Description:** Added a posterize post-processing system that reduces the
+  number of distinct color values in an image by quantizing each color channel
+  to a smaller set of discrete levels. Supports nearest, floor, and ordered
+  dithering (Bayer 4x4) quantization methods with per-channel level counts.
+- **Components:**
+  - `PosterizeMethod` enum — Nearest, Floor, Dither
+  - `PosterizeConfig` — per-channel level counts [2, 1024], method, dither strength, enabled
+  - `PosterizeInput` — color, screen position
+  - `PosterizeResult` — posterized color, original color, per-channel levels,
+    quantized values, quantization errors
+  - `PosterizeRenderer` — clampLevels, quantizeNearest, quantizeFloor,
+    bayerDither, quantizeDither, clamp01, computePixel, applyToBuffer, accessors
+- **Algorithm:** Standard color quantization: scale channel to level count,
+  round/floor to nearest integer, scale back. Ordered dithering uses 4x4 Bayer
+  matrix to distribute quantization error, reducing visible banding.
+  Ported from standard MIT-licensed posterization techniques.
+- **Tests:** `tests/posterize_test.cpp` — 171 checks, all passing.
+
+## Step 29p — SSAO (Screen Space Ambient Occlusion) System
+- **File:** `engine/rendering/SSAO.h` (header-only)
+- **Description:** Added a Screen Space Ambient Occlusion post-processing system
+  that approximates indirect lighting occlusion by sampling the depth buffer
+  around each pixel. The algorithm compares the depth of each sample against
+  the pixel's depth: samples that are significantly closer (occluders)
+  contribute to the occlusion value, reducing the ambient light reaching the
+  surface. Produces the soft, natural contact shadows used by AAA game engines.
+- **Components:**
+  - `SSAOMethod` enum — Hemisphere, RandomDisk, Grid
+  - `SSAOConfig` — radius, bias, sample count, method, intensity, bilinear, enabled
+  - `SSAOInput` — color, normal, depth, screen position, depth buffer
+  - `SSAOResult` — modulated color, original color, occlusion, ambient, sample stats
+  - `SSAORenderer` — clampLevels, clampRadius, clampBias, clampIntensity,
+    hemisphereDirection, randomDiskDirection, sampleDepth (nearest + bilinear),
+    computePixel, applyToBuffer, accessors
+- **Algorithm:** Standard SSAO: generate sample directions, offset in screen
+  space, sample depth buffer, compare with bias, accumulate occlusion factors,
+  average, modulate color by ambient = 1 - occlusion * intensity. Supports
+  hemisphere, random-disk, and grid sampling methods with bilinear depth
+  interpolation. Ported from standard MIT-licensed SSAO techniques.
+- **Tests:** `tests/ssao_test.cpp` — 140 checks, all passing.
+
+## Step 29q — Temporal Anti-Aliasing (TAA) System
+- **File:** `engine/rendering/TemporalAA.h` (header-only)
+- **Description:** Added a Temporal Anti-Aliasing post-processing system that
+  reduces subpixel aliasing by accumulating the current frame with previous
+  frames in screen space. Each pixel's color is blended with the history
+  buffer using the pixel's screen-space velocity, distributing the sampling
+  over multiple frames to produce effectively supersampled images at a
+  fraction of the cost. Supports clip-length and box-clip disocclusion
+  handling to reject stale history samples.
+- **Components:**
+  - `TemporalAAClipMode` enum — None, ClipLength, BoxClip
+  - `TemporalAAConfig` — blend factor, clip length, clip mode, use history, enabled
+  - `TemporalAAInput` — color, velocity, history color, has history, screen pos, depth buffer
+  - `TemporalAAResult` — blended color, current color, history color, history position,
+    history valid, blend factor
+  - `TemporalAARenderer` — clampBlend, clampClipLength, computeHistoryPosition,
+    isInBounds, sampleHistoryBilinear (nearest + bilinear), isVelocityInRange,
+    isVelocityInBox, clampChannel, computePixel, applyToBuffer, blendColors, accessors
+- **Algorithm:** Standard TAA: compute history position = currentPos - velocity,
+  sample history buffer with bilinear interpolation, check velocity against
+  clip mode, blend current + history by blendFactor. Disocclusion handling
+  rejects stale history when velocity exceeds clip threshold.
+  Ported from standard MIT-licensed TAA techniques.
+- **Tests:** `tests/temporal_aa_test.cpp` — 109 checks, all passing.
+
+## Step 29r — Chromatic Aberration System
+- **File:** `engine/rendering/ChromaticAberration.h` (header-only)
+- **Description:** Added a chromatic aberration post-processing system that
+  simulates the optical lens defect where different color channels are
+  refracted by different amounts. Red and blue channels are offset
+  radially (stronger at image edges), producing the classic color fringing
+  effect used for stylized rendering and cinematic looks.
+- **Components:**
+  - `ChromaticAberrationMethod` enum — Radial, RadialFalloff, Directional
+  - `ChromaticAberrationConfig` — amount, center, radial falloff, method, enabled
+  - `ChromaticAberrationInput` — color, screen position, source buffer
+  - `ChromaticAberrationResult` — aberrated color, original color, offset,
+    radial distance, sample position, falloff
+  - `ChromaticAberrationRenderer` — clampAmount, clampFalloff, toNormalized,
+    computeRadialDistance, computeRadialFalloff (smoothstep), computeChannelOffset,
+    computeDirectionalOffset, sampleSource (nearest + bilinear),
+    computePixel, applyToBuffer, accessors
+- **Algorithm:** Standard chromatic aberration: compute normalized position,
+  radial distance from center, smoothstep falloff, offset each channel
+  (red outward, blue inward, green center) by amount * falloff, sample
+  source buffer at offset position, assemble per-channel output.
+  Ported from standard MIT-licensed chromatic aberration techniques.
+- **Tests:** `tests/chromatic_aberration_test.cpp` — 82 checks, all passing.
+
+### [x] Step 29s: Dithering System
+
+**Description:** Header-only dithering system supporting ordered (Bayer 4×4, 8×8) and stochastic (blue noise, white noise) dithering algorithms. Reduces color banding by adding deterministic noise patterns to rendered output before display. All algorithms are MIT-licensed standard techniques.
+
+**Files:**
+- `engine/rendering/Dithering.h` — Dithering system header
+- `tests/dithering_test.cpp` — Unit tests (1164 assertions, all passing)
+
+**Features:**
+- **Methods:** Bayer 4×4 ordered dither, Bayer 8×8 ordered dither, blue noise dither, white noise dither
+- **Config:** Method selection, strength (0.0-1.0), seed for deterministic noise, enable/disable toggle
+- **DitheringConfig:** method, strength, seed, enabled
+- **DitheringInput:** color (Vec3), screen position (screenX, screenY)
+- **DitheringResult:** dithered color, originalColor, ditherValue, ditherOffset, valid
+- **Bayer 4×4:** Standard 16-element ordered matrix, normalized to [0,1]
+- **Bayer 8×8:** Recursively constructed 64-element matrix, normalized to [0,1]
+- **Blue Noise:** Deterministic hash-based noise (Wang integer hash), good for dithering patterns
+- **White Noise:** Deterministic hash-based noise
+- **computePixel:** Dithers a single pixel color at a screen position
+- **applyToBuffer:** Applies dithering to a full framebuffer buffer
+- **Deterministic:** Same seed + coordinates produce identical results
+- **Clamp:** Strength clamped to [0,1], channel values clamped to [0,1]
+- **Tests:** 1164 assertions covering config, clamp, Bayer matrices, noise, computeDither, computePixel, applyToBuffer, accessors, and full pipeline
+
+### [x] Step 29t: Invert System
+
+**Description:** Header-only color inversion (negative) post-processing system. Inverts each color channel via v → 1.0 - v to produce photographic negatives. A strength parameter allows partial inversion by blending between original and fully inverted colors.
+
+**Files:**
+- `engine/rendering/Invert.h` — Invert system header
+- `tests/invert_test.cpp` — Unit tests (224 assertions, all passing)
+
+**Features:**
+- **Config:** strength [0,1] (1.0 = full inversion), enabled toggle
+- **InvertConfig:** strength, enabled
+- **InvertInput:** color (Vec3)
+- **InvertResult:** color, originalColor, fullyInvertedColor, strength, valid
+- **invertChannel:** Single-channel inversion: v → 1.0 - v
+- **invertColor:** Full Vec3 color inversion
+- **computePixel:** Inverts a single pixel color with strength blending
+- **applyToBuffer:** Applies inversion to a full framebuffer buffer
+- **Partial Inversion:** Strength blending: result = lerp(original, inverted, strength)
+- **Clamp:** Strength clamped to [0,1], channel values clamped to [0,1]
+- **Tests:** 224 assertions covering config, clamp, inversion, computePixel, applyToBuffer, accessors, full pipeline, determinism
+
+### [x] Step 29u: Pixelation System
+
+**Description:** Header-only pixelation (mosaic / block-averaging) post-processing system. Divides the image into uniform N×N blocks and replaces each pixel's color with the block's average color. Produces a stylized pixelated or mosaic look. A strength parameter allows partial pixelation by blending between original and block-average colors.
+
+**Files:**
+- `engine/rendering/Pixelation.h` — Pixelation system header
+- `tests/pixelation_test.cpp` — Unit tests (310 assertions, all passing)
+
+**Features:**
+- **Config:** block size [1,64], strength [0,1], method (PerPixel/Precomputed), enabled toggle
+- **PixelationConfig:** blockSize, strength, method, enabled
+- **PixelationInput:** color (Vec3), screen position (screenX, screenY), bufferWidth
+- **PixelationResult:** color, originalColor, blockAverageColor, blockX, blockY, strength, valid
+- **Block Mapping:** Determines block indices via integer division
+- **Block Average:** Computes average color of all pixels in a N×N block
+- **Precomputed Mode:** Computes each block average once for full-buffer efficiency
+- **PerPixel Mode:** Samples neighbors on-the-fly for single-pixel queries
+- **computePixel:** Pixelates a single pixel using block averaging
+- **applyToBuffer:** Applies pixelation to a full framebuffer buffer
+- **Partial Pixelation:** Strength blending: result = lerp(original, blockAvg, strength)
+- **Non-square & Odd Buffers:** Handles non-square buffers and edge-clipped blocks
+- **Clamp:** Strength clamped to [0,1], blockSize clamped to [1,64], channel values clamped to [0,1]
+- **Tests:** 310 assertions covering config, clamp, block mapping, block average, computePixel, applyToBuffer, accessors, full pipeline, determinism
+
+### [x] Step 29v: Scanlines System
+
+**Description:** Header-only CRT-style scanline post-processing effect. Darkens alternating horizontal scanlines to simulate old CRT displays or create retro/retro-futuristic stylized looks. Line width controls scanline thickness, intensity controls darkening amount.
+
+**Files:**
+- `engine/rendering/Scanlines.h` — Scanlines system header
+- `tests/scanlines_test.cpp` — Unit tests (225 assertions, all passing)
+
+**Features:**
+- **Config:** intensity [0,1], lineWidth [1,16], enabled toggle
+- **ScanlineConfig:** intensity, lineWidth, enabled
+- **ScanlineInput:** color (Vec3), screen position (screenX, screenY)
+- **ScanlineResult:** color, originalColor, intensity, onScanline, valid
+- **isOnScanline:** Determines if pixel row is on a scanline (period = lineWidth + 1)
+- **scanlineMultiplier:** Returns darkening factor (1.0 - intensity for scanlines, 1.0 for gaps)
+- **computePixel:** Applies scanline darkening to a single pixel
+- **applyToBuffer:** Applies scanlines to a full framebuffer buffer
+- **Clamp:** Intensity clamped to [0,1], lineWidth clamped to [1,16], channel values clamped to [0,1]
+- **Tests:** 225 assertions covering config, clamp, scanline detection, multiplier, computePixel, applyToBuffer, accessors, full pipeline, determinism
+
+### [x] Step 29w: Edge Detection System
+
+**Description:** Header-only edge detection post-processing system. Applies Sobel and Laplacian operators to detect edges in the image and outputs an edge map (edges in white, flat areas in black). Uses standard 3×3 convolution kernels on luminance.
+
+**Files:**
+- `engine/rendering/EdgeDetection.h` — Edge Detection system header
+- `tests/edge_detection_test.cpp` — Unit tests (249 assertions, all passing)
+
+**Features:**
+- **Methods:** Sobel (gradient-based), Laplacian (second-derivative)
+- **Config:** method, threshold [0,1], strength [0,1], enabled toggle
+- **EdgeDetectionConfig:** method, threshold, strength, enabled
+- **EdgeDetectionInput:** color (Vec3), screen position, buffer dimensions
+- **EdgeDetectionResult:** color, originalColor, gradientX, gradientY, gradientMagnitude, edgeValue, valid
+- **Sobel Operator:** Standard 3×3 Gx/Gy gradient kernels on luminance
+- **Laplacian Operator:** 3×3 second-derivative kernel on luminance
+- **sampleLuminance:** Grayscale sampling with bounds clamping
+- **computePixel:** Detects edges at a single pixel position
+- **applyToBuffer:** Generates full edge map for the entire buffer
+- **Threshold:** Zeroes out edges below threshold
+- **Strength:** Scales output edge values
+- **Clamp:** Threshold clamped to [0,1], strength clamped to [0,1], channel values clamped to [0,1]
+- **Tests:** 249 assertions covering config, clamp, luminance sampling, Sobel gradients, Laplacian, threshold, strength, computePixel, applyToBuffer, accessors, full pipeline, determinism
+
+### [x] Step 29x: Ray Tracing System
+
+**Description:** Header-only real-time ray tracing system with BVH acceleration. Provides ray-AABB slab intersection, ray-sphere, ray-triangle (Möller–Trumbore), BVH construction and traversal, diffuse shading, and recursive reflection rays for ray-traced reflections.
+
+**Files:**
+- `engine/rendering/RayTracing.h` — Ray Tracing system header
+- `tests/ray_tracing_test.cpp` — Unit tests (198 assertions, all passing)
+
+**Features:**
+- **Methods:** BVH (accelerated), Naive (brute-force)
+- **Config:** method, maxBounces [0,8], maxDistance, enabled
+- **Ray:** origin, direction (normalized), maxDistance, pointAt
+- **RayHit:** hit flag, distance, point, normal, color, objectIndex, triangleIndex, frontFace
+- **RayTracingObject:** Triangle or Sphere primitive with color and AABB bounds
+- **RayTracingScene:** collection of objects with world bounds
+- **RayTracingInput:** ray, light position/color, ambient strength
+- **RayTracingResult:** primaryHit, color, backgroundColor, bouncesUsed, totalDistance, valid
+- **rayAABB:** Slab method intersection (Williams & Barr)
+- **raySphere:** Quadratic intersection (Shirley & Wang)
+- **rayTriangle:** Möller–Trumbore two-sided intersection
+- **buildBVH:** Recursive BVH construction with surface-area heuristic
+- **traverseBVH:** BVH traversal with nearest-first ordering
+- **intersectObject:** Intersects ray with triangle or sphere
+- **shadeDiffuse:** Diffuse shading with ambient + directional light + distance attenuation
+- **traceRay:** Full ray trace with reflection bounces (Fresnel)
+- **applyToBuffer:** Traces multiple rays through a scene
+- **Clamp:** maxBounces clamped to [0,8], maxDistance to [0,100000], channels to [0,1]
+- **Tests:** 198 assertions covering config, clamp, ray, AABB, sphere, triangle, BVH, shading, traceRay (primary/no-hit/reflection/disabled/naive-vs-BVH/empty), applyToBuffer, accessors, full pipeline, determinism
+
+
+
+### [x] Step 29y: Advanced AI System
+
+**Goal**: Implement a comprehensive advanced AI system covering utility-based action selection, goal-oriented action planning (GOAP), perception (vision + hearing), and navigation-mesh AI agents with behavior state machines.
+
+**Key Components**:
+- `UtilityAI` — score-based action selection with priority tie-breaking. Actions are registered with a utility score and a scoring function; the highest-scoring action is selected each tick.
+- `GOAPPlanner` — A* search over a `uint32_t` bitmask world state. Actions have preconditions and effects (bitmask sets/clears). The planner finds the minimal-cost action sequence to reach a goal state.
+- `PerceptionSystem` — vision cone + hearing range. `canSee()` checks distance, angle, and optional occlusion; `canHear()` checks distance and sound volume; `update()` returns a `PerceptionResult` with sight distance, heard distance, and target validity.
+- `NavMeshAIAgent` — full behavior agent combining perception → behavior selection → movement. Behaviors: Idle, Patrol (waypoint cycling), Investigate (move to last-heard position), Chase (move toward visible target), Attack (in range), Flee (retreat from threat). Configurable speed, vision, hearing, attack range, investigate timeout.
+- `AIBehavior` enum — Idle/Patrol/Investigate/Chase/Attack/Flee for behavior state machine.
+- `AITarget` struct — position, velocity, alive flag for perceived targets.
+
+**Files**: `engine/ai/AdvancedAI.h` (header-only), `tests/advanced_ai_test.cpp` (90 tests).
+
+**Status**: Complete. 90 tests passing (ASan + UBSan clean).
+### [x] Step 29z: Gameplay Framework
+- **File**: engine/gameplay/GameplayFramework.h
+- **Description**: Header-only gameplay framework with InputActionSystem (edge detection, cooldown, repeat, movement input), PlayerController (walk/run/strafe/jump/sprint/look with acceleration smoothing), CameraController (FirstPerson/ThirdPerson/Orbit modes with smoothing + zoom + orbit), GameStateMachine (Loading/Playing/Paused/GameOver with transition callbacks), GameMode (base class with scoring and win/lose hooks), and GameplayContext (owns Scene/InputManager/InputMap/controllers/state machine/game mode, drives the update loop, creates player/camera, manages game lifecycle). Bridges the gap between a rendering engine and a game engine.
+- **Tests**: tests/gameplay_framework_test.cpp — 7 test functions, 55 assertions, all passing with ASan/UBSan.
+- **CMake**: gameplay_framework_test target added.
+
+### [x] Step 30a: Custom Input Configuration System
+- **File**: engine/gameplay/InputConfigurator.h
+- **Description**: Runtime-configurable input rebinding built on InputMap + InputManager. Default profiles (Keyboard, Gamepad, Mouse), interactive capture mode (capture next input for assignment), automatic conflict detection & resolution, custom profile creation/switching, serialization/deserialization, file-based persistence, reset-to-default, and rebind callbacks. Ported from Godot InputMap, Unreal Enhanced Input, and Unity Input System patterns.
+- **Tests**: tests/input_configurator_test.cpp — 9 test functions, 66 assertions, all passing with ASan/UBSan.
+- **CMake**: input_configurator_test target added.
+
+### [x] Step 30b: Save/Persistence System
+- **File**: engine/gameplay/SaveSystem.h
+- **Description**: Runtime save/load system with save slots, metadata (name, timestamp, checksum, data size), type-erased serialization via registered callbacks, FNV-1a checksum integrity verification, quick save/load (dedicated slot), auto-save, slot deletion, playtime tracking, and file-based persistence. Ported from Unreal USaveGame, Godot ResourceSaver, and Unity JsonUtility patterns.
+- **Tests**: tests/save_system_test.cpp — 10 test functions, 78 assertions, all passing with ASan/UBSan.
+- **CMake**: save_system_test target added.
+
+### [x] Step 31a: Network Transports (UDP + TCP)
+- **File**: engine/core/NetworkTransports.h
+- **Description**: Real socket-based transport implementations for the networking layer. UDPTransport (unreliable, unordered datagrams for position updates, voice) and TCPTransport (reliable, ordered stream with length-prefixed framing for chat, RPCs, state sync). Both non-blocking, thread-safe, POSIX sockets. Supports bind/listen/accept for server-side, connect for client-side, sendTo for peer-to-peer UDP. Integrates seamlessly with NetworkTransport and NetworkMessage serialization. Ported from Enet, GameNetworkingSockets, and GafferOnGames patterns.
+- **Tests**: tests/network_transports_test.cpp — 11 test functions, 86 assertions, all passing with ASan/UBSan.
+- **CMake**: network_transports_test target added.
+
+### [x] Step 31b: Client-Server Netcode
+- **File**: engine/core/Netcode.h
+- **Description**: High-level netcode layer turning raw transport into smooth, fair multiplayer. ClientPrediction (local input prediction with input history for reconciliation), ServerReconciliation (compares predicted vs authoritative state, replays inputs from divergence point), EntityInterpolator (buffers snapshots and interpolates between them for smooth remote rendering with configurable delay), LagCompensator (hit detection rewinds simulation by RTT/2 for fair shooting against moving targets). Serializable InputPacket and EntitySnapshot structs. Netcode channel constants for input, snapshot, ack, and hit messages. Ported from GafferOnGames, Unity Netcode, and Unreal Netcode patterns.
+- **Tests**: tests/netcode_test.cpp — 10 test functions, 60 assertions, all passing with ASan/UBSan.
+- **CMake**: netcode_test target added.
+
+### [x] Step 31c: Server Replication / Entity State Synchronization
+- **File**: engine/core/NetworkReplication.h
+- **Description**: High-level replication system tying ECS entities to the netcode layer. NetworkReplicator (server-side): registers component serializers, assigns network IDs, spawns/destroys entities, builds snapshots with delta compression (only dirty entities sent, versioned). NetworkReplicationClient (client-side): applies snapshots to local Registry — spawns new entities, updates existing, despawns destroyed. Bidirectional network-ID-to-local-Entity mapping. Serializable ReplicationSnapshot with binary wire format (entity count, network IDs, versions, flags, type-keyed component data). Ported from Unreal ActorReplication, Unity NetworkObject, and Mirror Networking patterns.
+- **Tests**: tests/network_replication_test.cpp — 11 test functions, 97 assertions, all passing with ASan/UBSan.
+- **CMake**: network_replication_test target added.
+
+### [x] Step 31d: Procedural Animation & Locomotion System
+
+### [x] Step 31e: Animation Blend Trees & Layered Animation System
+
+### [x] Step 31f: Motion Matching Animation System
+
+### [x] Step 31g: Animation Retargeting System
+- **File**: engine/animation/ProceduralAnimation.h
+- **Description**: Procedural animation system that generates character movement dynamically rather than playing back pre-authored clips. LocomotionState tracks mode (Idle/Walk/Run/Sprint/Strafe/Jump/Land/Climb), velocity, step phase. FootstepPlanner computes foot placement targets from ground height function with step height, step distance, foot roll, and double support. ProceduralLocomotion generates stride length, arm swing, body lean from velocity with forward/backward/sideways lean direction. ProceduralBalance computes corrective torques to keep character upright using angular velocity damping. ProceduralArmIK positions arms for Idle, WeaponHold, Aim, Reload, LedgeGrab, Raise poses. ProceduralAnimationSystem ties everything together in a single update loop. Ported from CryEngine, Unreal UE5, and Unity Animation Rigging patterns.
+- **Tests**: tests/procedural_animation_test.cpp — 13 test functions, 88 assertions, all passing with ASan/UBSan.
+- **CMake**: procedural_animation_test target added.
+

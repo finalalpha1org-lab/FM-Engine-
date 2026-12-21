@@ -40,6 +40,8 @@ enum class PostEffect {
     Vignette,           // radial darkening
     Dithering,          // ordered Bayer dither
     TemporalAA,         // blend with previous frame (history)
+    Scanlines,          // CRT-style horizontal scanlines
+    EdgeDetection,      // Sobel/Laplacian edge map
 };
 
 // Parameters for a post-processing chain. `chain` holds the ordered
