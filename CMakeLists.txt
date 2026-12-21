@@ -1099,3 +1099,8 @@ add_executable(global_illumination_test tests/global_illumination_test.cpp)
 target_link_libraries(global_illumination_test PRIVATE FMEngineCore)
 target_compile_options(global_illumination_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(global_illumination_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(anim_events_test tests/anim_events_test.cpp)
+target_link_libraries(anim_events_test PRIVATE FMEngineCore)
+target_compile_options(anim_events_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(anim_events_test PRIVATE -fsanitize=address,undefined)
