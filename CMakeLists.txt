@@ -1141,4 +1141,12 @@ add_executable(gameplay_save_test tests/gameplay_save_test.cpp)
 target_link_libraries(gameplay_save_test PRIVATE FMEngineCore)
 target_compile_options(gameplay_save_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(gameplay_save_test PRIVATE -fsanitize=address,undefined)
+<<<<<<< HEAD
+=======
+
+add_executable(combat_system_test tests/combat_system_test.cpp)
+target_link_libraries(combat_system_test PRIVATE FMEngineCore)
+target_compile_options(combat_system_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(combat_system_test PRIVATE -fsanitize=address,undefined)
+>>>>>>> b2b15e6 (Step 31s: Combat & Damage System)
 >>>>>>> 08546e5 (Step 31p: Quest System)
