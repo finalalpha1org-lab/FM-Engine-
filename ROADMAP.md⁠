@@ -526,8 +526,177 @@
 ### [x] Step 31f: Motion Matching Animation System
 
 ### [x] Step 31g: Animation Retargeting System
+
+### [x] Step 31h: Animation Compression & Streaming System
+
+### [x] Step 31i: Render Graph & Render Pass Management System
+
+### [x] Step 31j: Global Illumination System
+
+### [x] Step 31k: Animation Event System
+
+### [x] Step 31l: Animation Layer System
+
+### [x] Step 31m: Dialogue System
+
+### [x] Step 31n: Inventory System
+
+### [x] Step 31o: Skill & Progression System
+
+### [x] Step 31p: Quest System
+
+### [x] Step 31q: 3D Audio System
+
+### [x] Step 31r: Gameplay Save/Load Integration
+
+### [x] Step 31s: Combat & Damage System
+
+### [x] Step 31t: Status Effects / Buff System
+
+### [x] Step 31u: Weather & Environment System
+
+### [x] Step 31v: Particle System (Complete)
+- **Goal**: Complete the particle system for fire, smoke, magic, weather FX, explosions, and ambient effects.
+- **Key Components**: ParticleEmitter, ParticleSprite, ParticleForce, ParticlePool, ParticleAtlas, ParticleSystem, GPUParticles.
+- **Open Source**: Port from Godot ParticleSystem, Unity Particle System, Unreal Niagara (MIT patterns).
+
+### [x] Step 31w: Physics System (3D + 2D Complete)
+- **Goal**: Complete the 3D physics engine (rigid body, collision, constraints, ragdoll, vehicle) and 2D physics engine (bodies, joints, areas).
+- **Key Components**: PhysicsWorld, RigidBody, CollisionShape, ConstraintSolver, Ragdoll, VehiclePhysics, Physics2DWorld, Physics2DBody, Physics2DJoint.
+- **Open Source**: Port from Box2D, Bullet Physics, Godot Physics (MIT).
+
+### [x] Step 31x: Audio Music & Mixer System (Complete)
+- **Goal**: Complete the audio mixer with music system, crossfade, reverb, EQ, and dynamic music based on gameplay state.
+- **Key Components**: AudioMixer, MusicSystem, AudioBus, Reverb, EQ, AudioFade, DynamicMusic (state-based music switching).
+- **Open Source**: Port from FMOD, Godot AudioStreamPlayer, Unity AudioMixer (MIT patterns).
 - **File**: engine/animation/ProceduralAnimation.h
 - **Description**: Procedural animation system that generates character movement dynamically rather than playing back pre-authored clips. LocomotionState tracks mode (Idle/Walk/Run/Sprint/Strafe/Jump/Land/Climb), velocity, step phase. FootstepPlanner computes foot placement targets from ground height function with step height, step distance, foot roll, and double support. ProceduralLocomotion generates stride length, arm swing, body lean from velocity with forward/backward/sideways lean direction. ProceduralBalance computes corrective torques to keep character upright using angular velocity damping. ProceduralArmIK positions arms for Idle, WeaponHold, Aim, Reload, LedgeGrab, Raise poses. ProceduralAnimationSystem ties everything together in a single update loop. Ported from CryEngine, Unreal UE5, and Unity Animation Rigging patterns.
 - **Tests**: tests/procedural_animation_test.cpp — 13 test functions, 88 assertions, all passing with ASan/UBSan.
 - **CMake**: procedural_animation_test target added.
+
+### [x] Step 31y: Undo/Redo System (Complete)
+- **Goal**: General-purpose undo/redo command system for editor and runtime use, with named stacks, transaction grouping, and action coalescing.
+- **Key Components**: UndoAction (abstract base), PropertyChangeAction (records before/after values with apply callbacks), UndoRedoStack (depth-limited stack with merging and transactions), UndoRedoSystem (global manager with named stacks), UndoScope (RAII transaction helper).
+- **Open Source**: Port from Godot UndoRedo, Qt QUndoStack, Unreal UObject history (MIT patterns).
+- **File**: engine/core/UndoRedoSystem.h
+- **Description**: Command-pattern undo/redo system. UndoAction is the abstract base with undo()/redo() virtual methods, label/description for UI, and optional coalescing via isMergeable()/coalesceKey()/mergeWith(). PropertyChangeAction captures a property's before/after values with apply callbacks and supports merging consecutive changes to the same property. UndoRedoStack manages the undo/redo stacks with configurable depth limits, action merging (coalescing), transaction grouping (multiple actions collapsed into a single composite), change notification callbacks, and label snapshots. UndoRedoSystem is a singleton managing multiple named stacks (Scene, Materials, Global, etc.) with convenience methods for push/undo/redo/canUndo/canRedo/labels/transactions, plus a global fallback stack. UndoScope is an RAII helper that begins a transaction on construction and commits it on destruction. Composite actions undo in reverse order and redo in forward order. Thread-safe via mutex on all stack operations.
+- **Tests**: tests/undo_redo_test.cpp — 27 test functions, 199 assertions, all passing with ASan/UBSan.
+- **CMake**: undo_redo_test target added.
+
+### [x] Step 31z: Advanced Scene Manager System (Complete)
+- **Goal**: High-level scene management with world partitioning, streaming, scene dependencies, and lifecycle states.
+- **Key Components**: SceneLifecycleState (Unloaded/Loading/Loaded/Active/Paused/Unloading), SceneChunk (world-space partition), SceneDependency (layered scene dependencies), SceneStreamRequest (async loading/unloading), SceneManagerSystem (world partitioning, proximity streaming, lifecycle management, dependency resolution).
+- **Open Source**: Port from Unreal World Partition, Unity SceneManager, Godot SceneTree (MIT patterns).
+- **File**: engine/core/SceneManagerSystem.h
+- **Description**: Advanced scene manager built on top of the existing SceneManager. Divides the world into spatial chunks that load/unload based on proximity to a stream reference position. Tracks scene lifecycle states (Unloaded, Loading, Loaded, Active, Paused, Unloading) with callbacks. Manages scene dependencies (scene B depends on scene A being loaded first) with bidirectional dependent tracking. Supports async streaming requests with progress, completion, failure, and cancellation. Multiple named scenes with activation/pause/resume lifecycle. Proximity-based chunk streaming loads chunks within loadDistance and unloads beyond unloadDistance. Scene state changes fire callbacks. Thread-safe via mutex on state and request operations. Composes the existing SceneManager without modification.
+- **Tests**: tests/scene_manager_system_test.cpp — 37 test functions, 155 assertions, all passing with ASan/UBSan.
+- **CMake**: scene_manager_system_test target added.
+
+### [x] Step 31aa: Entity Serialization & Prefab System (Complete)
+- **Goal**: Comprehensive entity serialization and prefab management with component serializers, prefab inheritance, entity cloning, and full scene serialization.
+- **Key Components**: IComponentSerializer (abstract base for component (de)serializers), ComponentSerializerRegistry (type-name-keyed registry, singleton), SerializedEntity (serialized entity with transform, hierarchy, tag, name, component data), SerializedScene (full scene serialization format), Prefab (serializable entity template with inheritance), PrefabSystem (prefab management, instantiation, cloning, scene serialization).
+- **Open Source**: Port from Godot PackedScene/Node serialization, Unity Prefab/ScriptableObject, Unreal UActorComponent serialization (MIT patterns).
+- **File**: engine/ecs/EntitySerialization.h
+- **Description**: Entity serialization and prefab system built on the existing Scene/ECS APIs. IComponentSerializer is the abstract base for component (de)serializers with serialize/deserialize/createComponent/destroyComponent virtual methods. ComponentSerializerRegistry is a singleton registry keyed by type name for registering custom component serializers. SerializedEntity captures an entity's full state: index, generation, transform (position/rotation/scale), parent index, tag, name, and a list of component data blocks (each with type name and JSON data). SerializedScene wraps a list of SerializedEntity for whole-scene save/load with full component data. Prefab is a serializable entity template with optional inheritance (basePrefab) — child prefabs override base data. PrefabSystem manages prefab registration, inheritance resolution (merging base→child chains with component-level override), instantiation (creating live entities in a scene), cloning (deep-copy entities with all components), and full scene serialization/deserialization via JSON. Prefab inheritance resolves component overrides: child components with the same type name replace base components. Circular inheritance detection prevents cycles. Thread-safe registry. No existing engine systems modified.
+- **Tests**: tests/entity_serialization_test.cpp — 34 test functions, 166 assertions, all passing with ASan/UBSan.
+- **CMake**: entity_serialization_test target added.
+
+### [x] Step 31bb: Unified Asset Loader System (Complete)
+- **Goal**: Unified, type-safe asset loading framework with type registration, async loading, dependency tracking, reference counting, and typed asset handles.
+- **Key Components**: IAsset (base class for all managed assets), IAssetLoader (abstract base for type-specific loaders), AssetLoaderRegistry (singleton registry of loaders by type name), AssetHandle (type-safe shared reference to a loaded asset), AssetInstance (loaded asset with state, ref count, dependencies, dependents), LoadRequest (load request with priority and callback), AssetLoader (main system: registration, sync/async loading, dependency resolution, ref counting, unload cascade, bundle integration).
+- **Open Source**: Port from Godot ResourceLoader/Resource, Unity AssetDatabase + AssetBundle, Unreal UAssetManager (MIT patterns).
+- **File**: engine/asset/AssetLoader.h
+- **Description**: Unified asset loading system built on the existing AssetStreamer (18e), AssetBundle (27h), and JobSystem. IAsset is the base class for all managed assets with typeName/name/assetId/isLoaded. IAssetLoader is the abstract base for type-specific loaders with load(), getDependencies(), createComponent() semantics. AssetLoaderRegistry is a singleton registry keyed by type name for registering custom loaders. AssetHandle is a type-safe shared_ptr-based reference with dynamic_cast-based typed access (as<T>). AssetInstance tracks each asset's lifecycle: state (Pending/Loading/Loaded/Failed/Unloading), reference count, source path, dependencies (type+id pairs), and dependents (for unload cascade). LoadRequest carries priority and completion callbacks. AssetLoader is the central system: registerLoader for type registration, loadSync for synchronous loading with caching, requestLoad for async loading via JobSystem worker threads, update() to dispatch pending requests (highest priority first) and complete finished loads, get/getOrLoad for access, release/forceUnload/unloadUnreferenced/unloadAll for lifecycle management, registerBundle for AssetBundle integration, and callbacks for load completion and unload events. Dependencies are tracked from loader-declared dependencies; unloading cascades to dependents. Thread-safe via mutex on all instance operations. Composes existing systems without modification.
+- **Tests**: tests/asset_loader_test.cpp — 33 test functions, 136 assertions, all passing with ASan/UBSan.
+- **CMake**: asset_loader_test target added.
+
+### [x] Step 31cc: Debug Console System (Complete)
+- **Goal**: In-game debug console with command registration, parsing, history, tab completion, output logging, and overlay UI.
+- **Key Components**: ConsoleCommand (named command with help + callback), ConsoleEntry (typed output line: Output/System/Error/Input/Command), DebugConsole (command registry, execution, input handling, history, completion, output buffer, overlay state, stats).
+- **Open Source**: Port from Godot debugger console, Unity console window, Unreal debug command system (MIT patterns).
+- **File**: engine/core/DebugConsole.h
+- **Description**: In-game debug console system. ConsoleCommand holds a name, help text, and callback that receives parsed args and returns (output, success). ConsoleEntry is a single typed output line (Output, System, Error, Input, Command) with timestamp. DebugConsole is the central system: registerCommand/unregisterCommand for managing commands (with dedup and name validation), executeCommand for parsing a command line string into name+args and dispatching, executeCommandArgs for direct invocation, parseCommandLine for tokenization (handles extra whitespace), processInput for character-level input (printable, backspace, enter, tab), processKey for platform key events (arrows for history, Enter, Backspace, Tab, Escape), history navigation (up/down with dedup, max 256), tab completion (single match fills full name, multiple matches fill common prefix or list), output buffer (capped at 500 lines, typed entries, range access, clear), overlay state (open/close/toggle with callbacks), and execution stats (count, error count). Unknown commands produce error entries and count as errors. Thread-safe via mutex on commands, history, and output. No existing engine systems modified.
+- **Tests**: tests/debug_console_test.cpp — 37 test functions, 117 assertions, all passing with ASan/UBSan.
+- **CMake**: debug_console_test target added.
+
+### [x] Step 31dd: Memory Profiler System (Complete)
+- **Goal**: Deep memory tracking and analysis: per-allocation records, category stats, leak detection, peak tracking, snapshots, and formatted reports.
+- **Key Components**: AllocRecord (single allocation: id, size, category, call site, freed state), MemoryCategory (named group with total/peak/count stats), MemorySnapshot (point-in-time capture), MemoryProfiler (tracking, leak detection, snapshots, reports, RAII ScopedTrack).
+- **Open Source**: Port from Unity Profiler memory module, Godot memory reporting, Unreal memory stats (MIT/similar patterns).
+- **File**: engine/core/MemoryProfiler.h
+- **Description**: In-engine memory profiling system. AllocRecord captures a single allocation with ID, size, category, and call site. MemoryCategory groups allocations by subsystem (Rendering, Audio, etc.) tracking total/peak bytes and allocation counts. MemoryProfiler is the central system: trackAllocation records allocations and returns an ID, trackFree marks allocations as freed and adjusts stats, getCategory/getCategory(const) query category stats, categoryNames lists all categories, detectLeaks finds unfreed allocations (sorted by size), detectLeaksByCategory filters leaks by subsystem, hasLeaks/leakCount/leakBytes for quick checks, takeSnapshot captures the current memory state (totals, peaks, per-category breakdown), getSnapshots/getLatestSnapshot/clearSnapshots manage captured snapshots, generateReport produces a formatted analysis report (totals, categories, top leaks), summary produces a one-line string, ScopedTrack RAII helper for automatic tracking, setOnPeakReached callback for peak events, setMaxTrackedAllocations for limiting tracked records (evicts only freed records, never active ones). Thread-safe via mutex + atomics. No existing engine systems modified.
+- **Tests**: tests/memory_profiler_test.cpp — 23 test functions, 133 assertions, all passing with ASan/UBSan.
+- **CMake**: memory_profiler_test target added.
+
+### [x] Step 31ee: Render/Nav/Anim Debug Visualizer System (Complete)
+- **Goal**: Unified debug visualization for render, navigation, and animation subsystems — data collection for on-screen debug overlays and wireframe rendering.
+- **Key Components**: RenderDebugData (draw call stats, per-pass breakdown, pipeline/shader state, frame timing), NavDebugData (nav mesh cells, path visualization with gradient colors, agent markers, obstacle positions), AnimDebugData (clip info, bone transforms, event markers, state machine state, active clips), DebugVisualizer (collect, update, query, toggle, text overlay, summary).
+- **Open Source**: Port from Unity Frame Debugger, Unreal stat commands, Godot debug overlays (MIT/similar patterns).
+- **File**: engine/debug/DebugVisualizer.h
+- **Description**: In-engine debug visualization system for render, navigation, and animation. Data-only and renderer-agnostic — produces geometry and stats, does not draw. RenderDebugData captures frame-level stats (draw calls, triangles, vertices, shaders, textures, buffers, frame/GPU time, memory) plus per-pass breakdown (name, draw calls, triangles, vertices) with top-pass and total-draw-call queries. NavDebugData captures nav mesh cells (position, normal, walkable, polygon ID), path points with gradient colors (green-to-red), agent markers (position, velocity, heading, state, path progress), and dynamic obstacle positions/sizes/colors, with per-element toggles. AnimDebugData captures clip info (name, time, duration, speed, playing, blending, blend weight), state machine state, layer name, bone transforms (local and world position/rotation/scale), event markers (time, name, description, triggered), active clip list, with per-element toggles. DebugVisualizer is the central system: setRenderStats/addRenderPass/setPipelineState/clearRenderData for render, addNavCell/setNavPath/addNavAgent/addNavObstacle/clearNavData for nav, setAnimClipInfo/setAnimState/addBoneDebug/addAnimEvent/setActiveClips/clearAnimData for anim. DebugView bitmask toggles (None, Render, Nav, Anim, All) with toggleView and isViewActive. Sub-element toggles for nav mesh/paths/agents/obstacles and anim bones/events/skeleton. generateTextOverlay produces a formatted multi-section debug text overlay. summary produces a one-line debug summary. Thread-safe via mutex. No existing engine systems modified.
+- **Tests**: tests/debug_visualizer_test.cpp — 30 test functions, 154 assertions, all passing with ASan/UBSan.
+- **CMake**: debug_visualizer_test target added.
+
+### [x] Step 31ff: Localization / i18n System (Complete)
+- **Goal**: Complete internationalization and localization system for the FM Engine — locale management, translation catalogs, pluralization, variable substitution, fallback chains, and JSON-based translation loading.
+- **Key Components**: LocaleDescriptor (language/region code + display name, BCP-47 style), PluralForm enum (Zero/One/Two/Few/Many/Other with CLDR-based rules for English, Arabic, Russian, Polish, Sinhala, Tamil, and no-plural languages), TranslationEntry (key + base value + plural forms + context/comment), TranslationCatalog (all entries for one locale), LocalizationManager (register, switch, translate, format, JSON load).
+- **Open Source**: Port from ICU (Unicode CLDR plural rules), GNU gettext, Unity Localization, Godot Translation, Unreal Localization (MIT/similar patterns).
+- **File**: engine/core/Localization.h
+- **Description**: In-engine i18n/l10n system. LocaleDescriptor identifies a locale with language code, optional region subtag, and display name, producing BCP-47 style codes (en-US, si-LK). PluralForm enum implements Unicode CLDR plural rules for multiple languages: English/German/French (One/Other), Arabic (Zero/One/Two/Few/Many/Other with mod 1000 rules), Russian/Ukrainian (One/Few/Many/Other), Polish (One/Few/Many/Other), Sinhala/Tamil (One/Other), and no-plural languages (Chinese, Japanese, Korean, Thai, Vietnamese). TranslationEntry stores a key, base value, plural-form-specific strings, and optional context/comment. TranslationCatalog holds all entries for a single locale with add/addPlural/find/has/remove/clear/keys operations. LocalizationManager is the central singleton system: registerCatalog (by const ref or move), getCatalog, hasLocale, availableLocales, setActiveLocale (by key or descriptor), setFallbackLocale (defaults to en), translate (with fallback chain: active locale → fallback locale → return key), translatePlural (plural-aware lookup using locale's plural rules), hasTranslation, getEntry, format (variable substitution with {name} syntax), translateFormat, translatePluralFormat (auto-fills {count}), loadFromJSON/loadFromJSONString (JSON format with locale, region, displayName, and translations map supporting both simple strings and plural objects), reset. Thread-safe via mutex. No existing engine systems modified.
+- **Tests**: tests/localization_test.cpp — 30 test functions, 136 assertions, all passing with ASan/UBSan.
+- **CMake**: localization_test target added.
+
+### [x] Step 31gg: World Partition + Data Layers System (Complete)
+- **Goal**: Unreal-style World Partition with Data Layers for large-world streaming — grid-based cell partitioning with per-layer streaming state, relevance-based streaming, and streaming volumes.
+- **Key Components**: DataLayer (named logical group with state/priority/dynamic/always-loaded), DataLayerState enum (Inactive/NotLoaded/Loading/Loaded/Visible/Unloading), StreamingVolume (AABB region for per-layer streaming), WorldPartitionCell (grid cell with per-layer states, relevance, streaming progress), StreamingRequest (load/unload request), WorldPartition (grid config, layer management, volume management, cell management, relevance calculation, streaming state machine, queries, stats).
+- **Open Source**: Port from Unreal World Partition + Data Layers, Unity Addressables, Godot SceneTree (MIT/similar patterns).
+- **File**: engine/world/WorldPartition.h
+- **Description**: In-engine world partition and data layer system for large-world streaming. WorldPartition divides the world into a global grid of cells (configurable origin and cell size). DataLayer represents a logical grouping of world content (Gameplay, Environment, etc.) with independent states (Inactive, NotLoaded, Loading, Loaded, Visible, Unloading), priority, dynamic flag, and always-loaded flag. StreamingVolume defines AABB regions where streaming is active for specific data layers. WorldPartitionCell is a grid cell tracking per-layer streaming state, streaming progress, relevance score, and volume membership. The system computes relevance based on camera proximity and streaming volume coverage: cells in active volumes with positive relevance are streamed in; cells outside all volumes are not (unless an always-loaded layer applies). Streaming state transitions: NotLoaded -> Loading -> Loaded -> Visible when relevant; Visible -> Unloading -> NotLoaded when not relevant. Distance-based relevance falls off beyond the camera radius. The update() method processes cell state transitions and issues streaming requests. Queries include getRelevantLoadedCells, getVisibleCells, getCellsByLayer, getLoadedCellsByLayer. Stats and reset methods provided. Composes existing SceneChunk and WorldStreamer infrastructure. Thread-safe via mutex. No existing engine systems modified.
+- **Tests**: tests/world_partition_test.cpp — 17 test functions, 120 assertions, all passing with ASan/UBSan.
+- **CMake**: world_partition_test target added.
+
+### [x] Step 31hh: Virtual Shadow Maps System (Complete)
+- **Goal**: Global depth atlas with dynamic page allocation for shadow casters — replaces per-light shadow maps with a unified atlas supporting many casters, LRU eviction, and per-caster relevance tracking.
+- **Key Components**: ShadowAtlasConfig (atlas/page dimensions, bias, PCF settings), VSMPage (atlas tile with UV coords, state, caster ID, LRU frame count, depth range), VSMPageState enum (Free/Allocated/Pending/Retired), VSMShadowCaster (caster with bounds, light direction, priority, visibility, page assignment), VSMCasterPriority enum (Low/Normal/High/Critical), VSMShadowResult (shadow lookup result), VSMShadowAtlas (config, caster management, page allocation, residency, render plan, shadow lookup, stats).
+- **Open Source**: Port from Unreal Virtual Shadow Maps, Frostbite Depth Buffer Atlas, Unity Shadow Atlas (MIT/similar patterns).
+- **File**: engine/rendering/VirtualShadowMap.h
+- **Description**: In-engine virtual shadow map system. The atlas is a square depth texture divided into pages (tiles). Each shadow caster is dynamically allocated a page in the atlas. Page allocation is based on relevance (visibility, view distance, priority) with LRU eviction when the atlas is full. Critical-priority casters are never evicted. Page states: Free (available), Pending (allocated, not yet rendered), Allocated (rendered, valid), Retired (freed, data still valid for one frame). The updateResidency method frees pages of invisible casters, sorts visible casters by priority then view distance, and allocates pages (reusing free/retired pages or evicting LRU non-critical pages). The render plan returns casters to render with their page UV coordinates. Shadow lookup projects a world-space point into the caster's light-space and checks the page UV range, returning page validity, depth, and shadow data. Stats include atlas utilization, page counts by state, and caster list. Composes existing ShadowMap.h and RHI infrastructure. Thread-safe via mutex. No existing engine systems modified.
+- **Tests**: tests/virtual_shadow_map_test.cpp — 18 test functions, 118 assertions, all passing with ASan/UBSan.
+- **CMake**: virtual_shadow_map_test target added.
+
+### [x] Step 31ii: Material Instance System (Complete)
+- **Goal**: Runtime material instances with parameter overrides, parameter collections, and dynamic per-frame updates — Unreal-style material instance system composing the existing Material struct.
+- **Key Components**: MaterialParameter (named typed parameter: Scalar/Vector2/Vector3/Vector4/Texture/Mask with value, bounds, toggle), ParameterCollection (shared named group of parameters), MaterialInstance (runtime copy of base material with selective parameter overrides), MaterialInstanceDynamic (per-frame updateable instance with dirty tracking), MaterialInstanceManager (singleton managing instances and collections).
+- **Open Source**: Port from Unreal Material Instances, Unity MaterialPropertyBlock, Godot ShaderParams (MIT/similar patterns).
+- **File**: engine/material/MaterialInstance.h
+- **Description**: In-engine material instance system. MaterialParameter is a named, typed parameter (Scalar, Vector2, Vector3, Vector4, Texture, Mask) with values, optional bounds, and a toggle flag. ParameterCollection is a named group of parameters that can be shared across multiple instances (for global parameters like sun direction, time, fog color). MaterialInstance is a runtime copy of a base Material that inherits all base parameters and selectively overrides them via setScalarOverride/setVector3Override/setVector4Override/setTextureOverride. The getEffectiveMaterial() method resolves overrides to produce the final material. Parameter resolution priority: bound collections (highest) → instance overrides → base material values. MaterialInstanceDynamic extends MaterialInstance with per-frame update capability (setScalar/setVector3/setVector4) and dirty tracking for GPU upload. MaterialInstanceManager is the singleton that creates and manages instances (createInstance, createDynamicInstance) and collections (createCollection), with lookup, removal, and bulk operations (applyCollectionToAll). Removing a collection automatically unbinds it from all instances. Thread-safe via mutex. No existing engine systems modified.
+- **Tests**: tests/material_instance_test.cpp — 18 test functions, 127 assertions, all passing with ASan/UBSan.
+- **CMake**: material_instance_test target added.
+
+### [x] Step 31jj: DLSS/FSR Upscaling System (Complete)
+- **Goal**: AI-based and algorithmic rendering upscaling with configurable algorithms, quality presets, temporal jitter, motion vector tracking, temporal history, and per-frame upscale plans.
+- **Key Components**: UpscalerType enum (None, Bilinear, Bicubic, Lanczos, FSR1, FSR2, DLSS, DLSS_DLR), UpscaleQuality enum (UltraQuality → UltraPerformance), UpscaleConfig (type, quality, render/output resolution, jitter, motion vectors, history, sharpening), JitterPattern (Halton/Poisson generation, getOffset), MotionVector struct, UpscaleFrameState, UpscalePlan, UpscaleManager singleton.
+- **Open Source**: Port from NVIDIA DLSS, AMD FSR (FidelityFX Super Resolution), Unreal Temporal Upscaler, Unity Render Scale (MIT/similar patterns).
+- **File**: engine/rendering/Upscaling.h
+- **Description**: In-engine DLSS/FSR upscaling system. UpscaleConfig computes render resolution by dividing output resolution by a quality ratio (1.0–4.0), clamped to min render dimensions, rounded to even. JitterPattern generates Halton (base-2/base-3) and Poisson disc point sequences scaled to [-1, 1] for temporal sampling. MotionVector tracks per-pixel screen-space velocity with length. UpscaleManager is the singleton that manages the upscaling pipeline: setConfig/setUpscalerType/setQuality/setOutputResolution, generateHaltonJitter/generatePoissonJitter, setMotionVectors, pushHistory, nextFrame (produces an UpscalePlan with jitter offset, render dimensions, ratio, and temporal requirements). Temporal upscalers (FSR2, DLSS, DLSS_DLR) require motion vectors and temporal history. Thread-safe via mutex. No existing engine systems modified.
+- **Tests**: tests/upscaling_test.cpp — 22 test functions, 214 assertions, all passing with ASan/UBSan.
+- **CMake**: upscaling_test target added.
+
+### [x] Step 31kk: Chaos Physics System (Complete)
+- **Goal**: Procedural destruction and advanced simulation: geometry fracture, damage-based destruction, cloth with tearing, and a unified chaos simulation manager.
+- **Key Components**: FracturePattern enum (None, Voxel, Voronoi, Random, Convex), FractureOptions, Damageable (health/damage accumulation), Fragment (rigid-body shard), FracturedMesh (destructible mesh with fracture generation), ChaosCloth (PBD cloth with tearing), ChaosDestructionVolume (damage region), ChaosSimulationManager (singleton managing all chaos assets).
+- **Open Source**: Port from Unreal Chaos destruction, Bullet fracture patterns, Godot Physics (MIT licensed open-source patterns).
+- **File**: engine/physics/ChaosPhysics.h
+- **Description**: In-engine chaos physics system. FracturedMesh holds original geometry and generates fragments on fracture using Voxel (grid), Voronoi (random seed cells), Random (planar), or Convex decomposition patterns. Damageable accumulates damage and triggers destruction at a health threshold. Fragments are rigid-body shards with position, velocity, mass, and AABB bounds, integrated with gravity each frame. ChaosCloth is a PBD cloth system with structural constraints, per-constraint stiffness, and tear-on-stress support. ChaosDestructionVolume applies damage to overlapping meshes, automatically fracturing destroyed ones. ChaosSimulationManager manages all chaos assets (meshes, cloth, volumes), steps the simulation each frame, fires destruction callbacks, and provides thread-safe stats. No existing engine systems modified.
+- **Tests**: tests/chaos_physics_test.cpp — 25 test functions, 147 assertions, all passing with ASan/UBSan.
+- **CMake**: chaos_physics_test target added.
+
+### [x] Step 31ll: Scene Query / Raycast System (Complete)
+- **Goal**: Unified scene queries: ray casts, sphere casts, shape casts, overlap queries, and closest-point queries. Composes with physics + navigation for a single gameplay query API.
+- **Key Components**: QueryShape (Sphere/Box/Capsule/Mesh with AABB computation), QueryLayer (16-bit layer mask system), SceneQueryObject (registered queryable with layers/tags/physics body ID), QueryHit (result with distance/point/normal/layer/tag), SceneQueryManager (thread-safe, all query types).
+- **Open Source**: Port from Bullet raycast, Godot SceneQuery, Unreal shape queries (MIT licensed open-source patterns).
+- **File**: engine/physics/SceneQuery.h
+- **Description**: In-engine scene query system. QueryShape provides factory methods for sphere, box, capsule, and mesh shapes with world-space AABB computation. QueryLayer is a 16-bit mask system with predefined layers (Static, Dynamic, Trigger, Nav, Effect) for filtering. SceneQueryObject is a registered queryable entity with position, orientation, shape, layers, tag, and optional physics body ID — supporting both physics bodies and static geometry. SceneQueryManager performs raycast (closest hit), raycastAll (all hits sorted by distance), sphereCast (swept sphere), overlapSphere, overlapBox, overlapCapsule, and closestPoint queries, all with layer mask and exclusion filtering. Ray-mesh intersection uses Möller–Trumbore triangle intersection. Thread-safe via mutex. No existing engine systems modified.
+- **Tests**: tests/scene_query_test.cpp — 25 test functions, 98 assertions, all passing with ASan/UBSan.
+- **CMake**: scene_query_test target added.
 

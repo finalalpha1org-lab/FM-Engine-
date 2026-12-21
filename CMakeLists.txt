@@ -1083,3 +1083,147 @@ add_executable(retargeting_test tests/retargeting_test.cpp
 target_link_libraries(retargeting_test PRIVATE FMEngineCore)
 target_compile_options(retargeting_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(retargeting_test PRIVATE -fsanitize=address,undefined)
+
+
+add_executable(anim_compression_test tests/anim_compression_test.cpp
+               engine/animation/AnimationClip.cpp)
+target_link_libraries(anim_compression_test PRIVATE FMEngineCore)
+target_compile_options(anim_compression_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(anim_compression_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(render_graph_test tests/render_graph_test.cpp)
+target_link_libraries(render_graph_test PRIVATE FMEngineCore)
+target_compile_options(render_graph_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(render_graph_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(global_illumination_test tests/global_illumination_test.cpp)
+target_link_libraries(global_illumination_test PRIVATE FMEngineCore)
+target_compile_options(global_illumination_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(global_illumination_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(anim_events_test tests/anim_events_test.cpp)
+target_link_libraries(anim_events_test PRIVATE FMEngineCore)
+target_compile_options(anim_events_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(anim_events_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(anim_layers_test tests/anim_layers_test.cpp)
+target_link_libraries(anim_layers_test PRIVATE FMEngineCore)
+target_compile_options(anim_layers_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(anim_layers_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(dialogue_system_test tests/dialogue_system_test.cpp)
+target_link_libraries(dialogue_system_test PRIVATE FMEngineCore)
+target_compile_options(dialogue_system_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(dialogue_system_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(inventory_system_test tests/inventory_system_test.cpp)
+target_link_libraries(inventory_system_test PRIVATE FMEngineCore)
+target_compile_options(inventory_system_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(inventory_system_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(skill_progression_test tests/skill_progression_test.cpp)
+target_link_libraries(skill_progression_test PRIVATE FMEngineCore)
+target_compile_options(skill_progression_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(skill_progression_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(quest_system_test tests/quest_system_test.cpp)
+target_link_libraries(quest_system_test PRIVATE FMEngineCore)
+target_compile_options(quest_system_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(quest_system_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(audio_3d_test tests/audio_3d_test.cpp)
+target_link_libraries(audio_3d_test PRIVATE FMEngineCore)
+target_compile_options(audio_3d_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(audio_3d_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(gameplay_save_test tests/gameplay_save_test.cpp)
+target_link_libraries(gameplay_save_test PRIVATE FMEngineCore)
+target_compile_options(gameplay_save_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(gameplay_save_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(combat_system_test tests/combat_system_test.cpp)
+target_link_libraries(combat_system_test PRIVATE FMEngineCore)
+target_compile_options(combat_system_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(combat_system_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(status_effects_test tests/status_effects_test.cpp)
+target_link_libraries(status_effects_test PRIVATE FMEngineCore)
+target_compile_options(status_effects_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(status_effects_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(weather_environment_test tests/weather_environment_test.cpp)
+target_link_libraries(weather_environment_test PRIVATE FMEngineCore)
+target_compile_options(weather_environment_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(weather_environment_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(advanced_particle_system_test tests/advanced_particle_system_test.cpp)
+target_link_libraries(advanced_particle_system_test PRIVATE FMEngineCore)
+target_compile_options(advanced_particle_system_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(advanced_particle_system_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(ragdoll_destruction_test tests/ragdoll_destruction_test.cpp)
+target_link_libraries(ragdoll_destruction_test PRIVATE FMEngineCore)
+target_compile_options(ragdoll_destruction_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(ragdoll_destruction_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(music_system_test tests/music_system_test.cpp)
+target_link_libraries(music_system_test PRIVATE FMEngineCore)
+target_compile_options(music_system_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(music_system_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(undo_redo_test tests/undo_redo_test.cpp)
+target_link_libraries(undo_redo_test PRIVATE FMEngineCore)
+target_compile_options(undo_redo_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(undo_redo_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(scene_manager_system_test tests/scene_manager_system_test.cpp)
+target_link_libraries(scene_manager_system_test PRIVATE FMEngineCore)
+target_compile_options(scene_manager_system_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(scene_manager_system_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(entity_serialization_test tests/entity_serialization_test.cpp)
+target_link_libraries(entity_serialization_test PRIVATE FMEngineCore)
+target_compile_options(entity_serialization_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(entity_serialization_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(asset_loader_test tests/asset_loader_test.cpp)
+target_link_libraries(asset_loader_test PRIVATE FMEngineCore)
+target_compile_options(asset_loader_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(asset_loader_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(debug_console_test tests/debug_console_test.cpp)
+target_link_libraries(debug_console_test PRIVATE FMEngineCore)
+target_compile_options(debug_console_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(debug_console_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(memory_profiler_test tests/memory_profiler_test.cpp)
+target_link_libraries(memory_profiler_test PRIVATE FMEngineCore)
+target_compile_options(memory_profiler_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(memory_profiler_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(debug_visualizer_test tests/debug_visualizer_test.cpp)
+target_link_libraries(debug_visualizer_test PRIVATE FMEngineCore)
+target_compile_options(debug_visualizer_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(debug_visualizer_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(localization_test tests/localization_test.cpp)
+target_link_libraries(localization_test PRIVATE FMEngineCore)
+target_compile_options(localization_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(localization_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(world_partition_test tests/world_partition_test.cpp)
+target_link_libraries(world_partition_test PRIVATE FMEngineCore)
+target_compile_options(world_partition_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(world_partition_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(virtual_shadow_map_test tests/virtual_shadow_map_test.cpp)
+target_link_libraries(virtual_shadow_map_test PRIVATE FMEngineCore)
+target_compile_options(virtual_shadow_map_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(virtual_shadow_map_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(material_instance_test tests/material_instance_test.cpp)
+target_link_libraries(material_instance_test PRIVATE FMEngineCore)
+target_compile_options(material_instance_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(material_instance_test PRIVATE -fsanitize=address,undefined)
+
+# 
