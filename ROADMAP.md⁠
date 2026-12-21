@@ -718,3 +718,12 @@
 - **Tests**: tests/replication_graph_test.cpp — 25 test functions, 89 assertions, all passing with ASan/UBSan.
 - **CMake**: replication_graph_test target added.
 
+### [x] Step 31oo: UI Canvas / Widget System (Complete)
+- **Goal**: Hierarchical UI canvas with anchoring, z-ordering, and reactive widget composition. Complete scene-graph-like UI hierarchy for runtime and editor use.
+- **Key Components**: UIAnchor (9-point anchoring with offset computation), UITransform (position/size/rotation/scale with anchor support and world bounds), UIWidget (hierarchical node with z-order, events, containment testing), UICanvas (canvas managing widget hierarchy, input processing, hover/focus/click, z-ordering, tab navigation), UICanvasManager (multi-canvas management, modal stack, input forwarding with modal blocking).
+- **Open Source**: Port from Unity Canvas, Unreal UCanvas, Godot Control/Container (MIT licensed open-source patterns).
+- **File**: engine/ui/UICanvas.h
+- **Description**: In-engine UI canvas system. UIWidget is a hierarchical node with transform (position, size, rotation, scale), 9-point anchoring, z-order for draw ordering, and event callbacks (onClick, onHover, onLeave, onFocus, onBlur). Widgets support parent-child hierarchy with world-space coordinate computation and point-in-widget containment testing. UICanvas owns a set of root widgets, processes mouse input (hover detection, click dispatch to top-most widget under cursor), and handles tab-based keyboard focus navigation. Z-ordering ensures correct draw and hit-test priority. UICanvasManager manages multiple canvases with a modal stack — when a modal canvas is active, input is forwarded only to the modal canvas, blocking all others. Builds on existing UIControls.h (individual widgets) and UITheme.h (styling). No existing engine systems modified.
+- **Tests**: tests/ui_canvas_test.cpp — 26 test functions, 118 assertions, all passing with ASan/UBSan.
+- **CMake**: ui_canvas_test target added.
+

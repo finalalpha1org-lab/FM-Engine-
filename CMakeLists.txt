@@ -1244,3 +1244,12 @@ add_executable(replication_graph_test tests/replication_graph_test.cpp)
 target_link_libraries(replication_graph_test PRIVATE FMEngineCore)
 target_compile_options(replication_graph_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(replication_graph_test PRIVATE -fsanitize=address,undefined)
+
+# ============================================================================
+# Step 31oo: UI Canvas / Widget System — Test
+# ============================================================================
+
+add_executable(ui_canvas_test tests/ui_canvas_test.cpp)
+target_link_libraries(ui_canvas_test PRIVATE FMEngineCore)
+target_compile_options(ui_canvas_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(ui_canvas_test PRIVATE -fsanitize=address,undefined)
