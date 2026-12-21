@@ -1065,3 +1065,9 @@ add_executable(procedural_animation_test tests/procedural_animation_test.cpp)
 target_link_libraries(procedural_animation_test PRIVATE fm_engine_core)
 target_compile_options(procedural_animation_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(procedural_animation_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(blend_trees_test tests/blend_trees_test.cpp
+               engine/animation/AnimationClip.cpp)
+target_link_libraries(blend_trees_test PRIVATE FMEngineCore)
+target_compile_options(blend_trees_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(blend_trees_test PRIVATE -fsanitize=address,undefined)

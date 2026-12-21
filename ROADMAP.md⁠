@@ -520,6 +520,8 @@
 - **CMake**: network_replication_test target added.
 
 ### [x] Step 31d: Procedural Animation & Locomotion System
+
+### [x] Step 31e: Animation Blend Trees & Layered Animation System
 - **File**: engine/animation/ProceduralAnimation.h
 - **Description**: Procedural animation system that generates character movement dynamically rather than playing back pre-authored clips. LocomotionState tracks mode (Idle/Walk/Run/Sprint/Strafe/Jump/Land/Climb), velocity, step phase. FootstepPlanner computes foot placement targets from ground height function with step height, step distance, foot roll, and double support. ProceduralLocomotion generates stride length, arm swing, body lean from velocity with forward/backward/sideways lean direction. ProceduralBalance computes corrective torques to keep character upright using angular velocity damping. ProceduralArmIK positions arms for Idle, WeaponHold, Aim, Reload, LedgeGrab, Raise poses. ProceduralAnimationSystem ties everything together in a single update loop. Ported from CryEngine, Unreal UE5, and Unity Animation Rigging patterns.
 - **Tests**: tests/procedural_animation_test.cpp — 13 test functions, 88 assertions, all passing with ASan/UBSan.
