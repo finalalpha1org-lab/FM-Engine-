@@ -1253,3 +1253,39 @@ add_executable(ui_canvas_test tests/ui_canvas_test.cpp)
 target_link_libraries(ui_canvas_test PRIVATE FMEngineCore)
 target_compile_options(ui_canvas_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(ui_canvas_test PRIVATE -fsanitize=address,undefined)
+
+# ============================================================================
+# Option A: Dedicated Server & Lag Compensation — Test
+# ============================================================================
+
+add_executable(dedicated_server_test tests/dedicated_server_test.cpp)
+target_link_libraries(dedicated_server_test PRIVATE FMEngineCore)
+target_compile_options(dedicated_server_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(dedicated_server_test PRIVATE -fsanitize=address,undefined)
+
+# ============================================================================
+# Option B: BVH Ray Tracing Acceleration Structure — Test
+# ============================================================================
+
+add_executable(bvh_raytracing_test tests/bvh_raytracing_test.cpp)
+target_link_libraries(bvh_raytracing_test PRIVATE FMEngineCore)
+target_compile_options(bvh_raytracing_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(bvh_raytracing_test PRIVATE -fsanitize=address,undefined)
+
+# ============================================================================
+# Option C: Audio Occlusion & Reverb System — Test
+# ============================================================================
+
+add_executable(audio_occlusion_test tests/audio_occlusion_test.cpp)
+target_link_libraries(audio_occlusion_test PRIVATE FMEngineCore)
+target_compile_options(audio_occlusion_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(audio_occlusion_test PRIVATE -fsanitize=address,undefined)
+
+# ============================================================================
+# Option B (GPU): BVH Ray Tracing Acceleration Structure — Test
+# ============================================================================
+
+add_executable(bvh_raytracing_gpu_test tests/bvh_raytracing_gpu_test.cpp)
+target_link_libraries(bvh_raytracing_gpu_test PRIVATE FMEngineCore)
+target_compile_options(bvh_raytracing_gpu_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(bvh_raytracing_gpu_test PRIVATE -fsanitize=address,undefined)
