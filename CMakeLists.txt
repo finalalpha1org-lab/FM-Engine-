@@ -1194,3 +1194,8 @@ add_executable(debug_console_test tests/debug_console_test.cpp)
 target_link_libraries(debug_console_test PRIVATE FMEngineCore)
 target_compile_options(debug_console_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(debug_console_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(memory_profiler_test tests/memory_profiler_test.cpp)
+target_link_libraries(memory_profiler_test PRIVATE FMEngineCore)
+target_compile_options(memory_profiler_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(memory_profiler_test PRIVATE -fsanitize=address,undefined)

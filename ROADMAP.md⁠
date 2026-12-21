@@ -619,3 +619,12 @@
 - **Tests**: tests/debug_console_test.cpp — 37 test functions, 117 assertions, all passing with ASan/UBSan.
 - **CMake**: debug_console_test target added.
 
+### [x] Step 31dd: Memory Profiler System (Complete)
+- **Goal**: Deep memory tracking and analysis: per-allocation records, category stats, leak detection, peak tracking, snapshots, and formatted reports.
+- **Key Components**: AllocRecord (single allocation: id, size, category, call site, freed state), MemoryCategory (named group with total/peak/count stats), MemorySnapshot (point-in-time capture), MemoryProfiler (tracking, leak detection, snapshots, reports, RAII ScopedTrack).
+- **Open Source**: Port from Unity Profiler memory module, Godot memory reporting, Unreal memory stats (MIT/similar patterns).
+- **File**: engine/core/MemoryProfiler.h
+- **Description**: In-engine memory profiling system. AllocRecord captures a single allocation with ID, size, category, and call site. MemoryCategory groups allocations by subsystem (Rendering, Audio, etc.) tracking total/peak bytes and allocation counts. MemoryProfiler is the central system: trackAllocation records allocations and returns an ID, trackFree marks allocations as freed and adjusts stats, getCategory/getCategory(const) query category stats, categoryNames lists all categories, detectLeaks finds unfreed allocations (sorted by size), detectLeaksByCategory filters leaks by subsystem, hasLeaks/leakCount/leakBytes for quick checks, takeSnapshot captures the current memory state (totals, peaks, per-category breakdown), getSnapshots/getLatestSnapshot/clearSnapshots manage captured snapshots, generateReport produces a formatted analysis report (totals, categories, top leaks), summary produces a one-line string, ScopedTrack RAII helper for automatic tracking, setOnPeakReached callback for peak events, setMaxTrackedAllocations for limiting tracked records (evicts only freed records, never active ones). Thread-safe via mutex + atomics. No existing engine systems modified.
+- **Tests**: tests/memory_profiler_test.cpp — 23 test functions, 133 assertions, all passing with ASan/UBSan.
+- **CMake**: memory_profiler_test target added.
+
