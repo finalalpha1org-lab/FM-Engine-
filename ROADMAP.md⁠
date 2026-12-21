@@ -673,3 +673,12 @@
 - **Tests**: tests/material_instance_test.cpp — 18 test functions, 127 assertions, all passing with ASan/UBSan.
 - **CMake**: material_instance_test target added.
 
+### [x] Step 31jj: DLSS/FSR Upscaling System (Complete)
+- **Goal**: AI-based and algorithmic rendering upscaling with configurable algorithms, quality presets, temporal jitter, motion vector tracking, temporal history, and per-frame upscale plans.
+- **Key Components**: UpscalerType enum (None, Bilinear, Bicubic, Lanczos, FSR1, FSR2, DLSS, DLSS_DLR), UpscaleQuality enum (UltraQuality → UltraPerformance), UpscaleConfig (type, quality, render/output resolution, jitter, motion vectors, history, sharpening), JitterPattern (Halton/Poisson generation, getOffset), MotionVector struct, UpscaleFrameState, UpscalePlan, UpscaleManager singleton.
+- **Open Source**: Port from NVIDIA DLSS, AMD FSR (FidelityFX Super Resolution), Unreal Temporal Upscaler, Unity Render Scale (MIT/similar patterns).
+- **File**: engine/rendering/Upscaling.h
+- **Description**: In-engine DLSS/FSR upscaling system. UpscaleConfig computes render resolution by dividing output resolution by a quality ratio (1.0–4.0), clamped to min render dimensions, rounded to even. JitterPattern generates Halton (base-2/base-3) and Poisson disc point sequences scaled to [-1, 1] for temporal sampling. MotionVector tracks per-pixel screen-space velocity with length. UpscaleManager is the singleton that manages the upscaling pipeline: setConfig/setUpscalerType/setQuality/setOutputResolution, generateHaltonJitter/generatePoissonJitter, setMotionVectors, pushHistory, nextFrame (produces an UpscalePlan with jitter offset, render dimensions, ratio, and temporal requirements). Temporal upscalers (FSR2, DLSS, DLSS_DLR) require motion vectors and temporal history. Thread-safe via mutex. No existing engine systems modified.
+- **Tests**: tests/upscaling_test.cpp — 22 test functions, 214 assertions, all passing with ASan/UBSan.
+- **CMake**: upscaling_test target added.
+

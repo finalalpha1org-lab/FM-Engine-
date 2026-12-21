@@ -1224,3 +1224,12 @@ add_executable(material_instance_test tests/material_instance_test.cpp)
 target_link_libraries(material_instance_test PRIVATE FMEngineCore)
 target_compile_options(material_instance_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(material_instance_test PRIVATE -fsanitize=address,undefined)
+
+# ============================================================================
+# Step 31jj: DLSS/FSR Upscaling System — Test
+# ============================================================================
+
+add_executable(upscaling_test tests/upscaling_test.cpp)
+target_link_libraries(upscaling_test PRIVATE FMEngineCore)
+target_compile_options(upscaling_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(upscaling_test PRIVATE -fsanitize=address,undefined)
