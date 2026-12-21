@@ -735,3 +735,12 @@
 - **Tests**: tests/dedicated_server_test.cpp — 27 test functions, 88 assertions, all passing with ASan/UBSan.
 - **CMake**: dedicated_server_test target added.
 
+### [x] Option B: BVH Ray Tracing Acceleration Structure (Complete)
+- **Goal**: Production-grade BVH with SAH splitting, GPU-friendly layout, ray traversal, and ray tracing pipeline for reflections, shadows, and AO.
+- **Key Components**: BVHPrimitive (triangle/sphere with precomputed bounds, Möller-Trumbore intersection), BVHNode (AABB, child indices, primitive range, split axis), BVHAccelerationStructure (SAH-based build with 12-bucket split evaluation, stack-based ray traversal with slab method, closest-hit and all-hits queries), RayTracingPipeline (reflection casting with recursive bounces, shadow rays, ambient occlusion, primary ray shading with diffuse+ambient+reflection).
+- **Open Source**: Port from Goldberg & Shirley SAH, Karras & Aila parallel traversal, Kay & Kajiya BVH (MIT licensed).
+- **File**: engine/rendering/BVHRayTracing.h
+- **Description**: In-engine BVH ray tracing acceleration structure. BVHAccelerationStructure builds an SAH-optimized hierarchy from triangle and sphere primitives, using a 12-bucket surface area heuristic to select split positions. Stack-based traversal uses the slab method with inverse-direction optimization for efficient ray-AABB intersection. Closest-hit queries find the nearest intersection for shading; all-hits queries support shadow ray queries. RayTracingPipeline provides high-level rendering queries: castReflection (recursive reflection with diffuse shading), castShadow (occlusion testing), computeAO (hemisphere sampling ambient occlusion), and tracePrimary (full shading with diffuse + ambient + reflection). Builds on existing RayTracing.h. No existing engine systems modified.
+- **Tests**: tests/bvh_raytracing_test.cpp — 23 test functions, 74 assertions, all passing with ASan/UBSan.
+- **CMake**: bvh_raytracing_test target added.
+

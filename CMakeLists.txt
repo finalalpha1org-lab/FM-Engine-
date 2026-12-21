@@ -1262,3 +1262,12 @@ add_executable(dedicated_server_test tests/dedicated_server_test.cpp)
 target_link_libraries(dedicated_server_test PRIVATE FMEngineCore)
 target_compile_options(dedicated_server_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(dedicated_server_test PRIVATE -fsanitize=address,undefined)
+
+# ============================================================================
+# Option B: BVH Ray Tracing Acceleration Structure — Test
+# ============================================================================
+
+add_executable(bvh_raytracing_test tests/bvh_raytracing_test.cpp)
+target_link_libraries(bvh_raytracing_test PRIVATE FMEngineCore)
+target_compile_options(bvh_raytracing_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(bvh_raytracing_test PRIVATE -fsanitize=address,undefined)
