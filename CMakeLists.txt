@@ -1242,3 +1242,12 @@ add_executable(chaos_physics_test tests/chaos_physics_test.cpp)
 target_link_libraries(chaos_physics_test PRIVATE FMEngineCore)
 target_compile_options(chaos_physics_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(chaos_physics_test PRIVATE -fsanitize=address,undefined)
+
+# ============================================================================
+# Step 31ll: Scene Query / Raycast System — Test
+# ============================================================================
+
+add_executable(scene_query_test tests/scene_query_test.cpp)
+target_link_libraries(scene_query_test PRIVATE FMEngineCore)
+target_compile_options(scene_query_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(scene_query_test PRIVATE -fsanitize=address,undefined)

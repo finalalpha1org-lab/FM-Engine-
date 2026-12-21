@@ -691,3 +691,12 @@
 - **Tests**: tests/chaos_physics_test.cpp — 25 test functions, 147 assertions, all passing with ASan/UBSan.
 - **CMake**: chaos_physics_test target added.
 
+### [x] Step 31ll: Scene Query / Raycast System (Complete)
+- **Goal**: Unified scene queries: ray casts, sphere casts, shape casts, overlap queries, and closest-point queries. Composes with physics + navigation for a single gameplay query API.
+- **Key Components**: QueryShape (Sphere/Box/Capsule/Mesh with AABB computation), QueryLayer (16-bit layer mask system), SceneQueryObject (registered queryable with layers/tags/physics body ID), QueryHit (result with distance/point/normal/layer/tag), SceneQueryManager (thread-safe, all query types).
+- **Open Source**: Port from Bullet raycast, Godot SceneQuery, Unreal shape queries (MIT licensed open-source patterns).
+- **File**: engine/physics/SceneQuery.h
+- **Description**: In-engine scene query system. QueryShape provides factory methods for sphere, box, capsule, and mesh shapes with world-space AABB computation. QueryLayer is a 16-bit mask system with predefined layers (Static, Dynamic, Trigger, Nav, Effect) for filtering. SceneQueryObject is a registered queryable entity with position, orientation, shape, layers, tag, and optional physics body ID — supporting both physics bodies and static geometry. SceneQueryManager performs raycast (closest hit), raycastAll (all hits sorted by distance), sphereCast (swept sphere), overlapSphere, overlapBox, overlapCapsule, and closestPoint queries, all with layer mask and exclusion filtering. Ray-mesh intersection uses Möller–Trumbore triangle intersection. Thread-safe via mutex. No existing engine systems modified.
+- **Tests**: tests/scene_query_test.cpp — 25 test functions, 98 assertions, all passing with ASan/UBSan.
+- **CMake**: scene_query_test target added.
+
