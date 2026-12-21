@@ -1159,3 +1159,8 @@ add_executable(advanced_particle_system_test tests/advanced_particle_system_test
 target_link_libraries(advanced_particle_system_test PRIVATE FMEngineCore)
 target_compile_options(advanced_particle_system_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(advanced_particle_system_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(ragdoll_destruction_test tests/ragdoll_destruction_test.cpp)
+target_link_libraries(ragdoll_destruction_test PRIVATE FMEngineCore)
+target_compile_options(ragdoll_destruction_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(ragdoll_destruction_test PRIVATE -fsanitize=address,undefined)

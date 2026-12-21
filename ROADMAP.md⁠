@@ -560,7 +560,7 @@
 - **Key Components**: ParticleEmitter, ParticleSprite, ParticleForce, ParticlePool, ParticleAtlas, ParticleSystem, GPUParticles.
 - **Open Source**: Port from Godot ParticleSystem, Unity Particle System, Unreal Niagara (MIT patterns).
 
-### [ ] Step 31w: Physics System (3D + 2D Complete)
+### [x] Step 31w: Physics System (3D + 2D Complete)
 - **Goal**: Complete the 3D physics engine (rigid body, collision, constraints, ragdoll, vehicle) and 2D physics engine (bodies, joints, areas).
 - **Key Components**: PhysicsWorld, RigidBody, CollisionShape, ConstraintSolver, Ragdoll, VehiclePhysics, Physics2DWorld, Physics2DBody, Physics2DJoint.
 - **Open Source**: Port from Box2D, Bullet Physics, Godot Physics (MIT).
