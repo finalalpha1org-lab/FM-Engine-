@@ -1179,3 +1179,8 @@ add_executable(scene_manager_system_test tests/scene_manager_system_test.cpp)
 target_link_libraries(scene_manager_system_test PRIVATE FMEngineCore)
 target_compile_options(scene_manager_system_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(scene_manager_system_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(entity_serialization_test tests/entity_serialization_test.cpp)
+target_link_libraries(entity_serialization_test PRIVATE FMEngineCore)
+target_compile_options(entity_serialization_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(entity_serialization_test PRIVATE -fsanitize=address,undefined)

@@ -592,3 +592,12 @@
 - **Tests**: tests/scene_manager_system_test.cpp — 37 test functions, 155 assertions, all passing with ASan/UBSan.
 - **CMake**: scene_manager_system_test target added.
 
+### [x] Step 31aa: Entity Serialization & Prefab System (Complete)
+- **Goal**: Comprehensive entity serialization and prefab management with component serializers, prefab inheritance, entity cloning, and full scene serialization.
+- **Key Components**: IComponentSerializer (abstract base for component (de)serializers), ComponentSerializerRegistry (type-name-keyed registry, singleton), SerializedEntity (serialized entity with transform, hierarchy, tag, name, component data), SerializedScene (full scene serialization format), Prefab (serializable entity template with inheritance), PrefabSystem (prefab management, instantiation, cloning, scene serialization).
+- **Open Source**: Port from Godot PackedScene/Node serialization, Unity Prefab/ScriptableObject, Unreal UActorComponent serialization (MIT patterns).
+- **File**: engine/ecs/EntitySerialization.h
+- **Description**: Entity serialization and prefab system built on the existing Scene/ECS APIs. IComponentSerializer is the abstract base for component (de)serializers with serialize/deserialize/createComponent/destroyComponent virtual methods. ComponentSerializerRegistry is a singleton registry keyed by type name for registering custom component serializers. SerializedEntity captures an entity's full state: index, generation, transform (position/rotation/scale), parent index, tag, name, and a list of component data blocks (each with type name and JSON data). SerializedScene wraps a list of SerializedEntity for whole-scene save/load with full component data. Prefab is a serializable entity template with optional inheritance (basePrefab) — child prefabs override base data. PrefabSystem manages prefab registration, inheritance resolution (merging base→child chains with component-level override), instantiation (creating live entities in a scene), cloning (deep-copy entities with all components), and full scene serialization/deserialization via JSON. Prefab inheritance resolves component overrides: child components with the same type name replace base components. Circular inheritance detection prevents cycles. Thread-safe registry. No existing engine systems modified.
+- **Tests**: tests/entity_serialization_test.cpp — 34 test functions, 166 assertions, all passing with ASan/UBSan.
+- **CMake**: entity_serialization_test target added.
+
