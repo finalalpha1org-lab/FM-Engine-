@@ -789,3 +789,4 @@
 - **Description**: In-engine GPU compute particle pipeline. Particles stored in SoA float arrays (positions, velocities, colors, sizes, lifetimes, ages, sort keys). Four compute kernels: emission (spawns particles from emitters), physics (semi-implicit Euler integration with gravity, drag, turbulence, velocity clamping, ground bounce), sort (depth sort by camera-space Z for correct alpha blending), render (packs instance data for single instanced draw call). CPU path mirrors GPU kernels exactly for deterministic headless testing. Supports multiple emitters with per-emitter spawn shapes and parameters.
 - **Tests**: tests/compute_particle_test.cpp — 22 test functions, 71 assertions, all passing with ASan/UBSan.
 - **CMake**: compute_particle_test target added.
+

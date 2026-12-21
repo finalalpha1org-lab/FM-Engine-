@@ -1316,3 +1316,4 @@ add_executable(compute_particle_test tests/compute_particle_test.cpp)
 target_link_libraries(compute_particle_test PRIVATE FMEngineCore)
 target_compile_options(compute_particle_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(compute_particle_test PRIVATE -fsanitize=address,undefined)
+
