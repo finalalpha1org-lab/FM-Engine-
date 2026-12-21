@@ -1104,3 +1104,8 @@ add_executable(anim_events_test tests/anim_events_test.cpp)
 target_link_libraries(anim_events_test PRIVATE FMEngineCore)
 target_compile_options(anim_events_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(anim_events_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(anim_layers_test tests/anim_layers_test.cpp)
+target_link_libraries(anim_layers_test PRIVATE FMEngineCore)
+target_compile_options(anim_layers_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(anim_layers_test PRIVATE -fsanitize=address,undefined)
