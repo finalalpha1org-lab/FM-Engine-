@@ -1124,3 +1124,11 @@ add_executable(skill_progression_test tests/skill_progression_test.cpp)
 target_link_libraries(skill_progression_test PRIVATE FMEngineCore)
 target_compile_options(skill_progression_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(skill_progression_test PRIVATE -fsanitize=address,undefined)
+<<<<<<< HEAD
+=======
+
+add_executable(quest_system_test tests/quest_system_test.cpp)
+target_link_libraries(quest_system_test PRIVATE FMEngineCore)
+target_compile_options(quest_system_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(quest_system_test PRIVATE -fsanitize=address,undefined)
+>>>>>>> 08546e5 (Step 31p: Quest System)
