@@ -708,6 +708,16 @@ public:
         return labels;
     }
 
+    // Gets all session variables as a vector of (name, float) pairs.
+    std::vector<std::pair<std::string, float>> getSessionVariables() const {
+        std::vector<std::pair<std::string, float>> result;
+        if (!currentSession) return result;
+        for (const auto& [name, var] : currentSession->variables) {
+            result.emplace_back(name, var.asNumber());
+        }
+        return result;
+    }
+
     // Clears all sessions.
     void clear() {
         sessions.clear();
