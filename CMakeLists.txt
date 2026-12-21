@@ -1094,3 +1094,8 @@ add_executable(render_graph_test tests/render_graph_test.cpp)
 target_link_libraries(render_graph_test PRIVATE FMEngineCore)
 target_compile_options(render_graph_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(render_graph_test PRIVATE -fsanitize=address,undefined)
+
+add_executable(global_illumination_test tests/global_illumination_test.cpp)
+target_link_libraries(global_illumination_test PRIVATE FMEngineCore)
+target_compile_options(global_illumination_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(global_illumination_test PRIVATE -fsanitize=address,undefined)
