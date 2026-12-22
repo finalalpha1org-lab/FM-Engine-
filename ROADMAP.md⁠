@@ -874,3 +874,14 @@
   - LightManager2D — manages all lights and occluders, computes lighting at points, culls and sorts lights
   - 131 assertions, passing
 
+## Option V: 2D Skeletal Animation System
+- [x] **2D Skeletal Animation System** (`engine/animation/Skeleton2D.h`, `tests/skeleton2d_test.cpp`)
+  - Transform2D — 2D affine transform with position, rotation, scale, inverse, and composition
+  - Bone2D — bone in 2D hierarchy with local/rest/world transforms
+  - Skeleton2D — bone hierarchy with forward kinematics, rest pose, pose overrides, and validation
+  - SkinnedVertex2D / Skin2D — linear blend skinning for 2D vertices with multi-bone weights
+  - Animation2DClip / Bone2DTrack — keyframe-based bone animation with interpolation
+  - Animation2DPlayer — plays back 2D animation clips with loop/seek/play control
+  - IK2DChain — CCD (Cyclic Coordinate Descent) 2D inverse kinematics for bone chains
+  - 124 assertions, passing
+
