@@ -827,3 +827,11 @@
   - SDFTextAtlas — packs SDF glyphs into a shared texture atlas
   - 74 assertions, passing
 
+
+## Option Q: Audio Voice Management
+- [x] **Audio Voice Management** (`engine/audio/AudioVoiceManager.h`, `tests/audio_voice_manager_test.cpp`)
+  - VoiceConfig / VoiceCategory / VoicePriority — voice management configuration
+  - AudioVoicePool — manages a pool of AudioSources with allocation, release, and stealing
+  - VoiceStealingPolicy — LowestPriority, OldestPlayback, LowestVolume, FurthestFromStart
+  - AudioVoiceManager — high-level manager with categories, budgets, and statistics
+  - 82 assertions, passing
