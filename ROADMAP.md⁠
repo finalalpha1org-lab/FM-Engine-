@@ -844,7 +844,6 @@
   - ShakePattern — Random, Vertical, Horizontal, Rotational, Radial, WorldUp
   - 75 assertions, passing
 
-
 ## Option S: Catmull-Rom Spline System
 - [x] **Catmull-Rom Spline System** (`engine/math/CatmullRom.h`, `tests/catmull_rom_test.cpp`)
   - CatmullRomConfig / CatmullRomSpline — 3D Catmull-Rom splines with tension, closed loops, and arc-length parameterization
@@ -854,3 +853,4 @@
   - Arc-length parameterization for uniform-speed traversal
   - Closest point, tangent, and distance queries
   - 65 assertions, passing
+
