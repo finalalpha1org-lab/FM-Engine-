@@ -801,3 +801,4 @@
 - **Tests**: tests/ui_data_binding_test.cpp — 20 test functions, 68 assertions, all passing with ASan/UBSan.
 - **CMake**: ui_data_binding_test target added.
 >>>>>>> f859f09 (Add Option F: UI Data Binding & Localization)
+
