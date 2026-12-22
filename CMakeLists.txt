@@ -1394,3 +1394,8 @@ target_compile_options(gpu_driven_renderer_test PRIVATE -fsanitize=address,undef
 add_executable(navmesh_agent_test tests/navmesh_agent_test.cpp)
 target_include_directories(navmesh_agent_test PRIVATE . engine engine/core engine/ecs engine/ui engine/ai engine/rendering engine/math engine/physics engine/platform engine/navigation engine/audio engine/gameplay engine/animation)
 target_compile_options(navmesh_agent_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -g)
+
+# Option Z: GPU Hi-Z Occlusion Culling
+add_executable(hiz_occlusion_test tests/hiz_occlusion_test.cpp)
+target_include_directories(hiz_occlusion_test PRIVATE . engine engine/core engine/ecs engine/ui engine/ai engine/rendering engine/math engine/physics engine/platform engine/navigation engine/audio engine/gameplay engine/animation)
+target_compile_options(hiz_occlusion_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -g)
