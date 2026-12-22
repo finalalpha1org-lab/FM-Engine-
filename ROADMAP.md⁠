@@ -803,7 +803,6 @@
 - **Tests**: tests/procedural_mesh_test.cpp — 22 test functions, 77 assertions, all passing with ASan/UBSan.
 - **CMake**: procedural_mesh_test target added.
 
-
 ## Option M: Text Rendering Improvements
 - [x] **Text Rendering Improvements** (`engine/rendering/TextRendering.h`, `tests/text_rendering_test.cpp`)
   - KerningPair / TextShaper — glyph kerning, ligature substitution, script shaping
@@ -818,3 +817,4 @@
   - ProceduralTexture — generates a consistent set of related textures from a common heightmap
   - ProceduralTextureFactory — preset-based texture creation (rock, sand, grass, snow, water, lava)
   - 80 assertions, passing
+

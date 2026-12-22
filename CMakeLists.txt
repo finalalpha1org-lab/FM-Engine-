@@ -1334,7 +1334,6 @@ target_link_libraries(procedural_mesh_test PRIVATE FMEngineCore)
 target_compile_options(procedural_mesh_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(procedural_mesh_test PRIVATE -fsanitize=address,undefined)
 
-
 # Option M: Text Rendering Improvements
 add_executable(text_rendering_test tests/text_rendering_test.cpp)
 target_include_directories(text_rendering_test PRIVATE . engine engine/core engine/ecs engine/ui engine/ai engine/rendering engine/physics engine/platform engine/navigation engine/audio engine/gameplay)
@@ -1344,3 +1343,4 @@ target_compile_options(text_rendering_test PRIVATE -fsanitize=address,undefined 
 add_executable(procedural_texture_test tests/procedural_texture_test.cpp)
 target_include_directories(procedural_texture_test PRIVATE . engine engine/core engine/ecs engine/ui engine/ai engine/rendering engine/physics engine/platform engine/navigation engine/audio engine/gameplay)
 target_compile_options(procedural_texture_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -g)
+
