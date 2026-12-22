@@ -803,7 +803,6 @@
 - **Tests**: tests/procedural_mesh_test.cpp — 22 test functions, 77 assertions, all passing with ASan/UBSan.
 - **CMake**: procedural_mesh_test target added.
 
-
 ## Option M: Text Rendering Improvements
 - [x] **Text Rendering Improvements** (`engine/rendering/TextRendering.h`, `tests/text_rendering_test.cpp`)
   - KerningPair / TextShaper — glyph kerning, ligature substitution, script shaping
@@ -811,3 +810,11 @@
   - TextFontAtlas — dynamic font atlas with LRU eviction
   - TextRichText / TextRichLayout — markup-based rich text with styling
   - 92 assertions, passing
+
+## Option O: Procedural Texture Generation
+- [x] **Procedural Texture Generation** (`engine/rendering/ProceduralTexture.h`, `tests/procedural_texture_test.cpp`)
+  - TextureGenerator — heightmap (fbm noise), normal map (Sobel), roughness, albedo (palette gradient), AO (slope-based), curvature (Laplacian), mask
+  - ProceduralTexture — generates a consistent set of related textures from a common heightmap
+  - ProceduralTextureFactory — preset-based texture creation (rock, sand, grass, snow, water, lava)
+  - 80 assertions, passing
+
