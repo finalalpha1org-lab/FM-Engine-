@@ -895,3 +895,14 @@
   - Connectivity analysis (BFS flood fill) and generation statistics
   - 415 assertions, passing
 
+## Option X: GPU-Driven Rendering & Indirect Draw
+- [x] **GPU-Driven Rendering & Indirect Draw** (`engine/rendering/GPUDrivenRenderer.h`, `tests/gpu_driven_renderer_test.cpp`)
+  - GPUObjectData — per-object data in a flat GPU buffer (mesh/material IDs, world matrix, cull AABB, depth)
+  - DrawCommand — draw indirect command (indexCount, instanceCount, baseVertex, firstInstance, object index)
+  - IndirectDrawBuffer — GPU buffer of draw commands written by culling, consumed by indirect draws
+  - GPUCullingPass — CPU-simulated GPU compute frustum culling with atomic-style compaction
+  - GPUSortPass — GPU-side sorting by material, depth, or mesh+material to minimize state changes
+  - GPUDrivenRenderer — full pipeline orchestrator: upload, cull, sort, indirect draw
+  - DrawStats — pipeline statistics (visible, culled, draw calls, state transitions)
+  - 103 assertions, passing
+
