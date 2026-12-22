@@ -854,7 +854,6 @@
   - Closest point, tangent, and distance queries
   - 65 assertions, passing
 
-
 ## Option T: Mesh Merging & Batching
 - [x] **Mesh Merging & Batching** (`engine/rendering/MeshMerger.h`, `tests/mesh_merger_test.cpp`)
   - MeshMerger — merges multiple meshes into a single mesh with sub-mesh tracking, per-mesh transforms, and split-back support
@@ -863,3 +862,4 @@
   - MeshBatcher — batches meshes by material ID, atlas ID, or (material, atlas) pairs
   - MergeStats — vertex/triangle reduction statistics
   - 62 assertions, passing
+

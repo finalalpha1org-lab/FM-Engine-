@@ -1364,8 +1364,8 @@ add_executable(catmull_rom_test tests/catmull_rom_test.cpp)
 target_include_directories(catmull_rom_test PRIVATE . engine engine/core engine/ecs engine/ui engine/ai engine/rendering engine/math engine/physics engine/platform engine/navigation engine/audio engine/gameplay)
 target_compile_options(catmull_rom_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -g)
 
-
 # Option T: Mesh Merging & Batching
 add_executable(mesh_merger_test tests/mesh_merger_test.cpp)
 target_include_directories(mesh_merger_test PRIVATE . engine engine/core engine/ecs engine/ui engine/ai engine/rendering engine/math engine/physics engine/platform engine/navigation engine/audio engine/gameplay)
 target_compile_options(mesh_merger_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -g)
+
