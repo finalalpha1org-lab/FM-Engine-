@@ -979,3 +979,32 @@ Inspired by open-source projects: [juliandashev/fluid-simulation](https://github
 - `engine/rendering/GPUFluidSimulation.h` — SPH fluid simulation header
 - `tests/fluid_simulation_test.cpp` — Test suite (4267 assertions, 0 failures)
 
+
+## Option AC — GPU Path Tracing Renderer
+
+**Status: Implemented**
+
+Real-time path tracing with ReSTIR PT (Spatiotemporal Reservoir Resampling),
+adaptive sampling, temporal reconstruction, and denoising.
+Inspired by open-source projects:
+[DQLin/ReSTIR_PT](https://github.com/DQLin/ReSTIR_PT) (SIGGRAPH 2022),
+[NVIDIA-RTX/RTXDI](https://github.com/NVIDIA-RTX/RTXDI),
+[PanosK92/SpartanEngine](https://github.com/PanosK92/SpartanEngine),
+[zhD1dqz/GPU-PathTracingRenderer](https://github.com/zhD1dqz/GPU-PathTracingRenderer),
+[themartiano/luz](https://github.com/themartiano/luz) (MIT).
+
+### Features
+- **Monte Carlo path tracing** with BVH acceleration (Kajiya 1986)
+- **ReSTIR PT** — spatiotemporal reservoir resampling for real-time path tracing
+- **Adaptive sampling** — high-variance pixels get more samples
+- **Temporal accumulation** — motion-aware history blending
+- **Edge-aware denoising** — uses G-buffer (position, normal, depth)
+- **BRDF materials** — diffuse, specular, glossy, glass, emissive
+- **Russian roulette** path termination for efficiency
+- **Reinhard tone mapping** + gamma correction
+- **Multiple importance sampling** — direct + BRDF sampling
+
+### Files
+- `engine/rendering/PathTracing.h` — Path tracing renderer header
+- `tests/path_tracing_test.cpp` — Test suite (551 assertions, 0 failures)
+
