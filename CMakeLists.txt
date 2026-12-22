@@ -1374,3 +1374,8 @@ add_executable(light2d_test tests/light2d_test.cpp)
 target_include_directories(light2d_test PRIVATE . engine engine/core engine/ecs engine/ui engine/ai engine/rendering engine/math engine/physics engine/platform engine/navigation engine/audio engine/gameplay)
 target_compile_options(light2d_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -g)
 
+
+# Option V: 2D Skeletal Animation System
+add_executable(skeleton2d_test tests/skeleton2d_test.cpp)
+target_include_directories(skeleton2d_test PRIVATE . engine engine/core engine/ecs engine/ui engine/ai engine/rendering engine/math engine/physics engine/platform engine/navigation engine/audio engine/gameplay engine/animation)
+target_compile_options(skeleton2d_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -g)
