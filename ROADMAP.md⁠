@@ -813,3 +813,4 @@
 - **Tests**: tests/procedural_mesh_test.cpp — 22 test functions, 77 assertions, all passing with ASan/UBSan.
 - **CMake**: procedural_mesh_test target added.
 >>>>>>> 1b3077c (Add Option K: Procedural Mesh Generation)
+
