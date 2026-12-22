@@ -1410,3 +1410,8 @@ target_compile_options(fluid_simulation_test PRIVATE -Wno-unused-variable)
 add_executable(fluid_simulation_test tests/fluid_simulation_test.cpp)
 target_include_directories(fluid_simulation_test PRIVATE engine engine/core engine/rendering engine/math engine/physics)
 add_test(NAME fluid_simulation_test COMMAND fluid_simulation_test)
+
+# Option AC: GPU Path Tracing Renderer
+add_executable(path_tracing_test tests/path_tracing_test.cpp)
+target_include_directories(path_tracing_test PRIVATE engine engine/core engine/rendering engine/math engine/physics)
+add_test(NAME path_tracing_test COMMAND path_tracing_test)
