@@ -802,3 +802,15 @@
 - **CMake**: ui_data_binding_test target added.
 >>>>>>> f859f09 (Add Option F: UI Data Binding & Localization)
 
+=======
+
+### [x] Option K: Procedural Mesh Generation (Complete)
+- **Goal**: Runtime procedural mesh generation — extrusion, triangulation, noise displacement, and automatic LOD.
+- **Key Components**: ProceduralMeshConfig (noise seed, amplitude, frequency, octaves, smoothness), ValueNoise (deterministic PRNG + 1D/2D/3D value noise + FBM), ProceduralMesh (triangulatePolygon — ear clipping, generateGrid, displaceWithNoise, generateBox/Sphere/Cylinder/Torus, extrude2D — 2D polygon to 3D solid with caps, generateTerrain — noise-based terrain with custom height functions), LODGenerator (generateLevels — automatic LOD simplification using MeshSimplifier edge collapse, selectLODLevel — distance-based LOD selection).
+- **Open Source**: Port from ear clipping triangulation (MIT), OpenGL SuperBible LOD techniques, Godot SurfaceTool, Unity Procedural Mesh, Catmull-Rom splines (MIT licensed).
+- **File**: engine/rendering/ProceduralMesh.h
+- **Description**: In-engine procedural mesh generation system. ValueNoise provides deterministic 1D/2D/3D value noise with FBM (fractal Brownian motion) for natural-looking displacement. ProceduralMesh generates meshes at runtime: grid meshes with optional displacement, primitive meshes (box, sphere, cylinder, torus), 2D polygon extrusion into 3D solids with caps and side walls, and terrain meshes from custom height functions or noise. Triangulation uses ear clipping for robust 2D polygon decomposition. LODGenerator creates multiple simplified LOD levels from a source mesh using the existing MeshSimplifier, with distance-based level selection. Builds on existing Mesh struct and MeshSimplifier. No existing engine systems modified.
+- **Tests**: tests/procedural_mesh_test.cpp — 22 test functions, 77 assertions, all passing with ASan/UBSan.
+- **CMake**: procedural_mesh_test target added.
+>>>>>>> 1b3077c (Add Option K: Procedural Mesh Generation)
+
