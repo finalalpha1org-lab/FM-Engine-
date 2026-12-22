@@ -863,3 +863,14 @@
   - MergeStats — vertex/triangle reduction statistics
   - 62 assertions, passing
 
+## Option U: 2D Lighting & Shadow System
+- [x] **2D Lighting & Shadow System** (`engine/rendering/Light2D.h`, `tests/light2d_test.cpp`)
+  - Light2D base class with color, energy, blend mode, layer/z ranges, cull masks, and shadow settings
+  - PointLight2D — omnidirectional light with position, range, and radial falloff
+  - DirectionalLight2D — directional light with normalized direction and max distance
+  - LightOccluder2D — polygon occluder with ray intersection, point containment, and cull modes
+  - CanvasModulate — base ambient color modulator for unlit areas
+  - Shadow2D — point and directional shadow computation with ray casting, mask filtering, and PCF filtering
+  - LightManager2D — manages all lights and occluders, computes lighting at points, culls and sorts lights
+  - 131 assertions, passing
+
