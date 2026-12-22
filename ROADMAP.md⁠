@@ -814,3 +814,11 @@
 - **CMake**: procedural_mesh_test target added.
 >>>>>>> 1b3077c (Add Option K: Procedural Mesh Generation)
 
+
+## Option M: Text Rendering Improvements
+- [x] **Text Rendering Improvements** (`engine/rendering/TextRendering.h`, `tests/text_rendering_test.cpp`)
+  - KerningPair / TextShaper — glyph kerning, ligature substitution, script shaping
+  - TextJustifier — line breaking and justification
+  - TextFontAtlas — dynamic font atlas with LRU eviction
+  - TextRichText / TextRichLayout — markup-based rich text with styling
+  - 92 assertions, passing

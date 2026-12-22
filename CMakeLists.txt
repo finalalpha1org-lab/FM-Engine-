@@ -1341,3 +1341,8 @@ target_compile_options(procedural_mesh_test PRIVATE -fsanitize=address,undefined
 target_link_options(procedural_mesh_test PRIVATE -fsanitize=address,undefined)
 >>>>>>> 1b3077c (Add Option K: Procedural Mesh Generation)
 
+
+# Option M: Text Rendering Improvements
+add_executable(text_rendering_test tests/text_rendering_test.cpp)
+target_include_directories(text_rendering_test PRIVATE . engine engine/core engine/ecs engine/ui engine/ai engine/rendering engine/physics engine/platform engine/navigation engine/audio engine/gameplay)
+target_compile_options(text_rendering_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -g)
