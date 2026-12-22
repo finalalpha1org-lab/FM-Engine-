@@ -1384,8 +1384,8 @@ add_executable(procedural_world_test tests/procedural_world_test.cpp)
 target_include_directories(procedural_world_test PRIVATE . engine engine/core engine/ecs engine/ui engine/ai engine/rendering engine/math engine/physics engine/platform engine/navigation engine/audio engine/gameplay engine/animation)
 target_compile_options(procedural_world_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -g)
 
-
 # Option X: GPU-Driven Rendering & Indirect Draw
 add_executable(gpu_driven_renderer_test tests/gpu_driven_renderer_test.cpp)
 target_include_directories(gpu_driven_renderer_test PRIVATE . engine engine/core engine/ecs engine/ui engine/ai engine/rendering engine/math engine/physics engine/platform engine/navigation engine/audio engine/gameplay engine/animation)
 target_compile_options(gpu_driven_renderer_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -g)
+
