@@ -818,7 +818,6 @@
   - ProceduralTextureFactory — preset-based texture creation (rock, sand, grass, snow, water, lava)
   - 80 assertions, passing
 
-
 ## Option P: SDF Text Rendering
 - [x] **SDF Text Rendering** (`engine/rendering/SDFText.h`, `tests/sdf_text_test.cpp`)
   - SDFFontConfig / SDFGlyph / SDFFont — signed distance field glyph representation
@@ -827,3 +826,4 @@
   - SDFTextRenderer — renders SDF text with smoothstep alpha test for crisp scalable text
   - SDFTextAtlas — packs SDF glyphs into a shared texture atlas
   - 74 assertions, passing
+

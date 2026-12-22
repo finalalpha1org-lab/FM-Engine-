@@ -1344,8 +1344,8 @@ add_executable(procedural_texture_test tests/procedural_texture_test.cpp)
 target_include_directories(procedural_texture_test PRIVATE . engine engine/core engine/ecs engine/ui engine/ai engine/rendering engine/physics engine/platform engine/navigation engine/audio engine/gameplay)
 target_compile_options(procedural_texture_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -g)
 
-
 # Option P: SDF Text Rendering
 add_executable(sdf_text_test tests/sdf_text_test.cpp)
 target_include_directories(sdf_text_test PRIVATE . engine engine/core engine/ecs engine/ui engine/ai engine/rendering engine/physics engine/platform engine/navigation engine/audio engine/gameplay)
 target_compile_options(sdf_text_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -g)
+
