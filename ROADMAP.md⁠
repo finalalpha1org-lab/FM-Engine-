@@ -909,7 +909,7 @@
 
 ## Option Y: NavMeshAgent & Steering Behavior System
 
-- SteeringBehavior — base class for all steering behaviors with weighted blending
+- SteeringBehavior base class for all steering behaviors with weighted blending
 - SeekBehavior — move toward a target at full speed
 - FleeBehavior — move away from a threat within panic distance
 - ArriveBehavior — move toward target with smooth deceleration (slowing/stop radius)
@@ -917,8 +917,8 @@
 - EvasionBehavior — flee from a moving threat with predictive evasion
 - WanderBehavior — random movement with steering bias (circle projection + angle jitter)
 - PathFollowingBehavior — follow a series of waypoints with advance thresholds
-- Group behaviors: Separation (steer away from neighbors), Alignment (match neighbor heading), Cohesion (steer toward neighbor centroid)
+- Group behaviors: Separation, Alignment, Cohesion (boids)
 - NavMeshAgent — full agent: position, velocity, path following, target, avoidance, repath
-- SteeringManager — manages multiple agents, computes group behaviors, agent-agent avoidance, stats
+- SteeringManager — manages multiple agents, group behaviors, agent-agent avoidance, stats
 - Integrates with existing NavMesh/NavPathfinder for automatic path computation
 - 68 assertions, passing
