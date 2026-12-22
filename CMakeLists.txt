@@ -1399,3 +1399,8 @@ target_compile_options(navmesh_agent_test PRIVATE -fsanitize=address,undefined -
 add_executable(hiz_occlusion_test tests/hiz_occlusion_test.cpp)
 target_include_directories(hiz_occlusion_test PRIVATE . engine engine/core engine/ecs engine/ui engine/ai engine/rendering engine/math engine/physics engine/platform engine/navigation engine/audio engine/gameplay engine/animation)
 target_compile_options(hiz_occlusion_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -g)
+
+# Option AA: Optimized Cloth Simulation System
+add_executable(cloth_simulation_test tests/cloth_simulation_test.cpp)
+target_include_directories(cloth_simulation_test PRIVATE . engine engine/core engine/ecs engine/ui engine/ai engine/rendering engine/math engine/physics engine/platform engine/navigation engine/audio engine/gameplay engine/animation)
+target_compile_options(cloth_simulation_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -g)
