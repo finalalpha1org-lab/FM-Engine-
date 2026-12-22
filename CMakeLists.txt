@@ -1317,3 +1317,14 @@ target_link_libraries(compute_particle_test PRIVATE FMEngineCore)
 target_compile_options(compute_particle_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(compute_particle_test PRIVATE -fsanitize=address,undefined)
 
+=======
+
+# ============================================================================
+# Option F: UI Data Binding & Localization — Test
+# ============================================================================
+
+add_executable(ui_data_binding_test tests/ui_data_binding_test.cpp)
+target_link_libraries(ui_data_binding_test PRIVATE FMEngineCore)
+target_compile_options(ui_data_binding_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(ui_data_binding_test PRIVATE -fsanitize=address,undefined)
+>>>>>>> f859f09 (Add Option F: UI Data Binding & Localization)
