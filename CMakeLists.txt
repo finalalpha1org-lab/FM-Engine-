@@ -1404,3 +1404,9 @@ target_compile_options(hiz_occlusion_test PRIVATE -fsanitize=address,undefined -
 add_executable(cloth_simulation_test tests/cloth_simulation_test.cpp)
 target_include_directories(cloth_simulation_test PRIVATE . engine engine/core engine/ecs engine/ui engine/ai engine/rendering engine/math engine/physics engine/platform engine/navigation engine/audio engine/gameplay engine/animation)
 target_compile_options(cloth_simulation_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -g)
+
+# Option AB: GPU Fluid Simulation System (SPH)
+target_compile_options(fluid_simulation_test PRIVATE -Wno-unused-variable)
+add_executable(fluid_simulation_test tests/fluid_simulation_test.cpp)
+target_include_directories(fluid_simulation_test PRIVATE engine engine/core engine/rendering engine/math engine/physics)
+add_test(NAME fluid_simulation_test COMMAND fluid_simulation_test)

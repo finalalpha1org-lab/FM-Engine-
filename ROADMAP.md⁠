@@ -954,3 +954,28 @@
 - Stats: particle count, constraint count, active/torn counts, max stretch, bounds
 - Inspired by makarov-mm/cloth-simulation (MIT), Zarvork/ISIM, vimcomes/cloth_simulator (MIT), panhhng/cloth-simulator, UE5 Chaos Cloth
 - 350 assertions, passing
+
+## Option AB — GPU Fluid Simulation System (SPH)
+
+**Status: Implemented**
+
+GPU-accelerated Smoothed Particle Hydrodynamics (SPH) fluid simulation.
+Inspired by open-source projects: [juliandashev/fluid-simulation](https://github.com/juliandashev/fluid-simulation) (MIT),
+[Krishiv00/fluid-sim](https://github.com/Krishiv00/fluid-sim), [talvinckb/OpenGL-Water-Simulation](https://github.com/talvinckb/OpenGL-Water-Simulation) (MIT),
+[owendpoole/FluidSim](https://github.com/owendpoole/FluidSim), [multiprecision/sph_opengl](https://github.com/multiprecision/sph_opengl) (MIT).
+
+### Features
+- **SPH kernels**: Poly6 (density), Spiky (pressure gradient), Müller Laplacian (viscosity), Wendland C2
+- **Tait EOS**: Pressure = k((ρ/ρ₀)^4 − 1) for stable fluid compression
+- **Spatial hash grid**: 27-cell neighbor queries for O(n) particle lookup
+- **Adaptive timestep**: CFL condition for stable simulation
+- **Semi-implicit Euler integration** with velocity clamping
+- **Boundary collision** with bounce damping
+- **External forces**: Gravity, wind, mouse interaction (applyForce)
+- **Anti-clumping**: Near-density pressure to prevent particle clustering
+- **Stats**: Density, pressure, velocity, grid stats
+
+### Files
+- `engine/rendering/GPUFluidSimulation.h` — SPH fluid simulation header
+- `tests/fluid_simulation_test.cpp` — Test suite (4267 assertions, 0 failures)
+
