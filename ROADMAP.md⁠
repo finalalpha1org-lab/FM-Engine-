@@ -885,7 +885,6 @@
   - IK2DChain — CCD (Cyclic Coordinate Descent) 2D inverse kinematics for bone chains
   - 124 assertions, passing
 
-
 ## Option W: Procedural World & Level Generation
 - [x] **Procedural World & Level Generation** (`engine/gameplay/ProceduralWorld.h`, `tests/procedural_world_test.cpp`)
   - SeededRNG — deterministic pseudo-random number generator (xorshift32)
@@ -895,3 +894,4 @@
   - WorldGenerator — high-level orchestrator for dungeons, WFC layouts, and biome worlds
   - Connectivity analysis (BFS flood fill) and generation statistics
   - 415 assertions, passing
+
