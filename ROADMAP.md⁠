@@ -790,3 +790,15 @@
 - **Tests**: tests/compute_particle_test.cpp — 22 test functions, 71 assertions, all passing with ASan/UBSan.
 - **CMake**: compute_particle_test target added.
 
+=======
+
+### [x] Option F: UI Data Binding & Localization (Complete)
+- **Goal**: Reactive, MVVM-style UI data binding and automatic localization integration.
+- **Key Components**: UIDataContext (MVVM-style typed data store with change notification, parent/child context chaining, batch mode), UIDataBinding (binds widget properties to context keys: Text/Visible/Enabled/Position/Size/Color/Custom, with conversion functions and callbacks), UIBindingTarget (widget + property pair), UILocalization (auto-translate widget text via LocalizationManager, pluralization, locale override, custom text callbacks), UIBindingManager (manages contexts, bindings, localizations for a canvas; batch updates; refresh all localizations on locale change).
+- **Open Source**: Port from Unity MVVM/uGUI Data Binding, Unreal UMG Data Binding, XAML/WPF Data Binding, Unity Localization package (MIT licensed).
+- **File**: engine/ui/UIDataBinding.h
+- **Description**: In-engine UI data binding and localization system. UIDataContext acts as the single source of truth for UI data, with typed key-value storage, change notification via subscribers, and parent/child context chaining for scoped data access. UIDataBinding subscribes to context key changes and automatically updates the target widget's property (text, visibility, enabled state, position, size, color, or custom). UILocalization integrates with the existing LocalizationManager to auto-translate widget text — when the active locale changes, all bound widgets update. UIBindingManager provides batch update mode for bulk operations. Builds on existing UICanvas and Localization systems. No existing engine systems modified.
+- **Tests**: tests/ui_data_binding_test.cpp — 20 test functions, 68 assertions, all passing with ASan/UBSan.
+- **CMake**: ui_data_binding_test target added.
+>>>>>>> f859f09 (Add Option F: UI Data Binding & Localization)
+
