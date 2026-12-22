@@ -835,3 +835,12 @@
   - AudioVoiceManager — high-level manager with categories, budgets, and statistics
   - 82 assertions, passing
 
+
+## Option R: 3D Camera Shake & Impulse System
+- [x] **3D Camera Shake & Impulse System** (`engine/rendering/CameraShake.h`, `tests/camera_shake_test.cpp`)
+  - ShakeConfig / ShakeImpulse / ShakePattern — shake configuration and impulse types
+  - CameraShake — manages active shake effects with amplitude decay and pattern-based offsets
+  - CameraShakeManager — manages multiple shake sources with priority and statistics
+  - CameraSmoothing — smooth camera following with damping and slerp-based rotation
+  - ShakePattern — Random, Vertical, Horizontal, Rotational, Radial, WorldUp
+  - 75 assertions, passing
