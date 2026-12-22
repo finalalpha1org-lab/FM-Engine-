@@ -935,3 +935,22 @@
 - TwoPassHiZCuller — Nanite-style two-pass: pass 1 draws last-frame visible + builds Hi-Z; pass 2 tests remaining objects
 - Inspired by Unreal UE5 Nanite (Karis et al., SIGGRAPH 2021), Frostbite, Doom Eternal
 - 89 assertions, passing
+
+## Option AA: Optimized Cloth Simulation System
+
+- ClothParticle — Verlet particle with position, prevPosition, acceleration, invMass, windForce
+- ClothConstraint — distance constraint with Structural/Shear/Bend types, compliance, active flag
+- ClothConfig — full configuration: grid, gravity, substeps, iterations, damping, wind, stiffness, tearing, collision
+- ClothSimulator — Verlet integration with PBD distance constraint solver + relaxation
+- Structural constraints (neighbors): prevent stretching
+- Shear constraints (diagonals): prevent shearing collapse
+- Bend constraints (skip-one): resist folding
+- Wind: direct force mode and aerodynamic pressure mode (normal-based)
+- Self-collision: spatial hash grid broadphase, O(n) pair detection, neighbor exclusion
+- Obstacle collision: floor (with friction) and sphere (with Coulomb friction)
+- Pinning: individual particles, corner pinning, edge pinning
+- Tearing: constraints break when stretched past threshold
+- Triangle mesh generation for rendering
+- Stats: particle count, constraint count, active/torn counts, max stretch, bounds
+- Inspired by makarov-mm/cloth-simulation (MIT), Zarvork/ISIM, vimcomes/cloth_simulator (MIT), panhhng/cloth-simulator, UE5 Chaos Cloth
+- 350 assertions, passing
