@@ -885,3 +885,13 @@
   - IK2DChain — CCD (Cyclic Coordinate Descent) 2D inverse kinematics for bone chains
   - 124 assertions, passing
 
+
+## Option W: Procedural World & Level Generation
+- [x] **Procedural World & Level Generation** (`engine/gameplay/ProceduralWorld.h`, `tests/procedural_world_test.cpp`)
+  - SeededRNG — deterministic pseudo-random number generator (xorshift32)
+  - TileGrid — 2D grid of tiles with bounds checking, floor/wall queries, and search
+  - BSPGenerator — Binary Space Partitioning dungeon generator with rooms and corridors
+  - WFCGenerator — Wave Function Collapse tile generator with adjacency rules and constraint propagation
+  - WorldGenerator — high-level orchestrator for dungeons, WFC layouts, and biome worlds
+  - Connectivity analysis (BFS flood fill) and generation statistics
+  - 415 assertions, passing

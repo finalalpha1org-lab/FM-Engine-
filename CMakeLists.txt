@@ -1379,3 +1379,8 @@ add_executable(skeleton2d_test tests/skeleton2d_test.cpp)
 target_include_directories(skeleton2d_test PRIVATE . engine engine/core engine/ecs engine/ui engine/ai engine/rendering engine/math engine/physics engine/platform engine/navigation engine/audio engine/gameplay engine/animation)
 target_compile_options(skeleton2d_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -g)
 
+
+# Option W: Procedural World & Level Generation
+add_executable(procedural_world_test tests/procedural_world_test.cpp)
+target_include_directories(procedural_world_test PRIVATE . engine engine/core engine/ecs engine/ui engine/ai engine/rendering engine/math engine/physics engine/platform engine/navigation engine/audio engine/gameplay engine/animation)
+target_compile_options(procedural_world_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -g)
