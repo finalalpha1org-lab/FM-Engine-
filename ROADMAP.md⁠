@@ -811,3 +811,10 @@
   - TextFontAtlas — dynamic font atlas with LRU eviction
   - TextRichText / TextRichLayout — markup-based rich text with styling
   - 92 assertions, passing
+
+## Option O: Procedural Texture Generation
+- [x] **Procedural Texture Generation** (`engine/rendering/ProceduralTexture.h`, `tests/procedural_texture_test.cpp`)
+  - TextureGenerator — heightmap (fbm noise), normal map (Sobel), roughness, albedo (palette gradient), AO (slope-based), curvature (Laplacian), mask
+  - ProceduralTexture — generates a consistent set of related textures from a common heightmap
+  - ProceduralTextureFactory — preset-based texture creation (rock, sand, grass, snow, water, lava)
+  - 80 assertions, passing
