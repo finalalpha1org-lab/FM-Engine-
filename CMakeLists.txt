@@ -1359,3 +1359,8 @@ add_executable(camera_shake_test tests/camera_shake_test.cpp)
 target_include_directories(camera_shake_test PRIVATE . engine engine/core engine/ecs engine/ui engine/ai engine/rendering engine/physics engine/platform engine/navigation engine/audio engine/gameplay)
 target_compile_options(camera_shake_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -g)
 
+
+# Option S: Catmull-Rom Spline System
+add_executable(catmull_rom_test tests/catmull_rom_test.cpp)
+target_include_directories(catmull_rom_test PRIVATE . engine engine/core engine/ecs engine/ui engine/ai engine/rendering engine/math engine/physics engine/platform engine/navigation engine/audio engine/gameplay)
+target_compile_options(catmull_rom_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -g)
