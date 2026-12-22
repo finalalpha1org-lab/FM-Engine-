@@ -1084,7 +1084,6 @@ target_link_libraries(retargeting_test PRIVATE FMEngineCore)
 target_compile_options(retargeting_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(retargeting_test PRIVATE -fsanitize=address,undefined)
 
-
 add_executable(anim_compression_test tests/anim_compression_test.cpp
                engine/animation/AnimationClip.cpp)
 target_link_libraries(anim_compression_test PRIVATE FMEngineCore)
@@ -1317,8 +1316,6 @@ target_link_libraries(compute_particle_test PRIVATE FMEngineCore)
 target_compile_options(compute_particle_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(compute_particle_test PRIVATE -fsanitize=address,undefined)
 
-=======
-
 # ============================================================================
 # Option F: UI Data Binding & Localization — Test
 # ============================================================================
@@ -1327,9 +1324,6 @@ add_executable(ui_data_binding_test tests/ui_data_binding_test.cpp)
 target_link_libraries(ui_data_binding_test PRIVATE FMEngineCore)
 target_compile_options(ui_data_binding_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(ui_data_binding_test PRIVATE -fsanitize=address,undefined)
->>>>>>> f859f09 (Add Option F: UI Data Binding & Localization)
-
-=======
 
 # ============================================================================
 # Option K: Procedural Mesh Generation — Test
@@ -1339,5 +1333,9 @@ add_executable(procedural_mesh_test tests/procedural_mesh_test.cpp)
 target_link_libraries(procedural_mesh_test PRIVATE FMEngineCore)
 target_compile_options(procedural_mesh_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(procedural_mesh_test PRIVATE -fsanitize=address,undefined)
->>>>>>> 1b3077c (Add Option K: Procedural Mesh Generation)
 
+
+# Option M: Text Rendering Improvements
+add_executable(text_rendering_test tests/text_rendering_test.cpp)
+target_include_directories(text_rendering_test PRIVATE . engine engine/core engine/ecs engine/ui engine/ai engine/rendering engine/physics engine/platform engine/navigation engine/audio engine/gameplay)
+target_compile_options(text_rendering_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -g)

@@ -103,7 +103,6 @@
 
   - [x] **24b:** Reflection system — type reflection for editor property editing & serialization
 
-
 ## Phase 7: Asset & Content Pipeline (Steps 25–26)
 - [x] **Step 25a:** FM Studio Phase 3 — Runtime Debugging Tools
 - [x] **Step 25b:** FM Studio Phase 3 — Live Physics/Memory/Audio Debugging
@@ -466,8 +465,6 @@
 - **Clamp:** maxBounces clamped to [0,8], maxDistance to [0,100000], channels to [0,1]
 - **Tests:** 198 assertions covering config, clamp, ray, AABB, sphere, triangle, BVH, shading, traceRay (primary/no-hit/reflection/disabled/naive-vs-BVH/empty), applyToBuffer, accessors, full pipeline, determinism
 
-
-
 ### [x] Step 29y: Advanced AI System
 
 **Goal**: Implement a comprehensive advanced AI system covering utility-based action selection, goal-oriented action planning (GOAP), perception (vision + hearing), and navigation-mesh AI agents with behavior state machines.
@@ -762,8 +759,6 @@
 - **Tests**: tests/bvh_raytracing_gpu_test.cpp — 28 test functions, 80 assertions, all passing with ASan/UBSan.
 - **CMake**: bvh_raytracing_gpu_test target added.
 
-
-
 ### [x] Option E: Utility AI & Perception System (Complete)
 - **Goal**: Production-grade utility-based AI with multi-sensor perception, event-driven sense system, and shared blackboard.
 - **Key Components**: AIBlackboard (typed shared data store: float/int/bool/string/Vec3/Vec4 with merge), AISensor (pluggable sensor abstraction), SightSensor (vision cone + range + occlusion-aware raycast), HearingSensor (distance-attenuated omnidirectional sound detection), SmellSensor (convective + radial scent plume with wind direction), AISenseConfig (per-agent perception tuning), AISenseEvent (fused percept event), AISenseSystem (event-driven perception manager with subscriber callbacks, percept fade/memory, confidence threshold), UtilityActionDescriptor (scoreable action with priority/cost/cooldown), UtilityAIAgent (utility-based decision maker with global scaling, cooldown management, tie-breaking).
@@ -790,8 +785,6 @@
 - **Tests**: tests/compute_particle_test.cpp — 22 test functions, 71 assertions, all passing with ASan/UBSan.
 - **CMake**: compute_particle_test target added.
 
-=======
-
 ### [x] Option F: UI Data Binding & Localization (Complete)
 - **Goal**: Reactive, MVVM-style UI data binding and automatic localization integration.
 - **Key Components**: UIDataContext (MVVM-style typed data store with change notification, parent/child context chaining, batch mode), UIDataBinding (binds widget properties to context keys: Text/Visible/Enabled/Position/Size/Color/Custom, with conversion functions and callbacks), UIBindingTarget (widget + property pair), UILocalization (auto-translate widget text via LocalizationManager, pluralization, locale override, custom text callbacks), UIBindingManager (manages contexts, bindings, localizations for a canvas; batch updates; refresh all localizations on locale change).
@@ -800,9 +793,6 @@
 - **Description**: In-engine UI data binding and localization system. UIDataContext acts as the single source of truth for UI data, with typed key-value storage, change notification via subscribers, and parent/child context chaining for scoped data access. UIDataBinding subscribes to context key changes and automatically updates the target widget's property (text, visibility, enabled state, position, size, color, or custom). UILocalization integrates with the existing LocalizationManager to auto-translate widget text — when the active locale changes, all bound widgets update. UIBindingManager provides batch update mode for bulk operations. Builds on existing UICanvas and Localization systems. No existing engine systems modified.
 - **Tests**: tests/ui_data_binding_test.cpp — 20 test functions, 68 assertions, all passing with ASan/UBSan.
 - **CMake**: ui_data_binding_test target added.
->>>>>>> f859f09 (Add Option F: UI Data Binding & Localization)
-
-=======
 
 ### [x] Option K: Procedural Mesh Generation (Complete)
 - **Goal**: Runtime procedural mesh generation — extrusion, triangulation, noise displacement, and automatic LOD.
@@ -812,5 +802,12 @@
 - **Description**: In-engine procedural mesh generation system. ValueNoise provides deterministic 1D/2D/3D value noise with FBM (fractal Brownian motion) for natural-looking displacement. ProceduralMesh generates meshes at runtime: grid meshes with optional displacement, primitive meshes (box, sphere, cylinder, torus), 2D polygon extrusion into 3D solids with caps and side walls, and terrain meshes from custom height functions or noise. Triangulation uses ear clipping for robust 2D polygon decomposition. LODGenerator creates multiple simplified LOD levels from a source mesh using the existing MeshSimplifier, with distance-based level selection. Builds on existing Mesh struct and MeshSimplifier. No existing engine systems modified.
 - **Tests**: tests/procedural_mesh_test.cpp — 22 test functions, 77 assertions, all passing with ASan/UBSan.
 - **CMake**: procedural_mesh_test target added.
->>>>>>> 1b3077c (Add Option K: Procedural Mesh Generation)
 
+
+## Option M: Text Rendering Improvements
+- [x] **Text Rendering Improvements** (`engine/rendering/TextRendering.h`, `tests/text_rendering_test.cpp`)
+  - KerningPair / TextShaper — glyph kerning, ligature substitution, script shaping
+  - TextJustifier — line breaking and justification
+  - TextFontAtlas — dynamic font atlas with LRU eviction
+  - TextRichText / TextRichLayout — markup-based rich text with styling
+  - 92 assertions, passing
