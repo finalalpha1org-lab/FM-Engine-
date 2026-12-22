@@ -906,3 +906,19 @@
   - DrawStats — pipeline statistics (visible, culled, draw calls, state transitions)
   - 103 assertions, passing
 
+
+## Option Y: NavMeshAgent & Steering Behavior System
+
+- SteeringBehavior — base class for all steering behaviors with weighted blending
+- SeekBehavior — move toward a target at full speed
+- FleeBehavior — move away from a threat within panic distance
+- ArriveBehavior — move toward target with smooth deceleration (slowing/stop radius)
+- PursuitBehavior — chase a moving target by predicting its future position
+- EvasionBehavior — flee from a moving threat with predictive evasion
+- WanderBehavior — random movement with steering bias (circle projection + angle jitter)
+- PathFollowingBehavior — follow a series of waypoints with advance thresholds
+- Group behaviors: Separation (steer away from neighbors), Alignment (match neighbor heading), Cohesion (steer toward neighbor centroid)
+- NavMeshAgent — full agent: position, velocity, path following, target, avoidance, repath
+- SteeringManager — manages multiple agents, computes group behaviors, agent-agent avoidance, stats
+- Integrates with existing NavMesh/NavPathfinder for automatic path computation
+- 68 assertions, passing
