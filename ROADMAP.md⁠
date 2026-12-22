@@ -922,3 +922,16 @@
 - SteeringManager — manages multiple agents, group behaviors, agent-agent avoidance, stats
 - Integrates with existing NavMesh/NavPathfinder for automatic path computation
 - 68 assertions, passing
+
+## Option Z: GPU Hi-Z Occlusion Culling
+
+- HiZDepthBuffer — depth buffer with hierarchical Z (Hi-Z) mip chain using max operator
+- buildHiZ() — constructs mip chain: each level halves dimensions, stores max NDC z of 2x2 blocks
+- sampleMaxDepth() — reads max depth at a mip level and texel coordinates
+- sampleMaxRect() — samples max depth over a rectangle at a mip level
+- selectMipLevel() — picks mip level for a screen-space AABB (ceil(log2(max(boxW, boxH))))
+- HiZCullingResult — detailed occlusion test result (occluded, mip, depths, screen rect)
+- HiZOcclusionCuller — full culler: projects AABB, selects mip, tests 4 corners, produces visibility list
+- TwoPassHiZCuller — Nanite-style two-pass: pass 1 draws last-frame visible + builds Hi-Z; pass 2 tests remaining objects
+- Inspired by Unreal UE5 Nanite (Karis et al., SIGGRAPH 2021), Frostbite, Doom Eternal
+- 89 assertions, passing
