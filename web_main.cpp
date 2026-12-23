@@ -145,8 +145,11 @@ EMSCRIPTEN_KEEPALIVE
 const char* fm_engine_get_engine_version(char* buf, int len) {
     const char* ver = "FM Engine 0.1.0 (Wasm Bridge)";
     if (buf && len > 0) {
-        std::strncpy(buf, ver, static_cast<std::size_t>(len) - 1);
-        buf[len - 1] = '\0';
+        int i = 0;
+        for (; i < len - 1 && ver[i] != '\0'; ++i) {
+            buf[i] = ver[i];
+        }
+        buf[i] = '\0';
     }
     return ver;
 }

@@ -35,6 +35,7 @@ emcc \
     -I "$REPO_ROOT/engine/core" \
     -std=c++17 \
     -O0 \
+    -s USE_LIBCXX=1 \
     -s MODULARIZE=1 \
     -s EXPORT_NAME=FMEngine \
     -s EXPORTED_FUNCTIONS='["_fm_engine_init","_fm_engine_update","_fm_engine_set_rotation","_fm_engine_set_zoom","_fm_engine_get_model_matrix","_fm_engine_get_view_matrix","_fm_engine_get_proj_matrix","_fm_engine_get_stats","_fm_engine_set_fps","_fm_engine_get_engine_version"]' \
