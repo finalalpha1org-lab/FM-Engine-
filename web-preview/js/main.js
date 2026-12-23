@@ -1,22 +1,27 @@
 /**
- * FM Engine — Full Engine Web App Entry Point
- * Landscape-oriented web app running the full FM Engine C++ core
+ * FM Engine — Editor Shell Entry Point
+ * Landscape-oriented editor running the full FM Engine C++ core
  * (ECS, Scene, Physics, EngineLoop) compiled to WebAssembly.
  *
- * Loads the Wasm module (fm_engine.wasm) and calls into the C++ engine
+ * Loads the Wasm module (fm_engine.js) and calls into the C++ engine
  * each frame: physics simulation, entity transform sync, matrix math.
- * The JS side renders all entities with WebGL2.
+ * The JS side renders all entities with WebGL.
  *
- * Falls back to JS-only simulation when the Wasm module is not built.
+ * If the Wasm module is not built, the editor still loads the shell but
+ * shows a "Wasm not built/connected" status instead of running a fake
+ * JS simulation.
  */
 
 import { EngineRenderer } from './renderer.js';
 
 // ==========================================================================
-// Logging
+// Logging (to bottom dock console)
 // ==========================================================================
 
 const logEl = document.getElementById('log');
+const logCountEl = document.getElementById('log-count');
+let logCount = 0;
+
 function log(msg, type = 'info') {
     const entry = document.createElement('div');
     entry.className = `log-entry ${type}`;
@@ -24,10 +29,18 @@ function log(msg, type = 'info') {
     entry.textContent = `[${ts}] ${msg}`;
     logEl.appendChild(entry);
     logEl.scrollTop = logEl.scrollHeight;
-    while (logEl.children.length > 200) logEl.removeChild(logEl.firstChild);
+    logCount++;
+    logCountEl.textContent = logCount;
+    while (logEl.children.length > 500) logEl.removeChild(logEl.firstChild);
 }
 
-// Surface script-load and runtime errors in the console panel.
+function clearLog() {
+    logEl.innerHTML = '';
+    logCount = 0;
+    logCountEl.textContent = '0';
+}
+
+// Surface script-load and runtime errors in the console.
 window.addEventListener('error', (e) => {
     if (e.target && e.target.tagName === 'SCRIPT') {
         log('Script failed to load: ' + (e.target.src || 'inline') + ' (' + (e.message || 'error') + ')', 'error');
@@ -44,13 +57,20 @@ window.addEventListener('unhandledrejection', (e) => {
 // ==========================================================================
 
 const canvas = document.getElementById('canvas');
-const statusEl = document.getElementById('status');
+const statusEl = document.getElementById('status-text');
+const statusBadge = document.getElementById('status-badge');
 const viewportStatusEl = document.getElementById('viewport-status');
+const viewportInfoEl = document.getElementById('viewport-info');
 
 function setViewportStatus(msg, cls = '') {
     if (!viewportStatusEl) return;
     viewportStatusEl.textContent = msg;
     viewportStatusEl.className = cls;
+}
+
+function setStatus(msg, cls = '') {
+    statusEl.textContent = msg;
+    statusBadge.className = 'status-badge' + (cls ? ' ' + cls : '');
 }
 
 let gl = null;
@@ -65,30 +85,39 @@ if (!gl) {
     } catch (e) { /* fall through */ }
 }
 if (!gl) {
-    statusEl.textContent = 'ERROR: No WebGL';
+    setStatus('No WebGL', 'error');
     canvas.style.display = 'none';
+    setViewportStatus('No WebGL context available in this browser', 'error');
     log('No WebGL context could be created.', 'error');
 } else {
-    statusEl.textContent = gl instanceof WebGL2RenderingContext ? 'WebGL2' : 'WebGL1';
-    document.getElementById('renderer-info').textContent =
-        gl instanceof WebGL2RenderingContext ? 'WebGL2' : 'WebGL1';
-    log(`WebGL context acquired (${gl instanceof WebGL2RenderingContext ? 'WebGL2' : 'WebGL1'}).`, 'success');
+    const glVer = gl instanceof WebGL2RenderingContext ? 'WebGL2' : 'WebGL1';
+    viewportInfoEl.textContent = glVer;
+    log(`WebGL context acquired (${glVer}).`, 'success');
 }
+
+// ==========================================================================
+// Editor UI State
+// ==========================================================================
+
+const state = {
+    viewMode: '3d',       // '3d' or '2d'
+    tool: 'select',       // 'select' or 'move'
+    gridVisible: true,
+    gizmoVisible: true,
+    axisVisible: true,
+    selectedEntity: null, // index of selected entity
+    entityNames: [],      // display names for hierarchy
+    useWasm: false,
+};
 
 // ==========================================================================
 // Wasm Bridge
 // ==========================================================================
 
 let engine = null;
-let useWasm = false;
 
 async function loadWasm() {
     try {
-        // Load the Wasm glue (fm_engine.js) as a classic script dynamically
-        // so we can detect load failures. With -s MODULARIZE=1
-        // -s EXPORT_NAME=FMEngine -s SINGLE_FILE=1 it exposes a factory on
-        // window.FMEngine; calling it compiles the embedded Wasm and
-        // resolves to the module instance.
         if (typeof FMEngine === 'undefined' || typeof FMEngine !== 'function') {
             const wasmUrl = new URL('../wasm/fm_engine.js', import.meta.url).href;
             await new Promise((resolve, reject) => {
@@ -101,7 +130,6 @@ async function loadWasm() {
             });
         }
         if (typeof FMEngine !== 'function') {
-            // Diagnostic: report what Emscripten actually exposed on window.
             const names = ['FMEngine', 'Module', 'fm_engine', '_fm_engine_init', 'wasmMemory'];
             const found = names
                 .filter((n) => typeof window[n] !== 'undefined')
@@ -134,20 +162,171 @@ async function loadWasm() {
         if (engine.init) {
             engine.init();
             log('Full FM Engine initialized — C++ core (ECS + Physics) loaded in Wasm.', 'success');
-            useWasm = true;
-            statusEl.textContent = (gl instanceof WebGL2RenderingContext ? 'WebGL2' : 'WebGL1') + ' · Wasm';
-            setViewportStatus('', 'hidden');  // hide overlay, 3D is rendering
+            state.useWasm = true;
+            const glVer = gl instanceof WebGL2RenderingContext ? 'WebGL2' : 'WebGL1';
+            setStatus(glVer + ' · Wasm', '');
+            setViewportStatus('', 'hidden');
 
             const count = engine.getEntityCount ? engine.getEntityCount() : 0;
-            document.getElementById('object-count').textContent = count;
-            document.getElementById('scene-name').textContent = 'Physics Demo Scene';
+            populateHierarchy(count);
+            selectEntity(0);
         }
     } catch (e) {
-        log('Wasm module not built or failed to load: ' + e.message + '. Falling back to JS simulation.', 'warn');
+        log('Wasm module not built or failed to load: ' + e.message, 'error');
         engine = null;
-        useWasm = false;
-        setViewportStatus('JS fallback mode — run build-wasm.sh for the full C++ engine', 'warn');
+        state.useWasm = false;
+        setStatus('Wasm not connected', 'warn');
+        setViewportStatus('Wasm not built/connected — C++ engine not loaded', 'warn');
+        populateHierarchy(0);
     }
+}
+
+// ==========================================================================
+// Hierarchy Tree
+// ==========================================================================
+
+function populateHierarchy(count) {
+    const tree = document.getElementById('hierarchy-tree');
+    tree.innerHTML = '';
+    state.entityNames = [];
+
+    // Ground entity (index 0 in the scene)
+    const ground = document.createElement('div');
+    ground.className = 'hierarchy-item' + (state.selectedEntity === 0 ? ' selected' : '');
+    ground.innerHTML = '<span class="icon">🌍</span> Ground';
+    ground.onclick = () => selectEntity(0);
+    tree.appendChild(ground);
+    state.entityNames.push('Ground');
+
+    // Dynamic boxes
+    for (let i = 0; i < count; i++) {
+        const box = document.createElement('div');
+        const idx = i + 1;
+        box.className = 'hierarchy-item' + (state.selectedEntity === idx ? ' selected' : '');
+        box.innerHTML = `<span class="icon">📦</span> Box_${i + 1}`;
+        box.onclick = () => selectEntity(idx);
+        tree.appendChild(box);
+        state.entityNames.push('Box_' + (i + 1));
+    }
+}
+
+// ==========================================================================
+// Inspector
+// ==========================================================================
+
+function selectEntity(index) {
+    state.selectedEntity = index;
+
+    // Update hierarchy selection highlight
+    document.querySelectorAll('.hierarchy-item').forEach((el, i) => {
+        el.classList.toggle('selected', i === index);
+    });
+
+    // Build inspector content
+    const body = document.getElementById('inspector-body');
+    body.innerHTML = '';
+
+    if (index < 0 || index >= state.entityNames.length) {
+        body.innerHTML = '<div class="inspector-empty">No entity selected</div>';
+        return;
+    }
+
+    const name = state.entityNames[index];
+
+    // Transform group
+    const transformGroup = document.createElement('div');
+    transformGroup.className = 'insp-field-group';
+    transformGroup.innerHTML = `<div class="insp-field-group-title">Transform</div>`;
+
+    // Position (read-only display from Wasm or static)
+    let posX = 0, posY = 0, posZ = 0;
+    let rotX = 0, rotY = 0, rotZ = 0;
+    let sclX = 1, sclY = 1, sclZ = 1;
+
+    if (state.useWasm && engine && engine.getEntityMatrix) {
+        const m = new Float32Array(16);
+        engine.getEntityMatrix(Math.max(0, index - 1), m); // entity index in engine is 0-based; ground is 0
+        // Extract translation from column 3
+        posX = m[12]; posY = m[13]; posZ = m[14];
+    } else if (index === 0) {
+        posX = 0; posY = -0.1; posZ = 0;
+    } else {
+        posX = (index - 1 - 2) * 2.0; posY = 3.0 + (index - 1) * 1.5; posZ = 0;
+    }
+
+    const posRow = document.createElement('div');
+    posRow.className = 'insp-row';
+    posRow.innerHTML = `
+        <span class="insp-label">Pos</span>
+        <div class="insp-vec3">
+            <div class="insp-value">${posX.toFixed(2)}</div>
+            <div class="insp-value">${posY.toFixed(2)}</div>
+            <div class="insp-value">${posZ.toFixed(2)}</div>
+        </div>`;
+    transformGroup.appendChild(posRow);
+
+    const rotRow = document.createElement('div');
+    rotRow.className = 'insp-row';
+    rotRow.innerHTML = `
+        <span class="insp-label">Rot</span>
+        <div class="insp-vec3">
+            <div class="insp-value">${rotX.toFixed(2)}</div>
+            <div class="insp-value">${rotY.toFixed(2)}</div>
+            <div class="insp-value">${rotZ.toFixed(2)}</div>
+        </div>`;
+    transformGroup.appendChild(rotRow);
+
+    const sclRow = document.createElement('div');
+    sclRow.className = 'insp-row';
+    sclRow.innerHTML = `
+        <span class="insp-label">Scale</span>
+        <div class="insp-vec3">
+            <div class="insp-value">${sclX.toFixed(2)}</div>
+            <div class="insp-value">${sclY.toFixed(2)}</div>
+            <div class="insp-value">${sclZ.toFixed(2)}</div>
+        </div>`;
+    transformGroup.appendChild(sclRow);
+
+    body.appendChild(transformGroup);
+
+    // Component group
+    const compGroup = document.createElement('div');
+    compGroup.className = 'insp-field-group';
+    compGroup.innerHTML = `<div class="insp-field-group-title">Components</div>`;
+
+    const compRow1 = document.createElement('div');
+    compRow1.className = 'insp-row';
+    compRow1.innerHTML = `
+        <span class="insp-label">Mesh</span>
+        <div class="insp-value">${index === 0 ? 'Plane (20×20)' : 'Cube (1×1×1)'}</div>`;
+    compGroup.appendChild(compRow1);
+
+    const compRow2 = document.createElement('div');
+    compRow2.className = 'insp-row';
+    compRow2.innerHTML = `
+        <span class="insp-label">Physics</span>
+        <div class="insp-value">${index === 0 ? 'Static' : 'Dynamic'}</div>`;
+    compGroup.appendChild(compRow2);
+
+    if (index > 0) {
+        const compRow3 = document.createElement('div');
+        compRow3.className = 'insp-row';
+        compRow3.innerHTML = `
+            <span class="insp-label">Mass</span>
+            <div class="insp-value">1.0 kg</div>`;
+        compGroup.appendChild(compRow3);
+    }
+
+    body.appendChild(compGroup);
+
+    // Info group
+    const infoGroup = document.createElement('div');
+    infoGroup.className = 'insp-field-group';
+    infoGroup.innerHTML = `
+        <div class="insp-field-group-title">Info</div>
+        <div class="stat-row"><span class="label">Name</span><span class="value">${name}</span></div>
+        <div class="stat-row"><span class="label">ID</span><span class="value">${index}</span></div>`;
+    body.appendChild(infoGroup);
 }
 
 // ==========================================================================
@@ -162,8 +341,8 @@ if (gl) {
         setViewportStatus('Loading C++ engine (Wasm)…');
     } else {
         log('Failed to initialize renderer.', 'error');
-        statusEl.textContent = 'ERROR: Renderer init failed';
-        setViewportStatus('WebGL shader init failed — this browser may not support WebGL2', 'error');
+        setStatus('Renderer failed', 'error');
+        setViewportStatus('WebGL shader init failed — this browser may not support WebGL', 'error');
     }
 } else {
     setViewportStatus('No WebGL available in this browser', 'error');
@@ -175,9 +354,6 @@ if (gl) {
 
 function resize() {
     const dpr = Math.min(window.devicePixelRatio, 2);
-    // Use the canvas's layout size; fall back to the viewport container and
-    // finally the window so the drawing buffer is never 0×0 (which would
-    // make every draw invisible even though draw calls still fire).
     const vp = document.getElementById('viewport');
     let w = canvas.clientWidth * dpr;
     let h = canvas.clientHeight * dpr;
@@ -196,23 +372,22 @@ function resize() {
 window.addEventListener('resize', resize);
 
 // ==========================================================================
-// Input: drag to rotate, scroll to zoom
+// Input: drag to orbit, scroll to zoom
 // ==========================================================================
 
 let isDragging = false;
 let lastX = 0, lastY = 0;
 
 function handleRotate(dx, dy) {
-    if (useWasm && engine && engine.setRotation) {
+    if (state.useWasm && engine && engine.setRotation) {
         engine.setRotation(dx * 0.01, dy * 0.01);
     } else if (renderer) {
         renderer.rotate(dx * 0.01, dy * 0.01);
     }
 }
 function handleZoom(factor) {
-    if (useWasm && engine && engine.setZoom) {
-        const z = 8.0;
-        engine.setZoom(z * factor);
+    if (state.useWasm && engine && engine.setZoom) {
+        engine.setZoom(8.0 * factor);
     } else if (renderer) {
         renderer.zoom(factor);
     }
@@ -245,13 +420,173 @@ canvas.addEventListener('touchmove', (e) => {
 });
 
 // ==========================================================================
+// View mode toggle (3D / 2D)
+// ==========================================================================
+
+window.setViewMode = function(mode) {
+    state.viewMode = mode;
+    document.getElementById('view-3d').classList.toggle('active', mode === '3d');
+    document.getElementById('view-2d').classList.toggle('active', mode === '2d');
+    if (mode === '2d') {
+        // Switch to top-down view
+        if (state.useWasm && engine && engine.setCamera) {
+            engine.setCamera(0, 20, 0.01); // top-down
+        } else if (renderer) {
+            renderer.rotationX = Math.PI / 2;
+        }
+        viewportInfoEl.textContent = '2D (Top)';
+    } else {
+        // Back to default perspective
+        if (state.useWasm && engine && engine.setCamera) {
+            engine.setCamera(0, 3, 8);
+        } else if (renderer) {
+            renderer.rotationX = 0.3;
+        }
+        const glVer = gl instanceof WebGL2RenderingContext ? 'WebGL2' : 'WebGL1';
+        viewportInfoEl.textContent = glVer;
+    }
+    log('Switched to ' + mode.toUpperCase() + ' view.', 'info');
+};
+
+window.setTool = function(tool) {
+    state.tool = tool;
+    document.getElementById('tool-select').classList.toggle('active', tool === 'select');
+    document.getElementById('tool-move').classList.toggle('active', tool === 'move');
+};
+
+// ==========================================================================
+// Menu bar
+// ==========================================================================
+
+const menuItems = document.querySelectorAll('.menu-item');
+const dropdowns = document.querySelectorAll('.menu-dropdown');
+
+menuItems.forEach((item) => {
+    item.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const menuName = item.dataset.menu;
+        const dropdown = document.getElementById('menu-' + menuName);
+
+        // Close all other dropdowns
+        dropdowns.forEach((d) => {
+            if (d !== dropdown) d.classList.remove('show');
+        });
+        item.classList.toggle('active');
+        dropdown.classList.toggle('show');
+    });
+});
+
+// Close dropdowns when clicking outside
+document.addEventListener('click', () => {
+    dropdowns.forEach((d) => d.classList.remove('show'));
+    menuItems.forEach((m) => m.classList.remove('active'));
+});
+
+// Menu actions
+document.querySelectorAll('.menu-dropdown-item').forEach((item) => {
+    item.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const action = item.dataset.action;
+        if (!action || item.classList.contains('disabled')) return;
+
+        switch (action) {
+            case 'toggle-grid':
+                state.gridVisible = !state.gridVisible;
+                document.getElementById('grid-overlay').classList.toggle('hidden', !state.gridVisible);
+                log('Grid ' + (state.gridVisible ? 'enabled' : 'disabled'), 'info');
+                break;
+            case 'toggle-gizmo':
+                state.gizmoVisible = !state.gizmoVisible;
+                document.getElementById('gizmo-overlay').style.display = state.gizmoVisible ? 'block' : 'none';
+                log('Gizmo ' + (state.gizmoVisible ? 'enabled' : 'disabled'), 'info');
+                break;
+            case 'toggle-axis':
+                state.axisVisible = !state.axisVisible;
+                document.getElementById('axis-indicator').style.display = state.axisVisible ? 'block' : 'none';
+                log('Axis indicator ' + (state.axisVisible ? 'enabled' : 'disabled'), 'info');
+                break;
+            case 'reset-cam':
+                if (state.useWasm && engine && engine.setCamera) {
+                    engine.setCamera(0, 3, 8);
+                } else if (renderer) {
+                    renderer.rotationX = 0.3;
+                    renderer.rotationY = 0;
+                    renderer.zoom = 8.0;
+                }
+                log('Camera reset.', 'info');
+                break;
+            case 'frame-all':
+                log('Framing all entities…', 'info');
+                break;
+            case 'rebuild':
+                log('Rebuild requested — run the CI workflow to rebuild Wasm.', 'warn');
+                break;
+            case 'reload':
+                log('Reloading editor…', 'info');
+                location.reload();
+                break;
+            case 'new':
+                log('New scene — demo scene will be recreated on rebuild.', 'warn');
+                break;
+            case 'save':
+                log('Scene saved (demo).', 'info');
+                break;
+            case 'save-as':
+                log('Save As — demo scene.', 'info');
+                break;
+            case 'undo':
+                log('Undo not available in demo editor.', 'warn');
+                break;
+            case 'redo':
+                log('Redo not available in demo editor.', 'warn');
+                break;
+            case 'duplicate':
+                if (state.selectedEntity !== null && state.selectedEntity > 0) {
+                    log('Entity duplicated (demo).', 'info');
+                } else {
+                    log('Select an entity to duplicate.', 'warn');
+                }
+                break;
+            case 'delete':
+                if (state.selectedEntity !== null && state.selectedEntity > 0) {
+                    log('Entity deleted (demo).', 'info');
+                } else {
+                    log('Cannot delete the ground entity.', 'warn');
+                }
+                break;
+            case 'set-theme':
+                log('Theme: Dark (default).', 'info');
+                break;
+            case 'set-grid':
+                log('Grid size: 32px.', 'info');
+                break;
+            case 'set-units':
+                log('Units: Metric (meters).', 'info');
+                break;
+            default:
+                log('Action: ' + action, 'info');
+        }
+        dropdowns.forEach((d) => d.classList.remove('show'));
+        menuItems.forEach((m) => m.classList.remove('active'));
+    });
+});
+
+// ==========================================================================
 // Frame loop
 // ==========================================================================
 
-const fpsEl = document.getElementById('fps');
-const frameTimeEl = document.getElementById('frame-time');
-const trianglesEl = document.getElementById('triangles');
-const drawCallsEl = document.getElementById('draw-calls');
+// Performance stats are updated via updatePerfStats() which looks up
+// elements by ID if they exist in the layout.
+function updatePerfStats(fps, ft, tris, calls) {
+    const f = document.getElementById('fps');
+    const ft = document.getElementById('frame-time');
+    const t = document.getElementById('triangles');
+    const c = document.getElementById('draw-calls');
+    if (f) f.textContent = fps;
+    if (ft) ft.textContent = ft.toFixed(1) + 'ms';
+    if (t) t.textContent = tris;
+    if (c) c.textContent = calls;
+}
 
 let frameCount = 0;
 let fpsTime = performance.now();
@@ -265,21 +600,20 @@ function frame(now) {
     const elapsed = now - fpsTime;
     if (elapsed >= 500) {
         fps = Math.round(frameCount * 1000 / elapsed);
-        fpsEl.textContent = fps;
         fpsTime = now;
         frameCount = 0;
-        if (useWasm && engine && engine.setFps) {
+        if (state.useWasm && engine && engine.setFps) {
             engine.setFps(fps, now - lastFrameTime);
         }
+        viewportInfoEl.textContent = (gl instanceof WebGL2RenderingContext ? 'WebGL2' : 'WebGL1') + ' · ' + fps + 'fps';
     }
 
     const frameTime = now - lastFrameTime;
     lastFrameTime = now;
-    frameTimeEl.textContent = frameTime.toFixed(1) + 'ms';
 
     if (gl && renderer) {
         // Update engine (physics simulation)
-        if (useWasm && engine && engine.tick) {
+        if (state.useWasm && engine && engine.tick) {
             engine.tick(frameTime / 1000);
         } else if (renderer) {
             renderer.update(frameTime / 1000);
@@ -288,7 +622,7 @@ function frame(now) {
         const aspect = gl.canvas.width / gl.canvas.height;
 
         let view, proj, camPos, modelMatrices;
-        if (useWasm && engine) {
+        if (state.useWasm && engine) {
             const entityCount = engine.getEntityCount ? engine.getEntityCount() : 0;
 
             view = new Float32Array(16);
@@ -306,16 +640,16 @@ function frame(now) {
 
             renderer.setEntityCount(entityCount);
         } else {
-            const fb = renderer.getFallbackView(aspect);
-            view = fb.view;
-            proj = fb.proj;
-            camPos = fb.camPos;
-            modelMatrices = renderer.getFallbackMatrices(5);
+            // No Wasm — clear the canvas but do not render fake simulation
+            gl.clearColor(0.02, 0.02, 0.03, 1.0);
+            gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+            updatePerfStats(fps, frameTime, 0, 0);
+            requestAnimationFrame(frame);
+            return;
         }
 
         const stats = renderer.render(view, proj, camPos, modelMatrices);
-        trianglesEl.textContent = stats.triangles;
-        drawCallsEl.textContent = stats.drawCalls;
+        updatePerfStats(fps, frameTime, stats.triangles, stats.drawCalls);
     }
 
     requestAnimationFrame(frame);
@@ -328,16 +662,19 @@ function frame(now) {
 if (gl && renderer) {
     resize();
     loadWasm().then(() => {
-        if (!useWasm) {
-            log('Running in JS fallback mode. Run build-wasm.sh to enable full C++ engine.', 'warn');
-        }
+        log('Editor shell ready.', 'success');
         log('Frame loop started.', 'info');
         requestAnimationFrame(frame);
     }).catch((e) => {
-        log('Failed to load Wasm: ' + e.message + '. Running in JS fallback mode.', 'error');
-        log('Frame loop started (JS fallback).', 'info');
+        log('Failed to load Wasm: ' + e.message, 'error');
+        setStatus('Wasm not connected', 'warn');
+        setViewportStatus('Wasm not built/connected — C++ engine not loaded', 'warn');
+        log('Editor shell running without C++ engine.', 'warn');
+        log('Frame loop started (no engine).', 'info');
         requestAnimationFrame(frame);
     });
+} else {
+    log('Editor shell ready (no WebGL).', 'warn');
 }
 
-log('FM Engine Web App ready.', 'success');
+log('FM Engine Editor ready.', 'success');
