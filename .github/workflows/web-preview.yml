@@ -59,12 +59,19 @@ jobs:
 
       - name: Build Wasm bridge
         run: |
-          chmod +x web-preview/build-wasm.sh
-          ./web-preview/build-wasm.sh > web-preview/wasm/build.log 2>&1 || {
-            echo "BUILD_ERROR:" >&2
-            grep -iE "error|fatal|undefined|cannot|not found" web-preview/wasm/build.log | head -5 >&2
-            exit 1
-          }
+          mkdir -p web-preview/wasm
+          emcc web_main.cpp \
+            -I . \
+            -I engine \
+            -I engine/core \
+            -std=c++17 \
+            -O0 \
+            -s USE_LIBCXX=1 \
+            -s MODULARIZE=1 \
+            -s EXPORT_NAME=FMEngine \
+            -s EXPORTED_FUNCTIONS='["_fm_engine_init","_fm_engine_update","_fm_engine_set_rotation","_fm_engine_set_zoom","_fm_engine_get_model_matrix","_fm_engine_get_view_matrix","_fm_engine_get_proj_matrix","_fm_engine_get_stats","_fm_engine_set_fps","_fm_engine_get_engine_version"]' \
+            -s ENVIRONMENT=web \
+            -o web-preview/wasm/fm_engine.js 2>&1
 
       - name: Upload build log on failure
         if: failure()
