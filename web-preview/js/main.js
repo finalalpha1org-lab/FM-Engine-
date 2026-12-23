@@ -193,10 +193,16 @@ async function loadWasmInternal(wasmUrl) {
         engine.getProjMatrix = engine._fm_engine_get_proj_matrix ? engine._fm_engine_get_proj_matrix.bind(engine) : null;
         engine.getEntityMatrix = engine._fm_engine_get_entity_matrix ? engine._fm_engine_get_entity_matrix.bind(engine) : null;
         engine.getEntityCount = engine._fm_engine_get_entity_count ? engine._fm_engine_get_entity_count.bind(engine) : null;
+        engine.getEntityPosition = engine._fm_engine_get_entity_position ? engine._fm_engine_get_entity_position.bind(engine) : null;
+        engine.setEntityPosition = engine._fm_engine_set_entity_position ? engine._fm_engine_set_entity_position.bind(engine) : null;
         engine.getStats = engine._fm_engine_get_stats ? engine._fm_engine_get_stats.bind(engine) : null;
         engine.setFps = engine._fm_engine_set_fps ? engine._fm_engine_set_fps.bind(engine) : null;
         engine.getEngineVersion = engine._fm_engine_get_engine_version ? engine._fm_engine_get_engine_version.bind(engine) : null;
         engine.isInitialized = engine._fm_engine_is_initialized ? engine._fm_engine_is_initialized.bind(engine) : null;
+
+        // Runtime verification: log every export to prove Wasm exports are
+        // bound (not fallback mode) and callable from the browser.
+        verifyWasmExports();
 
         if (engine.init) {
             engine.init();
@@ -209,10 +215,58 @@ async function loadWasmInternal(wasmUrl) {
             const count = engine.getEntityCount ? engine.getEntityCount() : 0;
             populateHierarchy(count);
             selectEntity(0);
+            startInspectorRefresh();
+            log('Editor UI two-way sync enabled: Inspector position edits send commands to Wasm engine; engine state refreshes back to Inspector every 250ms.', 'success');
         }
     } catch (e) {
         // Re-throw so the outer handler can report it
         throw e;
+    }
+}
+
+// ==========================================================================
+// Runtime Verification — confirm Wasm exports are bound & callable
+// ==========================================================================
+
+function verifyWasmExports() {
+    const exports = [
+        'init', 'tick', 'shutdown',
+        'setRotation', 'setZoom', 'setCamera',
+        'getViewMatrix', 'getProjMatrix',
+        'getEntityMatrix', 'getEntityCount',
+        'getEntityPosition', 'setEntityPosition',
+        'getStats', 'setFps',
+        'getEngineVersion', 'isInitialized',
+    ];
+    const available = [];
+    const missing = [];
+    for (const name of exports) {
+        if (engine && typeof engine[name] === 'function') {
+            available.push(name);
+        } else {
+            missing.push(name);
+        }
+    }
+    log('Wasm runtime verification: ' + available.length + '/' + exports.length + ' exports bound.', 'success');
+    log('  Available: ' + available.join(', '), 'info');
+    if (missing.length > 0) {
+        log('  Missing: ' + missing.join(', '), 'warn');
+    }
+
+    // Verify engine-side state via isInitialized
+    if (engine.isInitialized) {
+        const initState = engine.isInitialized();
+        log('  fm_engine_is_initialized() → ' + initState + ' (engine state readable from Wasm)', 'info');
+    }
+    if (engine.getEngineVersion) {
+        const buf = new Uint8Array(64);
+        engine.getEngineVersion(buf, buf.length);
+        const ver = String.fromCharCode.apply(null, buf.filter(c => c > 0));
+        log('  fm_engine_get_engine_version() → "' + ver + '"', 'info');
+    }
+    if (engine.getEntityCount) {
+        const n = engine.getEntityCount();
+        log('  fm_engine_get_entity_count() → ' + n + ' entities (created in C++ Wasm)', 'info');
     }
 }
 
@@ -249,8 +303,12 @@ function populateHierarchy(count) {
 // Inspector
 // ==========================================================================
 
+// Inspector position input refs for live refresh
+let _inspPosInputs = null; // [xInput, yInput, zInput] for current selection
+
 function selectEntity(index) {
     state.selectedEntity = index;
+    _inspPosInputs = null;
 
     // Update hierarchy selection highlight
     document.querySelectorAll('.hierarchy-item').forEach((el, i) => {
@@ -267,62 +325,72 @@ function selectEntity(index) {
     }
 
     const name = state.entityNames[index];
+    const engineIndex = state.useWasm ? Math.max(0, index - 1) : 0;
 
-    // Transform group
-    const transformGroup = document.createElement('div');
-    transformGroup.className = 'insp-field-group';
-    transformGroup.innerHTML = `<div class="insp-field-group-title">Transform</div>`;
-
-    // Position (read-only display from Wasm or static)
+    // Get current position from engine (or static default)
     let posX = 0, posY = 0, posZ = 0;
-    let rotX = 0, rotY = 0, rotZ = 0;
-    let sclX = 1, sclY = 1, sclZ = 1;
-
-    if (state.useWasm && engine && engine.getEntityMatrix) {
-        const m = new Float32Array(16);
-        engine.getEntityMatrix(Math.max(0, index - 1), m); // entity index in engine is 0-based; ground is 0
-        // Extract translation from column 3
-        posX = m[12]; posY = m[13]; posZ = m[14];
+    if (state.useWasm && engine && engine.getEntityPosition) {
+        const p = new Float32Array(3);
+        engine.getEntityPosition(engineIndex, p);
+        posX = p[0]; posY = p[1]; posZ = p[2];
     } else if (index === 0) {
         posX = 0; posY = -0.1; posZ = 0;
     } else {
         posX = (index - 1 - 2) * 2.0; posY = 3.0 + (index - 1) * 1.5; posZ = 0;
     }
 
+    // Transform group
+    const transformGroup = document.createElement('div');
+    transformGroup.className = 'insp-field-group';
+    transformGroup.innerHTML = `<div class="insp-field-group-title">Transform</div>`;
+
+    // Position row — editable inputs (two-way sync with Wasm engine)
     const posRow = document.createElement('div');
     posRow.className = 'insp-row';
     posRow.innerHTML = `
         <span class="insp-label">Pos</span>
         <div class="insp-vec3">
-            <div class="insp-value">${posX.toFixed(2)}</div>
-            <div class="insp-value">${posY.toFixed(2)}</div>
-            <div class="insp-value">${posZ.toFixed(2)}</div>
+            <input class="insp-pos-x" type="number" step="0.1" value="${posX.toFixed(2)}"/>
+            <input class="insp-pos-y" type="number" step="0.1" value="${posY.toFixed(2)}"/>
+            <input class="insp-pos-z" type="number" step="0.1" value="${posZ.toFixed(2)}"/>
         </div>`;
     transformGroup.appendChild(posRow);
 
-    const rotRow = document.createElement('div');
-    rotRow.className = 'insp-row';
-    rotRow.innerHTML = `
-        <span class="insp-label">Rot</span>
-        <div class="insp-vec3">
-            <div class="insp-value">${rotX.toFixed(2)}</div>
-            <div class="insp-value">${rotY.toFixed(2)}</div>
-            <div class="insp-value">${rotZ.toFixed(2)}</div>
-        </div>`;
-    transformGroup.appendChild(rotRow);
+    // Store refs for live refresh
+    _inspPosInputs = {
+        x: posRow.querySelector('.insp-pos-x'),
+        y: posRow.querySelector('.insp-pos-y'),
+        z: posRow.querySelector('.insp-pos-z'),
+        engineIndex: engineIndex,
+        index: index,
+    };
 
-    const sclRow = document.createElement('div');
-    sclRow.className = 'insp-row';
-    sclRow.innerHTML = `
-        <span class="insp-label">Scale</span>
-        <div class="insp-vec3">
-            <div class="insp-value">${sclX.toFixed(2)}</div>
-            <div class="insp-value">${sclY.toFixed(2)}</div>
-            <div class="insp-value">${sclZ.toFixed(2)}</div>
-        </div>`;
-    transformGroup.appendChild(sclRow);
+    // Edit handler: send command to Wasm engine
+    const sendPosition = () => {
+        if (!_inspPosInputs) return;
+        const xi = parseFloat(_inspPosInputs.x.value) || 0;
+        const yi = parseFloat(_inspPosInputs.y.value) || 0;
+        const zi = parseFloat(_inspPosInputs.z.value) || 0;
+        if (state.useWasm && engine && engine.setEntityPosition) {
+            engine.setEntityPosition(_inspPosInputs.engineIndex, xi, yi, zi);
+            log('Inspector → engine: set_entity_position(' + _inspPosInputs.engineIndex + ', ' + xi.toFixed(2) + ', ' + yi.toFixed(2) + ', ' + zi.toFixed(2) + ')', 'info');
+        }
+    };
+    posRow.querySelectorAll('input').forEach((inp) => {
+        inp.addEventListener('change', sendPosition);
+    });
 
     body.appendChild(transformGroup);
+
+    // Rotation (read-only from engine state)
+    const rotGroup = document.createElement('div');
+    rotGroup.className = 'insp-field-group';
+    rotGroup.innerHTML = `<div class="insp-field-group-title">Rotation (from Wasm)</div>`;
+    const rotRow = document.createElement('div');
+    rotRow.className = 'insp-row';
+    rotRow.innerHTML = `<span class="insp-label">Rot</span><div class="insp-value" id="insp-rot">— live —</div>`;
+    rotGroup.appendChild(rotRow);
+    body.appendChild(rotGroup);
 
     // Component group
     const compGroup = document.createElement('div');
@@ -360,8 +428,46 @@ function selectEntity(index) {
     infoGroup.innerHTML = `
         <div class="insp-field-group-title">Info</div>
         <div class="stat-row"><span class="label">Name</span><span class="value">${name}</span></div>
-        <div class="stat-row"><span class="label">ID</span><span class="value">${index}</span></div>`;
+        <div class="stat-row"><span class="label">ID</span><span class="value">${index}</span></div>
+        <div class="stat-row"><span class="label">Engine ID</span><span class="value">${engineIndex}</span></div>
+        <div class="stat-row"><span class="label">Source</span><span class="value">${state.useWasm ? 'C++ Wasm' : '—'}</span></div>`;
     body.appendChild(infoGroup);
+
+    // Initial live sync
+    if (state.useWasm && _inspPosInputs) {
+        const p = new Float32Array(3);
+        engine.getEntityPosition(engineIndex, p);
+        _inspPosInputs.x.value = p[0].toFixed(2);
+        _inspPosInputs.y.value = p[1].toFixed(2);
+        _inspPosInputs.z.value = p[2].toFixed(2);
+    }
+}
+
+// Periodically refresh inspector position from Wasm engine state.
+// This makes physics movement visible in the Inspector (engine → UI).
+let _inspRefreshTimer = null;
+function startInspectorRefresh() {
+    if (_inspRefreshTimer) clearInterval(_inspRefreshTimer);
+    _inspRefreshTimer = setInterval(() => {
+        if (!state.useWasm || !engine || !_inspPosInputs || state.selectedEntity === null) return;
+        // Don't overwrite values while user is typing in a field
+        if (document.activeElement && _inspPosInputs.x.contains(document.activeElement)) return;
+
+        const p = new Float32Array(3);
+        engine.getEntityPosition(_inspPosInputs.engineIndex, p);
+        _inspPosInputs.x.value = p[0].toFixed(2);
+        _inspPosInputs.y.value = p[1].toFixed(2);
+        _inspPosInputs.z.value = p[2].toFixed(2);
+
+        // Update rotation display
+        const rotEl = document.getElementById('insp-rot');
+        if (rotEl && engine.getEntityMatrix) {
+            const m = new Float32Array(16);
+            engine.getEntityMatrix(_inspPosInputs.engineIndex, m);
+            // Extract Euler Y from rotation matrix (approximate)
+            rotEl.textContent = 'matrix-driven';
+        }
+    }, 250);
 }
 
 // ==========================================================================

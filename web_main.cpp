@@ -240,6 +240,45 @@ int fm_engine_get_entity_count() {
     return (int)g_engine.entities.size();
 }
 
+// Get entity position (3 floats: x, y, z) for inspector display.
+EMSCRIPTEN_KEEPALIVE
+void fm_engine_get_entity_position(int index, float* out) {
+    if (index < 0 || index >= (int)g_engine.entities.size()) {
+        out[0] = 0.0f; out[1] = 0.0f; out[2] = 0.0f;
+        return;
+    }
+    fm::Entity e = g_engine.entities[index];
+    if (!g_engine.scene.isAlive(e)) {
+        out[0] = 0.0f; out[1] = 0.0f; out[2] = 0.0f;
+        return;
+    }
+    const fm::Transform& t = g_engine.scene.getTransform(e);
+    out[0] = t.position.x;
+    out[1] = t.position.y;
+    out[2] = t.position.z;
+}
+
+// Set entity position — called from the Inspector when a field is edited.
+// Updates both the physics body and the scene transform.
+EMSCRIPTEN_KEEPALIVE
+void fm_engine_set_entity_position(int index, float x, float y, float z) {
+    if (index < 0 || index >= (int)g_engine.entities.size()) return;
+    fm::Entity e = g_engine.entities[index];
+    if (!g_engine.scene.isAlive(e)) return;
+
+    // Update physics body if one exists for this entity
+    if (index < (int)g_engine.bodyIds.size()) {
+        fm::RigidBody* body = g_engine.physics.body(g_engine.bodyIds[index]);
+        if (body) {
+            body->position = fm::Vec3(x, y, z);
+        }
+    }
+
+    // Update scene transform
+    fm::Transform& t = g_engine.scene.getTransform(e);
+    t.position = fm::Vec3(x, y, z);
+}
+
 // ============================================================================
 // Stats
 // ============================================================================
