@@ -1,0 +1,117 @@
+name: Web Preview
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# GitHub Pages deployment
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # 1. Validate: JS syntax + C++ syntax (runs on standard runner, no Docker)
+  # ---------------------------------------------------------------------------
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Validate JS syntax
+        run: |
+          node --check web-preview/js/main.js
+          node --check web-preview/js/renderer.js
+
+      - name: Validate C++ syntax (host g++)
+        run: |
+          g++ -std=c++17 -fsyntax-only \
+              -I . -I engine -I engine/core -I engine/ecs -I engine/physics \
+              web_main.cpp
+
+  # ---------------------------------------------------------------------------
+  # 2. Build: compile the full C++ engine to WebAssembly (Emscripten)
+  #    and assemble the static web app for GitHub Pages.
+  # ---------------------------------------------------------------------------
+  build:
+    needs: validate
+    runs-on: ubuntu-latest
+    container:
+      image: emscripten/emsdk:3.1.64
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Test emcc with minimal C++ file
+        run: |
+          echo 'int main() { return 0; }' > /tmp/test.cpp
+          emcc /tmp/test.cpp -o /tmp/test.js 2>&1 && echo "emcc minimal: PASS" || { echo "emcc minimal: FAIL" >&2; exit 1; }
+
+      - name: Build full engine Wasm bridge
+        run: |
+          mkdir -p web-preview/wasm
+          emcc web_main.cpp \
+            -I . \
+            -I engine \
+            -I engine/core \
+            -I engine/ecs \
+            -I engine/physics \
+            -std=c++17 \
+            -O0 \
+            -s USE_LIBCXX=1 \
+            -s MODULARIZE=1 \
+            -s EXPORT_NAME=FMEngine \
+            -s EXPORTED_FUNCTIONS='["_fm_engine_init","_fm_engine_tick","_fm_engine_shutdown","_fm_engine_set_rotation","_fm_engine_set_zoom","_fm_engine_set_camera","_fm_engine_get_view_matrix","_fm_engine_get_proj_matrix","_fm_engine_get_entity_matrix","_fm_engine_get_entity_count","_fm_engine_get_stats","_fm_engine_set_fps","_fm_engine_get_engine_version","_fm_engine_is_initialized"]' \
+            -s ENVIRONMENT=web \
+            -o web-preview/wasm/fm_engine.js 2>&1 | tee web-preview/wasm/build.log || {
+            ERR=$(grep -iE "error|fatal|undefined|cannot|not found" web-preview/wasm/build.log | head -5)
+            echo "::error::Wasm build failed: $ERR"
+            exit 1
+          }
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: wasm-build-log
+          path: web-preview/wasm/build.log
+          if-no-files-found: ignore
+
+      - name: Prepare Pages artifact
+        run: |
+          mkdir -p _site
+          cp -r web-preview/* _site/
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  # ---------------------------------------------------------------------------
+  # 3. Deploy: publish the built site to GitHub Pages
+  #    Only runs on pushes to main (PR merge refs are blocked by the
+  #    github-pages environment protection rule). validate + build still
+  #    run on every PR so reviewers see the build status.
+  # ---------------------------------------------------------------------------
+  deploy:
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

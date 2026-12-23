@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>FM Engine — Web App</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: #06060a;
+    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+    color: #aab;
+  }
+
+  /* Landscape-only: hide app on portrait */
+  @media (orientation: portrait) {
+    #not-landscape {
+      display: flex !important;
+    }
+    #app { display: none !important; }
+  }
+  #not-landscape {
+    display: none;
+    position: fixed; inset: 0; z-index: 1000;
+    background: #06060a;
+    align-items: center; justify-content: center; flex-direction: column; gap: 16px;
+  }
+  #not-landscape .icon { font-size: 48px; }
+  #not-landscape .text { font-size: 16px; color: #6bb6ff; }
+
+  #app { display: flex; flex-direction: column; width: 100%; height: 100%; }
+
+  /* Header */
+  #header {
+    display: flex; align-items: center; gap: 10px;
+    padding: 0 12px; background: #0c0c14;
+    border-bottom: 1px solid #1a1a2a; flex-shrink: 0; height: 36px;
+  }
+  #header .logo { font-size: 13px; color: #6bb6ff; font-weight: 700; letter-spacing: 0.5px; }
+  #header .badge {
+    font-size: 9px; color: #567; background: #12122a;
+    padding: 1px 7px; border-radius: 8px; border: 1px solid #1e1e3a;
+  }
+  #header .status {
+    font-size: 10px; color: #4a6; margin-left: auto;
+    font-family: 'Consolas', monospace;
+  }
+
+  /* Body: left panel + canvas + right panel */
+  #body { flex: 1; display: flex; overflow: hidden; }
+
+  /* Left panel: Scene + Stats */
+  #left-panel {
+    width: 220px; background: #0a0a12; border-right: 1px solid #1a1a2a;
+    display: flex; flex-direction: column; overflow: hidden; flex-shrink: 0;
+  }
+
+  /* Center: canvas viewport */
+  #viewport {
+    flex: 1; position: relative; background: #000; overflow: hidden;
+    min-width: 0;
+  }
+  #canvas { display: block; width: 100%; height: 100%; }
+
+  /* Right panel: Console */
+  #right-panel {
+    width: 260px; background: #0a0a12; border-left: 1px solid #1a1a2a;
+    display: flex; flex-direction: column; overflow: hidden; flex-shrink: 0;
+  }
+
+  /* Sections */
+  .section { border-bottom: 1px solid #15152a; }
+  .section-header {
+    display: flex; align-items: center; gap: 6px; padding: 6px 12px;
+    background: #0d0d18; font-size: 10px; color: #6bb6ff;
+    text-transform: uppercase; letter-spacing: 0.5px;
+    cursor: pointer; user-select: none;
+  }
+  .section-header .arrow { transition: transform 0.15s; }
+  .section-header.collapsed .arrow { transform: rotate(-90deg); }
+  .section-body { padding: 8px 12px; font-size: 11px; }
+  .section.collapsed .section-body { display: none; }
+
+  .stat-row { display: flex; justify-content: space-between; padding: 2px 0; font-family: 'Consolas', monospace; }
+  .stat-row .label { color: #667; }
+  .stat-row .value { color: #8fd; }
+
+  /* Console log */
+  #log {
+    flex: 1; overflow-y: auto; padding: 4px 12px;
+    font-family: 'Consolas', monospace; font-size: 10px; line-height: 1.5;
+  }
+  #log .log-entry { padding: 1px 0; color: #889; }
+  #log .log-entry.info { color: #6bb6ff; }
+  #log .log-entry.warn { color: #cc9; }
+  #log .log-entry.error { color: #f66; }
+  #log .log-entry.success { color: #6f6; }
+
+  /* Scrollbar */
+  #log::-webkit-scrollbar { width: 6px; }
+  #log::-webkit-scrollbar-track { background: #0a0a12; }
+  #log::-webkit-scrollbar-thumb { background: #2a2a3a; border-radius: 3px; }
+
+  /* Overlay hint */
+  #overlay-hint {
+    position: absolute; bottom: 8px; left: 8px; font-size: 9px;
+    color: #456; font-family: 'Consolas', monospace; pointer-events: none;
+  }
+  #engine-info {
+    position: absolute; top: 8px; right: 8px; font-size: 9px;
+    color: #456; font-family: 'Consolas', monospace; pointer-events: none;
+  }
+</style>
+</head>
+<body>
+
+<div id="not-landscape">
+  <div class="icon">📱</div>
+  <div class="text">FM Engine Web App requires landscape orientation.<br>Please rotate your device.</div>
+</div>
+
+<div id="app">
+  <div id="header">
+    <span class="logo">FM ENGINE</span>
+    <span class="badge">Full Engine</span>
+    <span class="badge" id="engine-ver">v1.0</span>
+    <span class="status" id="status">Initializing…</span>
+  </div>
+
+  <div id="body">
+    <!-- Left panel: Scene + Performance -->
+    <div id="left-panel">
+      <div class="section">
+        <div class="section-header" onclick="this.parentElement.classList.toggle('collapsed')">
+          <span class="arrow">▼</span> Scene
+        </div>
+        <div class="section-body">
+          <div class="stat-row"><span class="label">Scene</span><span class="value" id="scene-name">—</span></div>
+          <div class="stat-row"><span class="label">Objects</span><span class="value" id="object-count">0</span></div>
+          <div class="stat-row"><span class="label">Light</span><span class="value">Directional</span></div>
+          <div class="stat-row"><span class="label">Renderer</span><span class="value" id="renderer-info">—</span></div>
+        </div>
+      </div>
+
+      <div class="section">
+        <div class="section-header" onclick="this.parentElement.classList.toggle('collapsed')">
+          <span class="arrow">▼</span> Performance
+        </div>
+        <div class="section-body">
+          <div class="stat-row"><span class="label">FPS</span><span class="value" id="fps">0</span></div>
+          <div class="stat-row"><span class="label">Frame Time</span><span class="value" id="frame-time">0.0ms</span></div>
+          <div class="stat-row"><span class="label">Triangles</span><span class="value" id="triangles">0</span></div>
+          <div class="stat-row"><span class="label">Draw Calls</span><span class="value" id="draw-calls">0</span></div>
+          <div class="stat-row"><span class="label">Engine</span><span class="value" id="engine-mode">—</span></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Center: Canvas viewport -->
+    <div id="viewport">
+      <canvas id="canvas"></canvas>
+      <div id="overlay-hint">Drag to rotate · Scroll to zoom</div>
+      <div id="engine-info" id="engine-info"></div>
+    </div>
+
+    <!-- Right panel: Console -->
+    <div id="right-panel">
+      <div class="section" style="flex:1; display:flex; flex-direction:column; min-height:0;">
+        <div class="section-header" onclick="this.parentElement.classList.toggle('collapsed')">
+          <span class="arrow">▼</span> Console
+        </div>
+        <div id="log" class="section-body" style="flex:1; overflow-y:auto;"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
