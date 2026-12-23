@@ -59,8 +59,13 @@ jobs:
           emcc /tmp/test.cpp -o /tmp/test.js 2>&1 && echo "emcc minimal: PASS" || { echo "emcc minimal: FAIL" >&2; exit 1; }
 
       - name: Build full engine Wasm bridge
+        shell: bash
         run: |
+          set +e          # disable errexit so we can capture emcc's exit code and report errors
+          set -uo pipefail
           mkdir -p web-preview/wasm
+          # Capture emcc output and exit code explicitly. pipefail makes the
+          # pipeline reflect emcc's failure instead of tee's success.
           emcc web_main.cpp \
             -I . \
             -I engine \
@@ -69,17 +74,22 @@ jobs:
             -I engine/physics \
             -std=c++17 \
             -O0 \
-            -s USE_LIBCXX=1 \
             -s MODULARIZE=1 \
             -s EXPORT_NAME=FMEngine \
             -s EXPORTED_FUNCTIONS='["_fm_engine_init","_fm_engine_tick","_fm_engine_shutdown","_fm_engine_set_rotation","_fm_engine_set_zoom","_fm_engine_set_camera","_fm_engine_get_view_matrix","_fm_engine_get_proj_matrix","_fm_engine_get_entity_matrix","_fm_engine_get_entity_count","_fm_engine_get_stats","_fm_engine_set_fps","_fm_engine_get_engine_version","_fm_engine_is_initialized"]' \
             -s ENVIRONMENT=web \
             -s SINGLE_FILE=1 \
-            -o web-preview/wasm/fm_engine.js 2>&1 | tee web-preview/wasm/build.log || {
-            ERR=$(grep -iE "error|fatal|undefined|cannot|not found" web-preview/wasm/build.log | head -5)
-            echo "::error::Wasm build failed: $ERR"
+            -o web-preview/wasm/fm_engine.js 2>&1 | tee web-preview/wasm/build.log
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" -ne 0 ] || [ ! -s web-preview/wasm/fm_engine.js ]; then
+            echo "::error::Wasm build failed (emcc exit $rc)"
+            echo "::error::Last 15 error lines from build log:"
+            grep -iE "error|fatal|undefined reference|cannot find" web-preview/wasm/build.log | tail -15 | sed 's/^/::error::/'
+            echo "--- full build log (last 40 lines) ---"
+            tail -40 web-preview/wasm/build.log
             exit 1
-          }
+          fi
+          echo "Wasm glue generated: $(wc -c < web-preview/wasm/fm_engine.js) bytes"
 
       - name: Upload build log on failure
         if: failure()

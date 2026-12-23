@@ -37,7 +37,9 @@ public:
     JSONValue(std::nullptr_t) : type_(Type::Null) {}
     JSONValue(bool v) : type_(Type::Bool), bool_(v) {}
     JSONValue(int v) : type_(Type::Number), num_(v) {}
-    JSONValue(std::int64_t v) : type_(Type::Number), num_(static_cast<double>(v)) {}
+    // On wasm32 (ILP32), int64_t == long long, so only one constructor is
+    // needed. On LP64, int64_t == long and falls through to the double
+    // constructor — no conflict either way.
     JSONValue(long long v) : type_(Type::Number), num_(static_cast<double>(v)) {}
     JSONValue(double v) : type_(Type::Number), num_(v) {}
     JSONValue(const char* v) : type_(Type::String), str_(v) {}

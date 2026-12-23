@@ -27,6 +27,18 @@ function log(msg, type = 'info') {
     while (logEl.children.length > 200) logEl.removeChild(logEl.firstChild);
 }
 
+// Surface script-load and runtime errors in the console panel.
+window.addEventListener('error', (e) => {
+    if (e.target && e.target.tagName === 'SCRIPT') {
+        log('Script failed to load: ' + (e.target.src || 'inline') + ' (' + (e.message || 'error') + ')', 'error');
+    } else if (e.message) {
+        log('Runtime error: ' + e.message, 'error');
+    }
+});
+window.addEventListener('unhandledrejection', (e) => {
+    if (e.reason && e.reason.message) log('Unhandled: ' + e.reason.message, 'error');
+});
+
 // ==========================================================================
 // Canvas + WebGL Context
 // ==========================================================================
@@ -72,12 +84,31 @@ let useWasm = false;
 
 async function loadWasm() {
     try {
-        // The Wasm glue (fm_engine.js) is loaded as a classic <script> in
-        // index.html. With -s MODULARIZE=1 -s EXPORT_NAME=FMEngine it
-        // exposes a factory on window.FMEngine; calling it compiles the
-        // embedded Wasm (SINGLE_FILE) and resolves to the module instance.
+        // Load the Wasm glue (fm_engine.js) as a classic script dynamically
+        // so we can detect load failures. With -s MODULARIZE=1
+        // -s EXPORT_NAME=FMEngine -s SINGLE_FILE=1 it exposes a factory on
+        // window.FMEngine; calling it compiles the embedded Wasm and
+        // resolves to the module instance.
         if (typeof FMEngine === 'undefined' || typeof FMEngine !== 'function') {
-            throw new Error('FMEngine factory not found — wasm glue script did not load');
+            const wasmUrl = new URL('../wasm/fm_engine.js', import.meta.url).href;
+            await new Promise((resolve, reject) => {
+                const s = document.createElement('script');
+                s.src = wasmUrl;
+                s.onload = resolve;
+                s.onerror = () => reject(new Error(
+                    'wasm glue script failed to load (404 or network error): ' + wasmUrl));
+                document.head.appendChild(s);
+            });
+        }
+        if (typeof FMEngine !== 'function') {
+            // Diagnostic: report what Emscripten actually exposed on window.
+            const names = ['FMEngine', 'Module', 'fm_engine', '_fm_engine_init', 'wasmMemory'];
+            const found = names
+                .filter((n) => typeof window[n] !== 'undefined')
+                .map((n) => n + '=' + typeof window[n]);
+            throw new Error(
+                'FMEngine factory not defined after loading wasm glue. ' +
+                'Window globals found: ' + (found.join(', ') || 'none'));
         }
         engine = await FMEngine();
         if (engine.ready) {

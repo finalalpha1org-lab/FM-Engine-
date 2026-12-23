@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <cmath>
 
 // FM Engine core math types: Vec2, Vec3, Vec4, Mat4, Quat.

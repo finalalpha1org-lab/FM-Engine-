@@ -22,6 +22,7 @@
 #include <ecs/Scene.h>
 #include <physics/Physics.h>
 
+#include <cstdint>
 #include <cmath>
 #include <cstring>
 #include <string>
