@@ -41,24 +41,16 @@ jobs:
           g++ -std=c++17 -fsyntax-only \
               -I . -I engine -I engine/core web_main.cpp
 
-      - name: Install Emscripten
-        run: |
-          git clone https://github.com/emscripten-core/emsdk.git /tmp/emsdk
-          cd /tmp/emsdk
-          git checkout 3.1.64
-          ./emsdk install 3.1.64
-          ./emsdk activate 3.1.64
-          echo "EMSDK=/tmp/emsdk" >> $GITHUB_ENV
-          echo "EMSDK_NODE=/tmp/emsdk/node/3.1.64_64bit/bin/node" >> $GITHUB_ENV
-          echo "EM_CONFIG=/tmp/emsdk/.emscripten" >> $GITHUB_ENV
-          echo "PATH=/tmp/emsdk/upstream/emscripten:/tmp/emsdk/node/3.1.64_64bit/bin:$PATH" >> $GITHUB_ENV
+      - name: Setup Emscripten
+        uses: emscripten-core/setup-emsdk@v4
+        with:
+          version: 3.1.64
 
       - name: Build Wasm bridge
         run: |
           chmod +x web-preview/build-wasm.sh
           echo "emcc version:" && emcc --version | head -1
           ./web-preview/build-wasm.sh
-        shell: bash
 
       - name: Prepare Pages artifact
         run: |
