@@ -1,0 +1,84 @@
+name: Web Preview
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# GitHub Pages deployment
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # 1. Build: compile the C++ engine bridge to WebAssembly (Emscripten)
+  #    and assemble the static web preview for GitHub Pages.
+  # ---------------------------------------------------------------------------
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Validate JS syntax
+        run: |
+          node --check web-preview/js/main.js
+          node --check web-preview/js/renderer.js
+
+      - name: Validate C++ syntax (host g++)
+        run: |
+          g++ -std=c++17 -fsyntax-only \
+              -I . -I engine -I engine/core web_main.cpp
+
+      - name: Install Emscripten
+        run: |
+          git clone https://github.com/emscripten-core/emsdk.git /tmp/emsdk
+          cd /tmp/emsdk
+          git checkout 3.1.64
+          ./emsdk install 3.1.64
+          ./emsdk activate 3.1.64
+          echo "EMSDK=$PWD/emsdk" >> $GITHUB_ENV
+          echo "EMSDK_NODE=$PWD/node/3.1.64_64bit/bin/node" >> $GITHUB_ENV
+          echo "EM_CONFIG=$PWD/.emscripten" >> $GITHUB_ENV
+          echo "PATH=$PWD/upstream/emscripten:$PWD/node/3.1.64_64bit/bin:$PATH" >> $GITHUB_ENV
+
+      - name: Build Wasm bridge
+        run: |
+          source /tmp/emsdk/emsdk_env.sh
+          chmod +x web-preview/build-wasm.sh
+          ./web-preview/build-wasm.sh
+
+      - name: Prepare Pages artifact
+        run: |
+          mkdir -p _site
+          cp -r web-preview/* _site/
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  # ---------------------------------------------------------------------------
+  # 2. Deploy: publish the built site to GitHub Pages
+  # ---------------------------------------------------------------------------
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
