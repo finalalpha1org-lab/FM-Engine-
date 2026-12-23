@@ -1435,3 +1435,14 @@ add_executable(shader_pipeline_test tests/shader_pipeline_test.cpp)
 target_link_libraries(shader_pipeline_test PRIVATE FMEngineCore)
 target_compile_options(shader_pipeline_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(shader_pipeline_test PRIVATE -fsanitize=address,undefined)
+
+# ============================================================================
+# Async Compute Scheduler
+# (Unreal RDG / Unity Render Graph / Godot RenderingDeviceGraph)
+# ============================================================================
+add_executable(compute_scheduler_test tests/compute_scheduler_test.cpp
+               engine/rhi/null/NullBackend.cpp
+               engine/rhi/BackendFactory.cpp)
+target_link_libraries(compute_scheduler_test PRIVATE FMEngineCore)
+target_compile_options(compute_scheduler_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(compute_scheduler_test PRIVATE -fsanitize=address,undefined)
