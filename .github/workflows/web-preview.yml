@@ -18,53 +18,51 @@ concurrency:
 
 jobs:
   # ---------------------------------------------------------------------------
-  # 1. Build: compile the C++ engine bridge to WebAssembly (Emscripten)
-  #    and assemble the static web preview for GitHub Pages.
+  # 1. Validate: JS syntax + C++ syntax (runs on standard runner, no Docker)
   # ---------------------------------------------------------------------------
-  build:
+  validate:
     runs-on: ubuntu-latest
-    container:
-      image: emscripten/emsdk:3.1.64
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Node.js
-        run: |
-          apt-get update -qq
-          curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
-          apt-get install -y -qq nodejs
-          node --version
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
 
       - name: Validate JS syntax
         run: |
-          node --version
-          node --check web-preview/js/main.js || { echo "main.js check failed" >&2; exit 1; }
-          node --check web-preview/js/renderer.js || { echo "renderer.js check failed" >&2; exit 1; }
+          node --check web-preview/js/main.js
+          node --check web-preview/js/renderer.js
 
       - name: Validate C++ syntax (host g++)
         run: |
           g++ -std=c++17 -fsyntax-only \
               -I . -I engine -I engine/core web_main.cpp
 
+  # ---------------------------------------------------------------------------
+  # 2. Build: compile the C++ engine bridge to WebAssembly (Emscripten)
+  #    and assemble the static web preview for GitHub Pages.
+  # ---------------------------------------------------------------------------
+  build:
+    needs: validate
+    runs-on: ubuntu-latest
+    container:
+      image: emscripten/emsdk:3.1.64
+    steps:
+      - uses: actions/checkout@v4
+
       - name: Test emcc with minimal C++ file
         run: |
           echo 'int main() { return 0; }' > /tmp/test.cpp
           emcc /tmp/test.cpp -o /tmp/test.js 2>&1 && echo "emcc minimal: PASS" || { echo "emcc minimal: FAIL" >&2; exit 1; }
-
-      - name: Test emcc with Math.h
-        run: |
-          cat > /tmp/test_math.cpp << 'EOF'
-          #include <core/Math.h>
-          int main() { fm::Mat4 m = fm::Mat4::identity(); return (int)m.m[0][0]; }
-          EOF
-          emcc /tmp/test_math.cpp -I . -I engine -I engine/core -std=c++17 -o /tmp/test_math.js 2>&1 && echo "emcc Math.h: PASS" || { echo "emcc Math.h: FAIL" >&2; exit 1; }
 
       - name: Build Wasm bridge
         run: |
           chmod +x web-preview/build-wasm.sh
           ./web-preview/build-wasm.sh > web-preview/wasm/build.log 2>&1 || {
             echo "BUILD_ERROR:" >&2
-            grep -iE "error|fatal|undefined|cannot|not found" web-preview/wasm/build.log | head -3 >&2
+            grep -iE "error|fatal|undefined|cannot|not found" web-preview/wasm/build.log | head -5 >&2
             exit 1
           }
 
@@ -87,7 +85,7 @@ jobs:
           path: _site
 
   # ---------------------------------------------------------------------------
-  # 2. Deploy: publish the built site to GitHub Pages
+  # 3. Deploy: publish the built site to GitHub Pages
   # ---------------------------------------------------------------------------
   deploy:
     needs: build
