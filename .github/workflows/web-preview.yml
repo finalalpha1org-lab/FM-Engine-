@@ -71,7 +71,11 @@ jobs:
             -s EXPORT_NAME=FMEngine \
             -s EXPORTED_FUNCTIONS='["_fm_engine_init","_fm_engine_update","_fm_engine_set_rotation","_fm_engine_set_zoom","_fm_engine_get_model_matrix","_fm_engine_get_view_matrix","_fm_engine_get_proj_matrix","_fm_engine_get_stats","_fm_engine_set_fps","_fm_engine_get_engine_version"]' \
             -s ENVIRONMENT=web \
-            -o web-preview/wasm/fm_engine.js 2>&1
+            -o web-preview/wasm/fm_engine.js 2>&1 | tee web-preview/wasm/build.log || {
+            ERR=$(grep -iE "error|fatal|undefined|cannot|not found" web-preview/wasm/build.log | head -3)
+            echo "::error::Wasm build failed: $ERR"
+            exit 1
+          }
 
       - name: Upload build log on failure
         if: failure()
