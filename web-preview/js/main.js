@@ -72,11 +72,14 @@ let useWasm = false;
 
 async function loadWasm() {
     try {
-        // main.js lives in js/, the Wasm glue is in the sibling wasm/ dir,
-        // so the correct relative path is ../wasm/fm_engine.js.
-        const wasmUrl = new URL('../wasm/fm_engine.js', import.meta.url).href;
-        const mod = await import(wasmUrl);
-        engine = await mod.default();
+        // The Wasm glue (fm_engine.js) is loaded as a classic <script> in
+        // index.html. With -s MODULARIZE=1 -s EXPORT_NAME=FMEngine it
+        // exposes a factory on window.FMEngine; calling it compiles the
+        // embedded Wasm (SINGLE_FILE) and resolves to the module instance.
+        if (typeof FMEngine === 'undefined' || typeof FMEngine !== 'function') {
+            throw new Error('FMEngine factory not found — wasm glue script did not load');
+        }
+        engine = await FMEngine();
         if (engine.ready) {
             await engine.ready;
         }
@@ -141,8 +144,18 @@ if (gl) {
 
 function resize() {
     const dpr = Math.min(window.devicePixelRatio, 2);
-    const w = canvas.clientWidth * dpr;
-    const h = canvas.clientHeight * dpr;
+    // Use the canvas's layout size; fall back to the viewport container and
+    // finally the window so the drawing buffer is never 0×0 (which would
+    // make every draw invisible even though draw calls still fire).
+    const vp = document.getElementById('viewport');
+    let w = canvas.clientWidth * dpr;
+    let h = canvas.clientHeight * dpr;
+    if ((w <= 0 || h <= 0) && vp) {
+        w = vp.clientWidth * dpr;
+        h = vp.clientHeight * dpr;
+    }
+    if (w <= 0) w = window.innerWidth * dpr;
+    if (h <= 0) h = window.innerHeight * dpr;
     if (canvas.width !== w || canvas.height !== h) {
         canvas.width = w;
         canvas.height = h;
