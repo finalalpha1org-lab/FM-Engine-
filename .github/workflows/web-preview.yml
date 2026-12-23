@@ -37,8 +37,9 @@ jobs:
 
       - name: Validate JS syntax
         run: |
-          node --check web-preview/js/main.js
-          node --check web-preview/js/renderer.js
+          node --version
+          node --check web-preview/js/main.js || { echo "main.js check failed" >&2; exit 1; }
+          node --check web-preview/js/renderer.js || { echo "renderer.js check failed" >&2; exit 1; }
 
       - name: Validate C++ syntax (host g++)
         run: |
