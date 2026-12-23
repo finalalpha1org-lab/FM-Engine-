@@ -199,6 +199,7 @@ async function loadWasmInternal(wasmUrl) {
         engine.setFps = engine._fm_engine_set_fps ? engine._fm_engine_set_fps.bind(engine) : null;
         engine.getEngineVersion = engine._fm_engine_get_engine_version ? engine._fm_engine_get_engine_version.bind(engine) : null;
         engine.isInitialized = engine._fm_engine_is_initialized ? engine._fm_engine_is_initialized.bind(engine) : null;
+        engine.webgpuAvailable = engine._fm_engine_webgpu_available ? engine._fm_engine_webgpu_available.bind(engine) : null;
 
         // Runtime verification: log every export to prove Wasm exports are
         // bound (not fallback mode) and callable from the browser.

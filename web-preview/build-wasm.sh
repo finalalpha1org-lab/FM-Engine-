@@ -27,6 +27,17 @@ echo "  Output:     $OUT_DIR"
 
 mkdir -p "$OUT_DIR"
 
+# Optional: WebGPU backend compiled into the Wasm build (PlayCanvas-style
+# "WebGPU and WebGL2" web rendering). Opt-in with FM_ENABLE_WEBGPU_WASM=1.
+# The WebGPU C API symbols are left unresolved at link time
+# (ALLOW_UNRESOLVED_SYMBOLS=1) and must be provided by a runtime JS shim;
+# this path requires CI build verification before it is usable.
+WEBGPU_FLAGS=""
+if [ "${FM_ENABLE_WEBGPU_WASM:-0}" = "1" ]; then
+    WEBGPU_FLAGS="-DFM_ENABLE_WEBGPU_WASM -I $REPO_ROOT/third_party/webgpu-headers -s ALLOW_UNRESOLVED_SYMBOLS=1"
+    echo "[FM Engine] WebGPU-to-Wasm opt-in enabled (FM_ENABLE_WEBGPU_WASM=1)."
+fi
+
 # pipefail ensures emcc failures are not masked by tee's success.
 emcc \
     "$REPO_ROOT/web_main.cpp" \
@@ -35,11 +46,12 @@ emcc \
     -I "$REPO_ROOT/engine/core" \
     -I "$REPO_ROOT/engine/ecs" \
     -I "$REPO_ROOT/engine/physics" \
+    $WEBGPU_FLAGS \
     -std=c++17 \
     -O0 \
     -s MODULARIZE=1 \
     -s EXPORT_NAME=FMEngine \
-    -s EXPORTED_FUNCTIONS='["_fm_engine_init","_fm_engine_tick","_fm_engine_shutdown","_fm_engine_set_rotation","_fm_engine_set_zoom","_fm_engine_set_camera","_fm_engine_get_view_matrix","_fm_engine_get_proj_matrix","_fm_engine_get_entity_matrix","_fm_engine_get_entity_count","_fm_engine_get_entity_position","_fm_engine_set_entity_position","_fm_engine_get_stats","_fm_engine_set_fps","_fm_engine_get_engine_version","_fm_engine_is_initialized"]' \
+    -s EXPORTED_FUNCTIONS='["_fm_engine_init","_fm_engine_tick","_fm_engine_shutdown","_fm_engine_set_rotation","_fm_engine_set_zoom","_fm_engine_set_camera","_fm_engine_get_view_matrix","_fm_engine_get_proj_matrix","_fm_engine_get_entity_matrix","_fm_engine_get_entity_count","_fm_engine_get_entity_position","_fm_engine_set_entity_position","_fm_engine_get_stats","_fm_engine_set_fps","_fm_engine_get_engine_version","_fm_engine_is_initialized","_fm_engine_webgpu_available"]' \
     -s ENVIRONMENT=web \
     -s SINGLE_FILE=1 \
     -o "$OUT_DIR/fm_engine.js" 2>&1 | tee "$OUT_DIR/build.log"

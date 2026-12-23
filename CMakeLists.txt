@@ -77,6 +77,31 @@ target_link_libraries(fm_engine_demo PRIVATE FMEngineCore)
 add_executable(engine_test tests/engine_test.cpp)
 target_link_libraries(engine_test PRIVATE FMEngineCore)
 
+# Cross-engine comparative scan implementations:
+#   P0 — RenderDoc (FIFE), VideoPlayer (FIFE), CompositorPipeline (Ogre),
+#        WebGPU-to-Wasm opt-in (PlayCanvas pattern; wired in build-wasm.sh)
+#   P1 — LuaBridge (Carimbo/Defold), ParallelScheduler (Bevy),
+#        TypedSerializer (Esoterica), ImportPipeline (Godot/Defold)
+#   P2 — BulletBackend (Ogre/Cocos pattern), Skeleton + SkeletalAnimationPlayer
+#        (Defold/Cocos2d-x), ToolFramework (Esoterica)
+add_executable(renderdoc_video_test tests/renderdoc_video_test.cpp)
+target_link_libraries(renderdoc_video_test PRIVATE FMEngineCore)
+
+add_executable(compositor_test tests/compositor_test.cpp)
+target_link_libraries(compositor_test PRIVATE FMEngineCore)
+
+add_executable(parallel_scheduler_test tests/parallel_scheduler_test.cpp)
+target_link_libraries(parallel_scheduler_test PRIVATE FMEngineCore)
+
+add_executable(serializer_import_test tests/serializer_import_test.cpp)
+target_link_libraries(serializer_import_test PRIVATE FMEngineCore)
+
+add_executable(lua_bullet_stub_test tests/lua_bullet_stub_test.cpp)
+target_link_libraries(lua_bullet_stub_test PRIVATE FMEngineCore)
+
+add_executable(skeletal_tool_test tests/skeletal_tool_test.cpp)
+target_link_libraries(skeletal_tool_test PRIVATE FMEngineCore)
+
 # ---- Leak / memory-safety regression test --------------------------------
 # Build with AddressSanitizer + UBSan to catch leaks and memory errors in
 # every subsystem's create/destroy path. Enable with -DFM_ASAN=ON.
