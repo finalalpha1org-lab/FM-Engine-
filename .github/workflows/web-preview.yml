@@ -100,9 +100,13 @@ jobs:
 
   # ---------------------------------------------------------------------------
   # 3. Deploy: publish the built site to GitHub Pages
+  #    Only runs on pushes to main (PR merge refs are blocked by the
+  #    github-pages environment protection rule). validate + build still
+  #    run on every PR so reviewers see the build status.
   # ---------------------------------------------------------------------------
   deploy:
     needs: build
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
