@@ -28,6 +28,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Install Node.js
+        run: |
+          apt-get update -qq && apt-get install -y -qq nodejs npm
+          node --version
+
       - name: Validate JS syntax
         run: |
           node --check web-preview/js/main.js
