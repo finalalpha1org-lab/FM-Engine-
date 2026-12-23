@@ -1426,3 +1426,12 @@ add_executable(scene_renderer_test tests/scene_renderer_test.cpp
 target_link_libraries(scene_renderer_test PRIVATE FMEngineCore)
 target_compile_options(scene_renderer_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(scene_renderer_test PRIVATE -fsanitize=address,undefined)
+
+# ============================================================================
+# Shader Compilation Pipeline
+# (Godot shader_preprocessor / shader_compiler / rendering_shader_container)
+# ============================================================================
+add_executable(shader_pipeline_test tests/shader_pipeline_test.cpp)
+target_link_libraries(shader_pipeline_test PRIVATE FMEngineCore)
+target_compile_options(shader_pipeline_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(shader_pipeline_test PRIVATE -fsanitize=address,undefined)
