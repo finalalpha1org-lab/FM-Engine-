@@ -23,22 +23,23 @@ echo "  Output:     $OUT_DIR"
 mkdir -p "$OUT_DIR"
 
 # Flags:
-#   -s MODULARIZE          — export a JS module (ES6 default export)
+#   --no-entry            — no main() function; module exposes exported C functions
+#   -s MODULARIZE=1       — export a JS module (ES6 default export)
 #   -s EXPORT_NAME=FMEngine — module factory name
-#   -s ALLOW_MEMORY_GROWTH — let Wasm heap grow
-#   -s MODULARIZE=1        — wrap in a function
-#   -O3                   — optimize
-#   --closure 1           — minify with Closure Compiler (reduces size)
+#   -s ALLOW_MEMORY_GROWTH=1 — let Wasm heap grow
+#   -O2                   — optimize
 #   -s EXPORTED_FUNCTIONS — list of C functions to export
-#   ENVIRONMENT=web       — target browser only
+#   -s EXPORTED_RUNTIME_METHODS — JS runtime helpers (cwrap, ccall, etc.)
+#   -s ENVIRONMENT=web    — target browser only
 
 emcc \
+    --no-entry \
     "$REPO_ROOT/web_main.cpp" \
     -I "$REPO_ROOT" \
     -I "$REPO_ROOT/engine" \
     -I "$REPO_ROOT/engine/core" \
     -std=c++17 \
-    -O3 \
+    -O2 \
     -s MODULARIZE=1 \
     -s EXPORT_NAME=FMEngine \
     -s ALLOW_MEMORY_GROWTH=1 \
