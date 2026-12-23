@@ -12,7 +12,7 @@
  * JS simulation.
  */
 
-import { EngineRenderer } from './renderer.js';
+import { EngineRenderer, composeTransform } from './renderer.js';
 
 // ==========================================================================
 // Logging (to bottom dock console)
@@ -105,10 +105,47 @@ const state = {
     gridVisible: true,
     gizmoVisible: true,
     axisVisible: true,
-    selectedEntity: null, // index of selected entity
-    entityNames: [],      // display names for hierarchy
+    selectedEntity: null, // selected scene entity ID
+    entities: [],
     useWasm: false,
 };
+
+let nextEntityId = 1;
+let undoStack = [];
+let redoStack = [];
+let sceneName = 'Untitled Scene';
+
+function createDefaultScene() {
+    state.entities = [{
+        id: nextEntityId++,
+        name: 'Ground',
+        type: 'ground',
+        engineIndex: null,
+        position: [0, -0.1, 0],
+        rotation: [0, 0, 0],
+        scale: [20, 0.1, 20],
+    }];
+    for (let i = 0; i < 5; i++) {
+        state.entities.push({
+            id: nextEntityId++,
+            name: `Box_${i + 1}`,
+            type: 'cube',
+            engineIndex: i,
+            position: [(i - 2) * 2, 3 + i * 1.5, 0],
+            rotation: [0, 0, 0],
+            scale: [1, 1, 1],
+        });
+    }
+    state.selectedEntity = state.entities[1].id;
+    renderHierarchy();
+    selectEntity(state.selectedEntity);
+}
+
+function recordUndo() {
+    undoStack.push(JSON.stringify({ sceneName, entities: state.entities }));
+    if (undoStack.length > 100) undoStack.shift();
+    redoStack = [];
+}
 
 // ==========================================================================
 // Wasm Bridge
@@ -146,13 +183,8 @@ async function loadWasm() {
         engine = null;
         state.useWasm = false;
         setStatus('Wasm not connected', 'warn');
-        setViewportStatus(
-            'Wasm not connected — C++ engine failed to load\n' +
-            'File: wasm/fm_engine.js (' + (wasmUrl) + ')\n' +
-            'Error: ' + e.message,
-            'error'
-        );
-        populateHierarchy(0);
+        setViewportStatus('C++ Wasm runtime unavailable — editing in browser preview mode.', 'warn');
+        renderHierarchy();
     }
 }
 
@@ -212,11 +244,14 @@ async function loadWasmInternal(wasmUrl) {
             setStatus(glVer + ' · Wasm', '');
             setViewportStatus('', 'hidden');
 
-            const count = engine.getEntityCount ? engine.getEntityCount() : 0;
-            populateHierarchy(count);
-            selectEntity(0);
-            startInspectorRefresh();
-            log('Editor UI two-way sync enabled: Inspector position edits send commands to Wasm engine; engine state refreshes back to Inspector every 250ms.', 'success');
+            for (const entity of state.entities) {
+                if (!Number.isInteger(entity.engineIndex) || !engine.getEntityPosition) continue;
+                const position = new Float32Array(3);
+                engine.getEntityPosition(entity.engineIndex, position);
+                entity.position = Array.from(position);
+            }
+            renderHierarchy();
+            selectEntity(state.selectedEntity);
         }
     } catch (e) {
         // Re-throw so the outer handler can report it
@@ -274,28 +309,20 @@ function verifyWasmExports() {
 // Hierarchy Tree
 // ==========================================================================
 
-function populateHierarchy(count) {
+function renderHierarchy() {
     const tree = document.getElementById('hierarchy-tree');
     tree.innerHTML = '';
-    state.entityNames = [];
-
-    // Ground entity (index 0 in the scene)
-    const ground = document.createElement('div');
-    ground.className = 'hierarchy-item' + (state.selectedEntity === 0 ? ' selected' : '');
-    ground.innerHTML = '<span class="icon">🌍</span> Ground';
-    ground.onclick = () => selectEntity(0);
-    tree.appendChild(ground);
-    state.entityNames.push('Ground');
-
-    // Dynamic boxes
-    for (let i = 0; i < count; i++) {
-        const box = document.createElement('div');
-        const idx = i + 1;
-        box.className = 'hierarchy-item' + (state.selectedEntity === idx ? ' selected' : '');
-        box.innerHTML = `<span class="icon">📦</span> Box_${i + 1}`;
-        box.onclick = () => selectEntity(idx);
-        tree.appendChild(box);
-        state.entityNames.push('Box_' + (i + 1));
+    for (const entity of state.entities) {
+        const row = document.createElement('div');
+        row.className = 'hierarchy-item' + (state.selectedEntity === entity.id ? ' selected' : '');
+        const icon = document.createElement('span');
+        icon.className = 'icon';
+        icon.textContent = entity.type === 'ground' ? '🌍' : '📦';
+        const name = document.createElement('span');
+        name.textContent = entity.name;
+        row.append(icon, name);
+        row.onclick = () => selectEntity(entity.id);
+        tree.appendChild(row);
     }
 }
 
@@ -303,171 +330,237 @@ function populateHierarchy(count) {
 // Inspector
 // ==========================================================================
 
-// Inspector position input refs for live refresh
-let _inspPosInputs = null; // [xInput, yInput, zInput] for current selection
-
 function selectEntity(index) {
     state.selectedEntity = index;
-    _inspPosInputs = null;
-
-    // Update hierarchy selection highlight
-    document.querySelectorAll('.hierarchy-item').forEach((el, i) => {
-        el.classList.toggle('selected', i === index);
-    });
-
-    // Build inspector content
+    renderHierarchy();
     const body = document.getElementById('inspector-body');
     body.innerHTML = '';
-
-    if (index < 0 || index >= state.entityNames.length) {
+    const entity = state.entities.find((item) => item.id === index);
+    if (!entity) {
+        state.selectedEntity = null;
         body.innerHTML = '<div class="inspector-empty">No entity selected</div>';
         return;
     }
 
-    const name = state.entityNames[index];
-    const engineIndex = state.useWasm ? Math.max(0, index - 1) : 0;
-
-    // Get current position from engine (or static default)
-    let posX = 0, posY = 0, posZ = 0;
-    if (state.useWasm && engine && engine.getEntityPosition) {
-        const p = new Float32Array(3);
-        engine.getEntityPosition(engineIndex, p);
-        posX = p[0]; posY = p[1]; posZ = p[2];
-    } else if (index === 0) {
-        posX = 0; posY = -0.1; posZ = 0;
-    } else {
-        posX = (index - 1 - 2) * 2.0; posY = 3.0 + (index - 1) * 1.5; posZ = 0;
-    }
-
-    // Transform group
     const transformGroup = document.createElement('div');
     transformGroup.className = 'insp-field-group';
-    transformGroup.innerHTML = `<div class="insp-field-group-title">Transform</div>`;
-
-    // Position row — editable inputs (two-way sync with Wasm engine)
-    const posRow = document.createElement('div');
-    posRow.className = 'insp-row';
-    posRow.innerHTML = `
-        <span class="insp-label">Pos</span>
-        <div class="insp-vec3">
-            <input class="insp-pos-x" type="number" step="0.1" value="${posX.toFixed(2)}"/>
-            <input class="insp-pos-y" type="number" step="0.1" value="${posY.toFixed(2)}"/>
-            <input class="insp-pos-z" type="number" step="0.1" value="${posZ.toFixed(2)}"/>
-        </div>`;
-    transformGroup.appendChild(posRow);
-
-    // Store refs for live refresh
-    _inspPosInputs = {
-        x: posRow.querySelector('.insp-pos-x'),
-        y: posRow.querySelector('.insp-pos-y'),
-        z: posRow.querySelector('.insp-pos-z'),
-        engineIndex: engineIndex,
-        index: index,
-    };
-
-    // Edit handler: send command to Wasm engine
-    const sendPosition = () => {
-        if (!_inspPosInputs) return;
-        const xi = parseFloat(_inspPosInputs.x.value) || 0;
-        const yi = parseFloat(_inspPosInputs.y.value) || 0;
-        const zi = parseFloat(_inspPosInputs.z.value) || 0;
-        if (state.useWasm && engine && engine.setEntityPosition) {
-            engine.setEntityPosition(_inspPosInputs.engineIndex, xi, yi, zi);
-            log('Inspector → engine: set_entity_position(' + _inspPosInputs.engineIndex + ', ' + xi.toFixed(2) + ', ' + yi.toFixed(2) + ', ' + zi.toFixed(2) + ')', 'info');
-        }
-    };
-    posRow.querySelectorAll('input').forEach((inp) => {
-        inp.addEventListener('change', sendPosition);
-    });
+    const title = document.createElement('div');
+    title.className = 'insp-field-group-title';
+    title.textContent = 'Transform';
+    transformGroup.appendChild(title);
+    for (const [label, key] of [['Pos', 'position'], ['Rot', 'rotation'], ['Scale', 'scale']]) {
+        const row = document.createElement('div');
+        row.className = 'insp-row';
+        const fieldLabel = document.createElement('span');
+        fieldLabel.className = 'insp-label';
+        fieldLabel.textContent = label;
+        const values = document.createElement('div');
+        values.className = 'insp-vec3';
+        entity[key].forEach((value, axis) => {
+            const field = document.createElement('label');
+            field.className = 'insp-value';
+            const input = document.createElement('input');
+            input.type = 'number';
+            input.step = '0.1';
+            input.value = Number(value).toFixed(2);
+            input.setAttribute('aria-label', `${entity.name} ${label} ${'XYZ'[axis]}`);
+            input.addEventListener('change', () => {
+                const next = Number(input.value);
+                if (!Number.isFinite(next)) {
+                    input.value = Number(entity[key][axis]).toFixed(2);
+                    return;
+                }
+                recordUndo();
+                entity[key][axis] = next;
+                if (key === 'position' && Number.isInteger(entity.engineIndex) &&
+                    state.useWasm && engine && engine.setEntityPosition) {
+                    engine.setEntityPosition(entity.engineIndex, ...entity.position);
+                }
+                renderHierarchy();
+                log(`${entity.name} ${label} updated.`, 'info');
+            });
+            field.appendChild(input);
+            values.appendChild(field);
+        });
+        row.append(fieldLabel, values);
+        transformGroup.appendChild(row);
+    }
 
     body.appendChild(transformGroup);
 
-    // Rotation (read-only from engine state)
-    const rotGroup = document.createElement('div');
-    rotGroup.className = 'insp-field-group';
-    rotGroup.innerHTML = `<div class="insp-field-group-title">Rotation (from Wasm)</div>`;
-    const rotRow = document.createElement('div');
-    rotRow.className = 'insp-row';
-    rotRow.innerHTML = `<span class="insp-label">Rot</span><div class="insp-value" id="insp-rot">— live —</div>`;
-    rotGroup.appendChild(rotRow);
-    body.appendChild(rotGroup);
-
-    // Component group
     const compGroup = document.createElement('div');
     compGroup.className = 'insp-field-group';
-    compGroup.innerHTML = `<div class="insp-field-group-title">Components</div>`;
-
-    const compRow1 = document.createElement('div');
-    compRow1.className = 'insp-row';
-    compRow1.innerHTML = `
-        <span class="insp-label">Mesh</span>
-        <div class="insp-value">${index === 0 ? 'Plane (20×20)' : 'Cube (1×1×1)'}</div>`;
-    compGroup.appendChild(compRow1);
-
-    const compRow2 = document.createElement('div');
-    compRow2.className = 'insp-row';
-    compRow2.innerHTML = `
-        <span class="insp-label">Physics</span>
-        <div class="insp-value">${index === 0 ? 'Static' : 'Dynamic'}</div>`;
-    compGroup.appendChild(compRow2);
-
-    if (index > 0) {
-        const compRow3 = document.createElement('div');
-        compRow3.className = 'insp-row';
-        compRow3.innerHTML = `
-            <span class="insp-label">Mass</span>
-            <div class="insp-value">1.0 kg</div>`;
-        compGroup.appendChild(compRow3);
-    }
+    compGroup.innerHTML = `<div class="insp-field-group-title">Components</div>
+        <div class="insp-row"><span class="insp-label">Mesh</span><div class="insp-value">${entity.type === 'ground' ? 'Plane' : 'Cube'}</div></div>`;
 
     body.appendChild(compGroup);
 
-    // Info group
     const infoGroup = document.createElement('div');
     infoGroup.className = 'insp-field-group';
-    infoGroup.innerHTML = `
-        <div class="insp-field-group-title">Info</div>
-        <div class="stat-row"><span class="label">Name</span><span class="value">${name}</span></div>
-        <div class="stat-row"><span class="label">ID</span><span class="value">${index}</span></div>
-        <div class="stat-row"><span class="label">Engine ID</span><span class="value">${engineIndex}</span></div>
-        <div class="stat-row"><span class="label">Source</span><span class="value">${state.useWasm ? 'C++ Wasm' : '—'}</span></div>`;
+    const infoTitle = document.createElement('div');
+    infoTitle.className = 'insp-field-group-title';
+    infoTitle.textContent = 'Info';
+    const info = document.createElement('div');
+    info.className = 'stat-row';
+    info.innerHTML = '<span class="label">Name</span>';
+    const infoName = document.createElement('span');
+    infoName.className = 'value';
+    infoName.textContent = entity.name;
+    info.appendChild(infoName);
+    infoGroup.append(infoTitle, info);
     body.appendChild(infoGroup);
 
-    // Initial live sync
-    if (state.useWasm && _inspPosInputs) {
-        const p = new Float32Array(3);
-        engine.getEntityPosition(engineIndex, p);
-        _inspPosInputs.x.value = p[0].toFixed(2);
-        _inspPosInputs.y.value = p[1].toFixed(2);
-        _inspPosInputs.z.value = p[2].toFixed(2);
-    }
 }
 
-// Periodically refresh inspector position from Wasm engine state.
-// This makes physics movement visible in the Inspector (engine → UI).
-let _inspRefreshTimer = null;
-function startInspectorRefresh() {
-    if (_inspRefreshTimer) clearInterval(_inspRefreshTimer);
-    _inspRefreshTimer = setInterval(() => {
-        if (!state.useWasm || !engine || !_inspPosInputs || state.selectedEntity === null) return;
-        // Don't overwrite values while user is typing in a field
-        if (document.activeElement && _inspPosInputs.x.contains(document.activeElement)) return;
+function addCube() {
+    recordUndo();
+    const number = state.entities.filter((entity) => entity.type === 'cube').length + 1;
+    const entity = {
+        id: nextEntityId++,
+        name: `Cube_${number}`,
+        type: 'cube',
+        engineIndex: null,
+        position: [0, 1, 0],
+        rotation: [0, 0, 0],
+        scale: [1, 1, 1],
+    };
+    state.entities.push(entity);
+    state.selectedEntity = entity.id;
+    renderHierarchy();
+    selectEntity(entity.id);
+    log(`${entity.name} added to the scene.`, 'success');
+}
 
-        const p = new Float32Array(3);
-        engine.getEntityPosition(_inspPosInputs.engineIndex, p);
-        _inspPosInputs.x.value = p[0].toFixed(2);
-        _inspPosInputs.y.value = p[1].toFixed(2);
-        _inspPosInputs.z.value = p[2].toFixed(2);
+function duplicateSelected() {
+    const entity = state.entities.find((item) => item.id === state.selectedEntity);
+    if (!entity || entity.type === 'ground') {
+        log('Select a cube to duplicate.', 'warn');
+        return;
+    }
+    recordUndo();
+    const copy = {
+        ...entity,
+        id: nextEntityId++,
+        name: `${entity.name}_copy`,
+        engineIndex: null,
+        position: [entity.position[0] + 1, ...entity.position.slice(1)],
+        rotation: [...entity.rotation],
+        scale: [...entity.scale],
+    };
+    state.entities.push(copy);
+    state.selectedEntity = copy.id;
+    renderHierarchy();
+    selectEntity(copy.id);
+    log(`${entity.name} duplicated.`, 'success');
+}
 
-        // Update rotation display
-        const rotEl = document.getElementById('insp-rot');
-        if (rotEl && engine.getEntityMatrix) {
-            const m = new Float32Array(16);
-            engine.getEntityMatrix(_inspPosInputs.engineIndex, m);
-            // Extract Euler Y from rotation matrix (approximate)
-            rotEl.textContent = 'matrix-driven';
+function deleteSelected() {
+    const index = state.entities.findIndex((item) => item.id === state.selectedEntity);
+    if (index < 0 || state.entities[index].type === 'ground') {
+        log('The ground cannot be deleted.', 'warn');
+        return;
+    }
+    recordUndo();
+    const [removed] = state.entities.splice(index, 1);
+    state.selectedEntity = state.entities[Math.max(0, index - 1)]?.id ?? null;
+    renderHierarchy();
+    selectEntity(state.selectedEntity);
+    log(`${removed.name} deleted.`, 'info');
+}
+
+function saveScene() {
+    const entities = state.entities.map(({ id, name, type, position, rotation, scale }) =>
+        ({ id, name, type, position, rotation, scale }));
+    const contents = JSON.stringify({ format: 'fm-engine-scene', version: 1, name: sceneName, entities }, null, 2);
+    const url = URL.createObjectURL(new Blob([contents], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${sceneName.replace(/[^a-z0-9_-]+/gi, '_') || 'scene'}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+    log(`Scene "${sceneName}" downloaded as JSON.`, 'success');
+}
+
+function validateScene(data) {
+    if (!data || data.format !== 'fm-engine-scene' || data.version !== 1 || !Array.isArray(data.entities) || data.entities.length > 256) {
+        throw new Error('Unsupported scene file or invalid entity list.');
+    }
+    const entities = data.entities.map((entity, index) => {
+        if (!entity || typeof entity.name !== 'string' || entity.name.length > 80 ||
+            !['cube', 'ground'].includes(entity.type)) {
+            throw new Error(`Entity ${index + 1} has invalid metadata.`);
         }
-    }, 250);
+        for (const key of ['position', 'rotation', 'scale']) {
+            if (!Array.isArray(entity[key]) || entity[key].length !== 3 ||
+                entity[key].some((value) => !Number.isFinite(value) || Math.abs(value) > 1000000)) {
+                throw new Error(`Entity "${entity.name}" has an invalid ${key}.`);
+            }
+        }
+        return {
+            id: nextEntityId++,
+            name: entity.name,
+            type: entity.type,
+            engineIndex: null,
+            position: [...entity.position],
+            rotation: [...entity.rotation],
+            scale: [...entity.scale],
+        };
+    });
+    if (!entities.some((entity) => entity.type === 'ground')) {
+        throw new Error('Scene must contain a ground entity.');
+    }
+    return { name: typeof data.name === 'string' && data.name.length <= 80 ? data.name : 'Imported Scene', entities };
+}
+
+function openSceneFile(file) {
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+        try {
+            const imported = validateScene(JSON.parse(String(reader.result)));
+            recordUndo();
+            sceneName = imported.name;
+            state.entities = imported.entities;
+            state.selectedEntity = state.entities[0]?.id ?? null;
+            renderHierarchy();
+            selectEntity(state.selectedEntity);
+            log(`Scene "${sceneName}" opened.`, 'success');
+        } catch (error) {
+            log(`Could not open scene: ${error.message}`, 'error');
+        }
+    };
+    reader.onerror = () => log('Could not read the selected scene file.', 'error');
+    reader.readAsText(file);
+}
+
+function undo() {
+    if (!undoStack.length) {
+        log('Nothing to undo.', 'warn');
+        return;
+    }
+    redoStack.push(JSON.stringify({ sceneName, entities: state.entities }));
+    const previous = JSON.parse(undoStack.pop());
+    sceneName = previous.sceneName;
+    state.entities = previous.entities;
+    state.selectedEntity = state.entities[0]?.id ?? null;
+    renderHierarchy();
+    selectEntity(state.selectedEntity);
+    log('Undo complete.', 'info');
+}
+
+function redo() {
+    if (!redoStack.length) {
+        log('Nothing to redo.', 'warn');
+        return;
+    }
+    undoStack.push(JSON.stringify({ sceneName, entities: state.entities }));
+    const next = JSON.parse(redoStack.pop());
+    sceneName = next.sceneName;
+    state.entities = next.entities;
+    state.selectedEntity = state.entities[0]?.id ?? null;
+    renderHierarchy();
+    selectEntity(state.selectedEntity);
+    log('Redo complete.', 'info');
 }
 
 // ==========================================================================
@@ -652,7 +745,7 @@ document.querySelectorAll('.menu-dropdown-item').forEach((item) => {
                 } else if (renderer) {
                     renderer.rotationX = 0.3;
                     renderer.rotationY = 0;
-                    renderer.zoom = 8.0;
+                    renderer.zoomLevel = 8.0;
                 }
                 log('Camera reset.', 'info');
                 break;
@@ -667,33 +760,43 @@ document.querySelectorAll('.menu-dropdown-item').forEach((item) => {
                 location.reload();
                 break;
             case 'new':
-                log('New scene — demo scene will be recreated on rebuild.', 'warn');
+                recordUndo();
+                sceneName = 'Untitled Scene';
+                state.entities = [{
+                    id: nextEntityId++,
+                    name: 'Ground',
+                    type: 'ground',
+                    engineIndex: null,
+                    position: [0, -0.1, 0],
+                    rotation: [0, 0, 0],
+                    scale: [20, 0.1, 20],
+                }];
+                state.selectedEntity = state.entities[0].id;
+                renderHierarchy();
+                selectEntity(state.selectedEntity);
+                log('New scene created.', 'success');
+                break;
+            case 'open':
+                document.getElementById('scene-file-input').click();
                 break;
             case 'save':
-                log('Scene saved (demo).', 'info');
+                saveScene();
                 break;
             case 'save-as':
-                log('Save As — demo scene.', 'info');
+                sceneName = prompt('Scene name', sceneName) || sceneName;
+                saveScene();
                 break;
             case 'undo':
-                log('Undo not available in demo editor.', 'warn');
+                undo();
                 break;
             case 'redo':
-                log('Redo not available in demo editor.', 'warn');
+                redo();
                 break;
             case 'duplicate':
-                if (state.selectedEntity !== null && state.selectedEntity > 0) {
-                    log('Entity duplicated (demo).', 'info');
-                } else {
-                    log('Select an entity to duplicate.', 'warn');
-                }
+                duplicateSelected();
                 break;
             case 'delete':
-                if (state.selectedEntity !== null && state.selectedEntity > 0) {
-                    log('Entity deleted (demo).', 'info');
-                } else {
-                    log('Cannot delete the ground entity.', 'warn');
-                }
+                deleteSelected();
                 break;
             case 'set-theme':
                 log('Theme: Dark (default).', 'info');
@@ -712,32 +815,43 @@ document.querySelectorAll('.menu-dropdown-item').forEach((item) => {
     });
 });
 
-// ==========================================================================
-// Assets panel (UI-only mock — C++ engine has no spawn/destroy exports)
-// ==========================================================================
+document.getElementById('scene-file-input').addEventListener('change', (event) => {
+    openSceneFile(event.target.files[0]);
+    event.target.value = '';
+});
 
-const ASSET_ACTIONS = {
-    'Cube':    'spawn a new dynamic box entity',
-    'Ground':  'add a static ground plane',
-    'Light':   'add a directional light',
-    'Material':'apply a material to selected entity',
-    'Grid':    'toggle the viewport grid',
-    'Scene':   'create a new scene',
-};
+document.addEventListener('keydown', (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+        event.preventDefault();
+        saveScene();
+    } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z') {
+        event.preventDefault();
+        event.shiftKey ? redo() : undo();
+    } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'y') {
+        event.preventDefault();
+        redo();
+    } else if (event.key === 'Delete') {
+        deleteSelected();
+    }
+});
+
+// ==========================================================================
+// Assets panel
+// ==========================================================================
 
 document.querySelectorAll('.asset-item').forEach((item) => {
     item.addEventListener('click', () => {
         const label = item.querySelector('.label').textContent;
-        const action = ASSET_ACTIONS[label] || label;
-
-        // Visual feedback: highlight the clicked asset
         document.querySelectorAll('.asset-item').forEach((el) => el.classList.remove('selected'));
         item.classList.add('selected');
-
-        if (state.useWasm) {
-            log('Asset "' + label + '" — ' + action + ': UI mock. The C++ Wasm engine does not expose entity-spawn/destroy exports yet. Scene is fixed at init (1 ground + 5 boxes).', 'warn');
+        if (label === 'Cube') {
+            addCube();
+        } else if (label === 'Scene') {
+            document.querySelector('[data-action="new"]').click();
+        } else if (label === 'Grid') {
+            document.querySelector('[data-action="toggle-grid"]').click();
         } else {
-            log('Asset "' + label + '" — ' + action + ': UI mock. C++ engine not connected, so no scene change possible.', 'warn');
+            log(`"${label}" is not available in the current web editor preview.`, 'warn');
         }
     });
 });
@@ -748,13 +862,13 @@ document.querySelectorAll('.asset-item').forEach((item) => {
 
 // Performance stats are updated via updatePerfStats() which looks up
 // elements by ID if they exist in the layout.
-function updatePerfStats(fps, ft, tris, calls) {
+function updatePerfStats(fps, frameMs, tris, calls) {
     const f = document.getElementById('fps');
-    const ft = document.getElementById('frame-time');
+    const time = document.getElementById('frame-time');
     const t = document.getElementById('triangles');
     const c = document.getElementById('draw-calls');
     if (f) f.textContent = fps;
-    if (ft) ft.textContent = ft.toFixed(1) + 'ms';
+    if (time) time.textContent = frameMs.toFixed(1) + 'ms';
     if (t) t.textContent = tris;
     if (c) c.textContent = calls;
 }
@@ -783,42 +897,25 @@ function frame(now) {
     lastFrameTime = now;
 
     if (gl && renderer) {
-        // Update engine (physics simulation)
-        if (state.useWasm && engine && engine.tick) {
-            engine.tick(frameTime / 1000);
-        } else if (renderer) {
-            renderer.update(frameTime / 1000);
-        }
-
         const aspect = gl.canvas.width / gl.canvas.height;
 
-        let view, proj, camPos, modelMatrices;
+        let view, proj, camPos;
         if (state.useWasm && engine) {
-            const entityCount = engine.getEntityCount ? engine.getEntityCount() : 0;
-
             view = new Float32Array(16);
             proj = new Float32Array(16);
             engine.getViewMatrix(view);
             engine.getProjMatrix(aspect, proj);
-
-            modelMatrices = [];
-            for (let i = 0; i < entityCount; i++) {
-                const m = new Float32Array(16);
-                engine.getEntityMatrix(i, m);
-                modelMatrices.push(m);
-            }
-            camPos = [0, 0, 8.0];
-
-            renderer.setEntityCount(entityCount);
+            camPos = [0, 3, 8];
         } else {
-            // No Wasm — clear the canvas but do not render fake simulation
-            gl.clearColor(0.02, 0.02, 0.03, 1.0);
-            gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-            updatePerfStats(fps, frameTime, 0, 0);
-            requestAnimationFrame(frame);
-            return;
+            const camera = renderer.getFallbackView(aspect);
+            view = camera.view;
+            proj = camera.proj;
+            camPos = camera.camPos;
         }
 
+        const modelMatrices = state.entities.map((entity) =>
+            composeTransform(entity.position, entity.rotation, entity.scale));
+        renderer.setEntityCount(modelMatrices.length);
         const stats = renderer.render(view, proj, camPos, modelMatrices);
         updatePerfStats(fps, frameTime, stats.triangles, stats.drawCalls);
     }
@@ -832,6 +929,7 @@ function frame(now) {
 
 if (gl && renderer) {
     resize();
+    createDefaultScene();
     // loadWasm() handles all errors internally (timeout, 404, factory errors)
     // and updates the viewport/status accordingly. The frame loop starts
     // regardless — it just renders nothing when Wasm is not connected.

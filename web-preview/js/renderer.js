@@ -101,6 +101,55 @@ function mat4Translation(x, y, z) {
     ]);
 }
 
+function mat4Scale(x, y, z) {
+    return new Float32Array([
+        x, 0, 0, 0,
+        0, y, 0, 0,
+        0, 0, z, 0,
+        0, 0, 0, 1
+    ]);
+}
+
+function mat4RotationX(angle) {
+    const c = Math.cos(angle), s = Math.sin(angle);
+    return new Float32Array([
+        1, 0, 0, 0,
+        0, c, s, 0,
+        0, -s, c, 0,
+        0, 0, 0, 1
+    ]);
+}
+
+function mat4RotationY(angle) {
+    const c = Math.cos(angle), s = Math.sin(angle);
+    return new Float32Array([
+        c, 0, -s, 0,
+        0, 1, 0, 0,
+        s, 0, c, 0,
+        0, 0, 0, 1
+    ]);
+}
+
+function mat4RotationZ(angle) {
+    const c = Math.cos(angle), s = Math.sin(angle);
+    return new Float32Array([
+        c, s, 0, 0,
+        -s, c, 0, 0,
+        0, 0, 1, 0,
+        0, 0, 0, 1
+    ]);
+}
+
+export function composeTransform(position, rotation, scale) {
+    const rx = mat4RotationX(rotation[0]);
+    const ry = mat4RotationY(rotation[1]);
+    const rz = mat4RotationZ(rotation[2]);
+    return mat4Mul(
+        mat4Translation(position[0], position[1], position[2]),
+        mat4Mul(rz, mat4Mul(ry, mat4Mul(rx, mat4Scale(scale[0], scale[1], scale[2]))))
+    );
+}
+
 function normalize3(v) {
     const len = Math.sqrt(v[0]*v[0]+v[1]*v[1]+v[2]*v[2]);
     return len > 0.001 ? [v[0]/len, v[1]/len, v[2]/len] : [0,0,0];
@@ -148,7 +197,7 @@ export class EngineRenderer {
         this.gl = gl;
         this.rotationX = 0.3;
         this.rotationY = 0;
-        this.zoom = 8.0;
+        this.zoomLevel = 8.0;
         this.time = 0;
         this._program = null;
         this._vbo = null;
@@ -233,8 +282,8 @@ export class EngineRenderer {
         this.rotationX += dy;
     }
     zoom(factor) {
-        this.zoom *= factor;
-        this.zoom = Math.max(2.0, Math.min(50, this.zoom));
+        this.zoomLevel *= factor;
+        this.zoomLevel = Math.max(2.0, Math.min(50, this.zoomLevel));
     }
     update(dt) {
         this.time += dt;
@@ -300,7 +349,7 @@ export class EngineRenderer {
     }
 
     getFallbackView(aspect) {
-        const camPos = [0, 0, this.zoom];
+        const camPos = [0, 0, this.zoomLevel];
         return {
             view: mat4LookAt(camPos, [0, 0, 0], [0, 1, 0]),
             proj: mat4Perspective(Math.PI / 4, aspect, 0.1, 100),
