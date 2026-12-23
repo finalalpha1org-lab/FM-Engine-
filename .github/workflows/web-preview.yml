@@ -50,7 +50,12 @@ jobs:
         run: |
           chmod +x web-preview/build-wasm.sh
           echo "emcc version:" && emcc --version | head -1
-          ./web-preview/build-wasm.sh
+          echo "emcc path: $(which emcc)"
+          ./web-preview/build-wasm.sh 2>&1 || {
+            echo "=== BUILD FAILED ==="
+            cat web-preview/wasm/build.log 2>/dev/null || true
+            exit 1
+          }
 
       - name: Prepare Pages artifact
         run: |

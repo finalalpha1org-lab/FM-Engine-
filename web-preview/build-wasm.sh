@@ -46,7 +46,7 @@ emcc \
     -s EXPORTED_FUNCTIONS='["_fm_engine_init","_fm_engine_update","_fm_engine_set_rotation","_fm_engine_set_zoom","_fm_engine_get_model_matrix","_fm_engine_get_view_matrix","_fm_engine_get_proj_matrix","_fm_engine_get_stats","_fm_engine_set_fps","_fm_engine_get_engine_version"]' \
     -s EXPORTED_RUNTIME_METHODS='["cwrap","ccall","getValue","setValue","UTF8ToString","stringToUTF8"]' \
     -s ENVIRONMENT=web \
-    -o "$OUT_DIR/fm_engine.js"
+    -o "$OUT_DIR/fm_engine.js" 2>&1 | tee "$OUT_DIR/build.log"
 
 echo "[FM Engine] Wasm build complete."
 echo "  $OUT_DIR/fm_engine.js"
