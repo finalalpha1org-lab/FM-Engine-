@@ -60,7 +60,11 @@ jobs:
 
       - name: Build full engine Wasm bridge
         run: |
+          set -euo pipefail
           mkdir -p web-preview/wasm
+          # pipefail ensures an emcc failure fails the step (tee's success
+          # would otherwise mask it). The file-existence check confirms the
+          # glue was actually generated before it is deployed.
           emcc web_main.cpp \
             -I . \
             -I engine \
@@ -75,11 +79,13 @@ jobs:
             -s EXPORTED_FUNCTIONS='["_fm_engine_init","_fm_engine_tick","_fm_engine_shutdown","_fm_engine_set_rotation","_fm_engine_set_zoom","_fm_engine_set_camera","_fm_engine_get_view_matrix","_fm_engine_get_proj_matrix","_fm_engine_get_entity_matrix","_fm_engine_get_entity_count","_fm_engine_get_stats","_fm_engine_set_fps","_fm_engine_get_engine_version","_fm_engine_is_initialized"]' \
             -s ENVIRONMENT=web \
             -s SINGLE_FILE=1 \
-            -o web-preview/wasm/fm_engine.js 2>&1 | tee web-preview/wasm/build.log || {
+            -o web-preview/wasm/fm_engine.js 2>&1 | tee web-preview/wasm/build.log
+          if [ ! -s web-preview/wasm/fm_engine.js ]; then
             ERR=$(grep -iE "error|fatal|undefined|cannot|not found" web-preview/wasm/build.log | head -5)
-            echo "::error::Wasm build failed: $ERR"
+            echo "::error::Wasm glue was not generated. Build log errors: $ERR"
             exit 1
-          }
+          fi
+          echo "Wasm glue generated: $(wc -c < web-preview/wasm/fm_engine.js) bytes"
 
       - name: Upload build log on failure
         if: failure()
