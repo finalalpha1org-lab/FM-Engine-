@@ -38,11 +38,12 @@ jobs:
       - name: Validate C++ syntax (host g++)
         run: |
           g++ -std=c++17 -fsyntax-only \
-              -I . -I engine -I engine/core web_main.cpp
+              -I . -I engine -I engine/core -I engine/ecs -I engine/physics \
+              web_main.cpp
 
   # ---------------------------------------------------------------------------
-  # 2. Build: compile the C++ engine bridge to WebAssembly (Emscripten)
-  #    and assemble the static web preview for GitHub Pages.
+  # 2. Build: compile the full C++ engine to WebAssembly (Emscripten)
+  #    and assemble the static web app for GitHub Pages.
   # ---------------------------------------------------------------------------
   build:
     needs: validate
@@ -57,22 +58,24 @@ jobs:
           echo 'int main() { return 0; }' > /tmp/test.cpp
           emcc /tmp/test.cpp -o /tmp/test.js 2>&1 && echo "emcc minimal: PASS" || { echo "emcc minimal: FAIL" >&2; exit 1; }
 
-      - name: Build Wasm bridge
+      - name: Build full engine Wasm bridge
         run: |
           mkdir -p web-preview/wasm
           emcc web_main.cpp \
             -I . \
             -I engine \
             -I engine/core \
+            -I engine/ecs \
+            -I engine/physics \
             -std=c++17 \
             -O0 \
             -s USE_LIBCXX=1 \
             -s MODULARIZE=1 \
             -s EXPORT_NAME=FMEngine \
-            -s EXPORTED_FUNCTIONS='["_fm_engine_init","_fm_engine_update","_fm_engine_set_rotation","_fm_engine_set_zoom","_fm_engine_get_model_matrix","_fm_engine_get_view_matrix","_fm_engine_get_proj_matrix","_fm_engine_get_stats","_fm_engine_set_fps","_fm_engine_get_engine_version"]' \
+            -s EXPORTED_FUNCTIONS='["_fm_engine_init","_fm_engine_tick","_fm_engine_shutdown","_fm_engine_set_rotation","_fm_engine_set_zoom","_fm_engine_set_camera","_fm_engine_get_view_matrix","_fm_engine_get_proj_matrix","_fm_engine_get_entity_matrix","_fm_engine_get_entity_count","_fm_engine_get_stats","_fm_engine_set_fps","_fm_engine_get_engine_version","_fm_engine_is_initialized"]' \
             -s ENVIRONMENT=web \
             -o web-preview/wasm/fm_engine.js 2>&1 | tee web-preview/wasm/build.log || {
-            ERR=$(grep -iE "error|fatal|undefined|cannot|not found" web-preview/wasm/build.log | head -3)
+            ERR=$(grep -iE "error|fatal|undefined|cannot|not found" web-preview/wasm/build.log | head -5)
             echo "::error::Wasm build failed: $ERR"
             exit 1
           }

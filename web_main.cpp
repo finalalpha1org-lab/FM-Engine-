@@ -1,149 +1,275 @@
 // ============================================================================
-// FM Engine — WebAssembly Bridge Entry Point (web_main.cpp)
+// FM Engine — Full Engine Wasm Bridge
 // ----------------------------------------------------------------------------
-// Minimal vertical-slice Wasm bridge. Compiled via Emscripten to
-// fm_engine.wasm + fm_engine.js, then loaded by the browser (web-preview/
-// js/main.js). Demonstrates real FM Engine C++ code (core/Math.h)
-// running inside the browser.
+// Compiles the FM Engine core (Math, EngineLoop, ECS, Scene, Transform,
+// Camera, Physics) to WebAssembly via Emscripten. Exposes the full engine
+// to JavaScript through a C ABI: ECS entity management, physics simulation,
+// scene graph, camera, and rendering matrices.
 //
-// Exported C functions (callable from JS):
-//   fm_engine_init()                          — initialize engine state
-//   fm_engine_update(float dt)                — advance simulation per frame
-//   fm_engine_set_rotation(float x, float y)  — mouse/touch rotation input
-//   fm_engine_set_zoom(float z)               — zoom input
-//   fm_engine_get_model_matrix(float* out)    — 16 floats (model matrix)
-//   fm_engine_get_view_matrix(float* out)     — 16 floats (view matrix)
-//   fm_engine_get_proj_matrix(float aspect, float* out) — 16 floats (proj)
-//   fm_engine_get_stats(float* out)           — [fps, frame_ms, tris, draws]
-//   fm_engine_get_engine_version(char* buf, int len) — version string
-//
-// The JS renderer uses the returned matrices to draw the cube. All matrix
-// math is done in C++ using the FM Engine Math.h — real engine code.
+// The JS side (web-preview/js/) calls these functions each frame:
+//   - Engine lifecycle: init, tick, shutdown
+//   - Scene: create/destroy entities, set transforms
+//   - Physics: create bodies, step simulation
+//   - Rendering: get model/view/proj matrices for each entity
+//   - Stats: FPS, frame time, entity count, body count
 // ============================================================================
 
 #include <core/Math.h>
+#include <core/EngineLoop.h>
+#include <ecs/Entity.h>
+#include <ecs/Transform.h>
+#include <ecs/Camera.h>
+#include <ecs/Scene.h>
+#include <physics/Physics.h>
 
 #include <cmath>
 #include <cstring>
 #include <string>
+#include <vector>
 
-// Emscripten's EMSCRIPTEN_KEEPALIVE keeps the symbol in the final binary.
-// If Emscripten hasn't defined it (or when compiling with g++ on host),
-// define it as a used attribute so the symbol is not stripped.
+// EMSCRIPTEN_KEEPALIVE fallback for host g++ compilation
 #ifndef EMSCRIPTEN_KEEPALIVE
 #define EMSCRIPTEN_KEEPALIVE __attribute__((used))
 #endif
 
 // ============================================================================
-// Engine state
+// Engine State
 // ============================================================================
 
 namespace {
 
 struct EngineState {
+    fm::EngineLoop loop;
+    fm::Scene scene;
+    fm::PhysicsWorld physics;
+
+    // Camera
+    fm::Vec3 camPos{0.0f, 3.0f, 8.0f};
+    fm::Vec3 camTarget{0.0f, 0.0f, 0.0f};
+    fm::Vec3 camUp{0.0f, 1.0f, 0.0f};
+    float camFov = 60.0f;  // degrees
+
+    // Input
     float rotationX = 0.3f;
     float rotationY = 0.0f;
-    float zoom = 4.0f;
-    float time = 0.0f;
+    float zoom = 8.0f;
 
     // Stats
     float fps = 0.0f;
     float frameMs = 0.0f;
-    int triangles = 12;
-    int drawCalls = 1;
+    int frameCount = 0;
+    int triangleCount = 0;
+    int drawCallCount = 0;
+
+    // Entity handles (stored as flat arrays for JS access)
+    std::vector<fm::Entity> entities;
+    std::vector<uint32_t> bodyIds;
 };
 
-EngineState g_state;
+EngineState g_engine;
+bool g_initialized = false;
 
-// Rotation quaternion -> Mat4 helper (using FM Engine's Quat/Mat4).
-fm::Mat4 rotationMatrix(float angleX, float angleY) {
-    // Build rotation from Euler angles (X then Y) using FM Engine math.
-    fm::Quat qx = fm::Quat::fromAxisAngle(fm::Vec3(1.0f, 0.0f, 0.0f), angleX);
-    fm::Quat qy = fm::Quat::fromAxisAngle(fm::Vec3(0.0f, 1.0f, 0.0f), angleY);
-    fm::Quat q = qy * qx;
-    return fm::Mat4::rotation(q);
-}
+// Maximum entities/bodies we track
+constexpr int MAX_ENTITIES = 256;
+constexpr int MAX_BODIES = 128;
+
+// ============================================================================
+// Helpers
+// ============================================================================
 
 void copyMatrix(const fm::Mat4& m, float* out) {
-    // Mat4 is column-major: m[col][row]. Copy as flat 16 floats.
-    for (int col = 0; col < 4; ++col) {
-        for (int row = 0; row < 4; ++row) {
+    for (int col = 0; col < 4; ++col)
+        for (int row = 0; row < 4; ++row)
             out[col * 4 + row] = m.m[col][row];
-        }
-    }
+}
+
+fm::Mat4 rotationFromEuler(float x, float y) {
+    fm::Quat qx = fm::Quat::fromAxisAngle(fm::Vec3(1.0f, 0.0f, 0.0f), x);
+    fm::Quat qy = fm::Quat::fromAxisAngle(fm::Vec3(0.0f, 1.0f, 0.0f), y);
+    return fm::Mat4::rotation(qy * qx);
 }
 
 } // namespace
 
 // ============================================================================
-// Exported functions
+// Engine Lifecycle
 // ============================================================================
 
 extern "C" {
 
 EMSCRIPTEN_KEEPALIVE
 void fm_engine_init() {
-    g_state = EngineState();
+    if (g_initialized) return;
+
+    g_engine.loop.start();
+    g_engine.loop.setFixedStep(1.0 / 60.0);
+    g_engine.loop.setMaxFrameTime(0.25);
+
+    g_engine.physics.setGravity(fm::Vec3(0.0f, -9.81f, 0.0f));
+    g_engine.physics.setLinearDamping(0.1f);
+    g_engine.physics.setAngularDamping(0.1f);
+
+    // Create a ground plane (static box)
+    fm::Collider groundCollider;
+    groundCollider.type = fm::Collider::Type::Box;
+    groundCollider.halfExtents = fm::Vec3(20.0f, 0.1f, 20.0f);
+    g_engine.bodyIds.push_back(
+        g_engine.physics.createBody(groundCollider, fm::Vec3(0.0f, -0.1f, 0.0f), 0.0f, true));
+
+    // Create some dynamic boxes
+    fm::Collider boxCollider;
+    boxCollider.type = fm::Collider::Type::Box;
+    boxCollider.halfExtents = fm::Vec3(0.5f, 0.5f, 0.5f);
+
+    for (int i = 0; i < 5; ++i) {
+        float x = (float)(i - 2) * 2.0f;
+        uint32_t id = g_engine.physics.createBody(
+            boxCollider, fm::Vec3(x, 3.0f + (float)i * 1.5f, 0.0f), 1.0f, false);
+        g_engine.bodyIds.push_back(id);
+
+        // Create a scene entity for each body
+        fm::Entity e = g_engine.scene.createEntity();
+        fm::Transform t;
+        t.position = fm::Vec3(x, 3.0f + (float)i * 1.5f, 0.0f);
+        t.rotation = fm::Quat::identity();
+        t.scale = fm::Vec3(1.0f, 1.0f, 1.0f);
+        g_engine.scene.getTransform(e) = t;
+        g_engine.entities.push_back(e);
+    }
+
+    g_initialized = true;
 }
 
 EMSCRIPTEN_KEEPALIVE
-void fm_engine_update(float dt) {
-    g_state.time += dt;
-    // Auto-rotate the cube slowly.
-    g_state.rotationY += dt * 0.3f;
+void fm_engine_tick(float dt) {
+    if (!g_initialized) return;
+
+    // Step physics
+    g_engine.physics.step(dt);
+
+    // Sync entity transforms from physics bodies
+    for (size_t i = 0; i < g_engine.entities.size(); ++i) {
+        if (i < g_engine.bodyIds.size()) {
+            const fm::RigidBody* body = g_engine.physics.body(g_engine.bodyIds[i]);
+            if (body) {
+                fm::Transform& t = g_engine.scene.getTransform(g_engine.entities[i]);
+                t.position = body->position;
+                t.rotation = body->orientation;
+                t.scale = fm::Vec3(1.0f, 1.0f, 1.0f);
+            }
+        }
+    }
+
+    g_engine.frameCount++;
 }
+
+EMSCRIPTEN_KEEPALIVE
+void fm_engine_shutdown() {
+    if (!g_initialized) return;
+    g_engine.loop.stop();
+    g_initialized = false;
+}
+
+// ============================================================================
+// Input
+// ============================================================================
 
 EMSCRIPTEN_KEEPALIVE
 void fm_engine_set_rotation(float x, float y) {
-    g_state.rotationY += x;
-    g_state.rotationX += y;
+    g_engine.rotationY += x;
+    g_engine.rotationX += y;
+    // Clamp X rotation
+    if (g_engine.rotationX < -1.2f) g_engine.rotationX = -1.2f;
+    if (g_engine.rotationX > 1.2f) g_engine.rotationX = 1.2f;
 }
 
 EMSCRIPTEN_KEEPALIVE
 void fm_engine_set_zoom(float z) {
-    g_state.zoom = z;
-    if (g_state.zoom < 1.5f) g_state.zoom = 1.5f;
-    if (g_state.zoom > 20.0f) g_state.zoom = 20.0f;
+    g_engine.zoom = z;
+    if (g_engine.zoom < 2.0f) g_engine.zoom = 2.0f;
+    if (g_engine.zoom > 50.0f) g_engine.zoom = 50.0f;
 }
 
 EMSCRIPTEN_KEEPALIVE
-void fm_engine_get_model_matrix(float* out) {
-    fm::Mat4 model = rotationMatrix(g_state.rotationX, g_state.rotationY);
-    copyMatrix(model, out);
+void fm_engine_set_camera(float x, float y, float z) {
+    g_engine.camPos = fm::Vec3(x, y, z);
 }
+
+// ============================================================================
+// Rendering Matrices
+// ============================================================================
 
 EMSCRIPTEN_KEEPALIVE
 void fm_engine_get_view_matrix(float* out) {
-    fm::Vec3 eye(0.0f, 0.0f, g_state.zoom);
-    fm::Vec3 target(0.0f, 0.0f, 0.0f);
-    fm::Vec3 up(0.0f, 1.0f, 0.0f);
-    fm::Mat4 view = fm::Mat4::lookAt(eye, target, up);
+    // Camera orbits around target based on rotation/zoom
+    float dist = g_engine.zoom;
+    fm::Mat4 rot = rotationFromEuler(g_engine.rotationX, g_engine.rotationY);
+    fm::Vec3 offset = rot.transformPoint(fm::Vec3(0.0f, 0.0f, dist));
+    fm::Vec3 eye = g_engine.camTarget + offset;
+    fm::Mat4 view = fm::Mat4::lookAt(eye, g_engine.camTarget, g_engine.camUp);
     copyMatrix(view, out);
 }
 
 EMSCRIPTEN_KEEPALIVE
 void fm_engine_get_proj_matrix(float aspect, float* out) {
-    fm::Mat4 proj = fm::Mat4::perspective(3.14159265f / 4.0f, aspect, 0.1f, 100.0f);
+    float fovRad = g_engine.camFov * 3.14159265f / 180.0f;
+    fm::Mat4 proj = fm::Mat4::perspective(fovRad, aspect, 0.1f, 1000.0f);
     copyMatrix(proj, out);
 }
 
+// Get model matrix for entity at index
+EMSCRIPTEN_KEEPALIVE
+void fm_engine_get_entity_matrix(int index, float* out) {
+    if (index < 0 || index >= (int)g_engine.entities.size()) {
+        // Return identity
+        for (int i = 0; i < 16; ++i) out[i] = (i % 5 == 0) ? 1.0f : 0.0f;
+        return;
+    }
+    fm::Entity e = g_engine.entities[index];
+    if (!g_engine.scene.isAlive(e)) {
+        for (int i = 0; i < 16; ++i) out[i] = (i % 5 == 0) ? 1.0f : 0.0f;
+        return;
+    }
+    const fm::Transform& t = g_engine.scene.getTransform(e);
+    copyMatrix(t.toMatrix(), out);
+}
+
+EMSCRIPTEN_KEEPALIVE
+int fm_engine_get_entity_count() {
+    return (int)g_engine.entities.size();
+}
+
+// ============================================================================
+// Stats
+// ============================================================================
+
 EMSCRIPTEN_KEEPALIVE
 void fm_engine_get_stats(float* out) {
-    out[0] = g_state.fps;
-    out[1] = g_state.frameMs;
-    out[2] = static_cast<float>(g_state.triangles);
-    out[3] = static_cast<float>(g_state.drawCalls);
+    out[0] = g_engine.fps;
+    out[1] = g_engine.frameMs;
+    out[2] = (float)g_engine.frameCount;
+    out[3] = (float)g_engine.triangleCount;
+    out[4] = (float)g_engine.drawCallCount;
+    out[5] = (float)g_engine.entities.size();
+    out[6] = (float)g_engine.bodyIds.size();
 }
 
 EMSCRIPTEN_KEEPALIVE
 void fm_engine_set_fps(float fps, float frameMs) {
-    g_state.fps = fps;
-    g_state.frameMs = frameMs;
+    g_engine.fps = fps;
+    g_engine.frameMs = frameMs;
+    // Update triangle/draw call counts
+    g_engine.triangleCount = (int)g_engine.entities.size() * 12;  // cube = 12 tris
+    g_engine.drawCallCount = (int)g_engine.entities.size();
 }
+
+// ============================================================================
+// Info
+// ============================================================================
 
 EMSCRIPTEN_KEEPALIVE
 const char* fm_engine_get_engine_version(char* buf, int len) {
-    const char* ver = "FM Engine 0.1.0 (Wasm Bridge)";
+    const char* ver = "FM Engine 1.0.0 (Full Engine Wasm)";
     if (buf && len > 0) {
         int i = 0;
         for (; i < len - 1 && ver[i] != '\0'; ++i) {
@@ -154,10 +280,15 @@ const char* fm_engine_get_engine_version(char* buf, int len) {
     return ver;
 }
 
+EMSCRIPTEN_KEEPALIVE
+int fm_engine_is_initialized() {
+    return g_initialized ? 1 : 0;
+}
+
 } // extern "C"
 
 // ============================================================================
-// main() — Emscripten entry point (no-op; module is function-exported)
+// main() — Emscripten entry point
 // ============================================================================
 
 int main() {

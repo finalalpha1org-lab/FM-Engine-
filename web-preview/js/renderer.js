@@ -1,7 +1,8 @@
 /**
- * FM Engine — WebGL Cube Renderer
- * Receives model/view/proj matrices (from C++ Wasm bridge or JS fallback)
- * and renders a single lit cube.
+ * FM Engine — WebGL2 Multi-Entity Renderer
+ * Receives model/view/proj matrices from the C++ Wasm engine bridge and
+ * renders all entities (boxes from the physics simulation) with
+ * Blinn-Phong shading, tone mapping, and gamma correction.
  */
 
 // ==========================================================================
@@ -83,18 +84,6 @@ function mat4LookAt(eye, target, up) {
     ]);
 }
 
-function mat4RotateX(m, angle) {
-    const c = Math.cos(angle), s = Math.sin(angle);
-    const r = new Float32Array([1,0,0,0, 0,c,s,0, 0,-s,c,0, 0,0,0,1]);
-    return mat4Mul(m, r);
-}
-
-function mat4RotateY(m, angle) {
-    const c = Math.cos(angle), s = Math.sin(angle);
-    const r = new Float32Array([c,0,-s,0, 0,1,0,0, s,0,c,0, 0,0,0,1]);
-    return mat4Mul(m, r);
-}
-
 function mat4Mul(a, b) {
     const out = new Float32Array(16);
     for (let i = 0; i < 4; i++)
@@ -145,19 +134,18 @@ function createCubeGeometry() {
 // Renderer
 // ==========================================================================
 
-export class HelloCubeRenderer {
+export class EngineRenderer {
     constructor(gl) {
         this.gl = gl;
         this.rotationX = 0.3;
         this.rotationY = 0;
-        this.zoom = 4.0;
+        this.zoom = 8.0;
         this.time = 0;
-        this._triangles = 12;
-        this._drawCalls = 1;
         this._program = null;
         this._vbo = null;
         this._ebo = null;
         this._uniforms = {};
+        this._entityCount = 0;
     }
 
     init() {
@@ -208,7 +196,7 @@ export class HelloCubeRenderer {
         gl.enable(gl.DEPTH_TEST);
         gl.enable(gl.CULL_FACE);
         gl.cullFace(gl.BACK);
-        gl.clearColor(0.06, 0.06, 0.08, 1.0);
+        gl.clearColor(0.05, 0.05, 0.07, 1.0);
 
         return true;
     }
@@ -226,33 +214,25 @@ export class HelloCubeRenderer {
         return shader;
     }
 
-    // --- JS fallback state ---
+    setEntityCount(count) {
+        this._entityCount = count;
+    }
+
+    // JS fallback state
     rotate(dx, dy) {
         this.rotationY += dx;
         this.rotationX += dy;
     }
     zoom(factor) {
         this.zoom *= factor;
-        this.zoom = Math.max(1.5, Math.min(20, this.zoom));
+        this.zoom = Math.max(2.0, Math.min(50, this.zoom));
     }
     update(dt) {
         this.time += dt;
-        this.rotationY += dt * 0.3;
+        this.rotationY += dt * 0.2;
     }
 
-    getMatrices(aspect) {
-        let model = mat4Identity();
-        model = mat4RotateX(model, this.rotationX);
-        model = mat4RotateY(model, this.rotationY);
-
-        const camPos = [0, 0, this.zoom];
-        const view = mat4LookAt(camPos, [0, 0, 0], [0, 1, 0]);
-        const proj = mat4Perspective(Math.PI / 4, aspect, 0.1, 100);
-
-        return { model, view, proj, camPos };
-    }
-
-    render(model, view, proj) {
+    render(view, proj, camPos, modelMatrices) {
         const gl = this.gl;
         if (!this._program) return { triangles: 0, drawCalls: 0 };
 
@@ -267,18 +247,57 @@ export class HelloCubeRenderer {
         gl.vertexAttribPointer(1, 3, gl.FLOAT, false, stride, 3 * 4);
         gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this._ebo);
 
-        gl.uniformMatrix4fv(this._uniforms.model, false, model);
         gl.uniformMatrix4fv(this._uniforms.view, false, view);
         gl.uniformMatrix4fv(this._uniforms.proj, false, proj);
 
         gl.uniform3f(this._uniforms.lightDir, 0.5, -0.7, 0.5);
         gl.uniform3f(this._uniforms.lightColor, 1.0, 0.97, 0.92);
-        gl.uniform3f(this._uniforms.ambientColor, 0.15, 0.18, 0.25);
-        gl.uniform3f(this._uniforms.cameraPos, 0, 0, 4.0);
-        gl.uniform3f(this._uniforms.baseColor, 0.3, 0.5, 0.9);
+        gl.uniform3f(this._uniforms.ambientColor, 0.12, 0.15, 0.22);
+        gl.uniform3f(this._uniforms.cameraPos, camPos[0], camPos[1], camPos[2]);
 
-        gl.drawElements(gl.TRIANGLES, 36, gl.UNSIGNED_SHORT, 0);
+        const matrices = modelMatrices || [];
+        let triangles = 0;
+        let drawCalls = 0;
+        const baseColors = [
+            [0.3, 0.5, 0.9],
+            [0.9, 0.4, 0.4],
+            [0.4, 0.9, 0.5],
+            [0.9, 0.8, 0.3],
+            [0.7, 0.4, 0.9],
+        ];
 
-        return { triangles: this._triangles, drawCalls: this._drawCalls };
+        for (let i = 0; i < matrices.length; i++) {
+            const m = matrices[i];
+            gl.uniformMatrix4fv(this._uniforms.model, false, m);
+            const color = baseColors[i % baseColors.length];
+            gl.uniform3f(this._uniforms.baseColor, color[0], color[1], color[2]);
+            gl.drawElements(gl.TRIANGLES, 36, gl.UNSIGNED_SHORT, 0);
+            triangles += 12;
+            drawCalls++;
+        }
+
+        return { triangles, drawCalls };
+    }
+
+    // JS fallback: generate simple matrix array
+    getFallbackMatrices(count) {
+        const mats = [];
+        for (let i = 0; i < count; i++) {
+            const x = (i - Math.floor(count / 2)) * 2.0;
+            const y = 3.0 + i * 1.5;
+            let m = mat4Identity();
+            m = mat4Mul(m, mat4LookAt([0, y, 0], [0, y, 0], [0, 1, 0]));
+            mats.push(m);
+        }
+        return mats;
+    }
+
+    getFallbackView(aspect) {
+        const camPos = [0, 0, this.zoom];
+        return {
+            view: mat4LookAt(camPos, [0, 0, 0], [0, 1, 0]),
+            proj: mat4Perspective(Math.PI / 4, aspect, 0.1, 100),
+            camPos,
+        };
     }
 }

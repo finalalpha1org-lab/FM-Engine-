@@ -1,16 +1,16 @@
 /**
- * FM Engine — Web Preview Entry Point (Wasm-bridged)
- * Vertical slice: 1 Canvas + FPS/Log panel + 1 sample scene.
+ * FM Engine — Full Engine Web App Entry Point
+ * Landscape-oriented web app running the full FM Engine C++ core
+ * (ECS, Scene, Physics, EngineLoop) compiled to WebAssembly.
  *
- * Loads the compiled C++ engine bridge (fm_engine.wasm) and calls into
- * it each frame. The C++ side computes model/view/proj matrices using
- * FM Engine's Math.h. The JS side renders them with WebGL.
+ * Loads the Wasm module (fm_engine.wasm) and calls into the C++ engine
+ * each frame: physics simulation, entity transform sync, matrix math.
+ * The JS side renders all entities with WebGL2.
  *
- * Falls back to pure-JS matrix math if the Wasm module is not built
- * (e.g., during development before running build-wasm.sh).
+ * Falls back to JS-only simulation when the Wasm module is not built.
  */
 
-import { HelloCubeRenderer } from './renderer.js';
+import { EngineRenderer } from './renderer.js';
 
 // ==========================================================================
 // Logging
@@ -60,7 +60,7 @@ if (!gl) {
 // Wasm Bridge
 // ==========================================================================
 
-let engine = null;          // Wasm module instance (or null if fallback)
+let engine = null;
 let useWasm = false;
 
 async function loadWasm() {
@@ -68,58 +68,55 @@ async function loadWasm() {
         const wasmUrl = new URL('./wasm/fm_engine.js', import.meta.url).href;
         const mod = await import(wasmUrl);
         engine = await mod.default();
-        if (engine && engine.ready) {
+        if (engine.ready) {
             await engine.ready;
         }
-        engine.callMain = engine._malloc
-            ? (() => { engine._malloc(64); })()
-            : null;
+
         // Wrap exported C functions
         engine.init = engine._fm_engine_init ? engine._fm_engine_init.bind(engine) : null;
-        engine.update = engine._fm_engine_update ? engine._fm_engine_update.bind(engine) : null;
-        engine.setRotation = engine._fm_engine_set_rotation
-            ? engine._fm_engine_set_rotation.bind(engine) : null;
-        engine.setZoom = engine._fm_engine_set_zoom
-            ? engine._fm_engine_set_zoom.bind(engine) : null;
-        engine.getModelMatrix = engine._fm_engine_get_model_matrix
-            ? engine._fm_engine_get_model_matrix.bind(engine) : null;
-        engine.getViewMatrix = engine._fm_engine_get_view_matrix
-            ? engine._fm_engine_get_view_matrix.bind(engine) : null;
-        engine.getProjMatrix = engine._fm_engine_get_proj_matrix
-            ? engine._fm_engine_get_proj_matrix.bind(engine) : null;
-        engine.getStats = engine._fm_engine_get_stats
-            ? engine._fm_engine_get_stats.bind(engine) : null;
-        engine.setFps = engine._fm_engine_set_fps
-            ? engine._fm_engine_set_fps.bind(engine) : null;
+        engine.tick = engine._fm_engine_tick ? engine._fm_engine_tick.bind(engine) : null;
+        engine.shutdown = engine._fm_engine_shutdown ? engine._fm_engine_shutdown.bind(engine) : null;
+        engine.setRotation = engine._fm_engine_set_rotation ? engine._fm_engine_set_rotation.bind(engine) : null;
+        engine.setZoom = engine._fm_engine_set_zoom ? engine._fm_engine_set_zoom.bind(engine) : null;
+        engine.setCamera = engine._fm_engine_set_camera ? engine._fm_engine_set_camera.bind(engine) : null;
+        engine.getViewMatrix = engine._fm_engine_get_view_matrix ? engine._fm_engine_get_view_matrix.bind(engine) : null;
+        engine.getProjMatrix = engine._fm_engine_get_proj_matrix ? engine._fm_engine_get_proj_matrix.bind(engine) : null;
+        engine.getEntityMatrix = engine._fm_engine_get_entity_matrix ? engine._fm_engine_get_entity_matrix.bind(engine) : null;
+        engine.getEntityCount = engine._fm_engine_get_entity_count ? engine._fm_engine_get_entity_count.bind(engine) : null;
+        engine.getStats = engine._fm_engine_get_stats ? engine._fm_engine_get_stats.bind(engine) : null;
+        engine.setFps = engine._fm_engine_set_fps ? engine._fm_engine_set_fps.bind(engine) : null;
+        engine.getEngineVersion = engine._fm_engine_get_engine_version ? engine._fm_engine_get_engine_version.bind(engine) : null;
+        engine.isInitialized = engine._fm_engine_is_initialized ? engine._fm_engine_is_initialized.bind(engine) : null;
 
         if (engine.init) {
             engine.init();
-            log('Wasm bridge initialized — C++ engine core loaded.', 'success');
+            log('Full FM Engine initialized — C++ core (ECS + Physics) loaded in Wasm.', 'success');
             useWasm = true;
-            statusEl.textContent = 'WebGL2 · Wasm';
+            statusEl.textContent = (gl instanceof WebGL2RenderingContext ? 'WebGL2' : 'WebGL1') + ' · Wasm';
+
+            const count = engine.getEntityCount ? engine.getEntityCount() : 0;
+            document.getElementById('object-count').textContent = count;
+            document.getElementById('scene-name').textContent = 'Physics Demo Scene';
         }
     } catch (e) {
-        log('Wasm module not built or failed to load: ' + e.message + '. Falling back to JS math.', 'warn');
+        log('Wasm module not built or failed to load: ' + e.message + '. Falling back to JS simulation.', 'warn');
         engine = null;
         useWasm = false;
     }
 }
 
 // ==========================================================================
-// Scene Renderer
+// Renderer
 // ==========================================================================
 
 let renderer = null;
 if (gl) {
-    renderer = new HelloCubeRenderer(gl);
+    renderer = new EngineRenderer(gl);
     if (renderer.init()) {
-        log('Scene "Hello Cube" initialized.', 'success');
-        document.getElementById('scene-name').textContent = 'Hello Cube';
-        document.getElementById('object-count').textContent = '1';
-        document.getElementById('light-info').textContent = 'Directional';
+        log('Engine renderer initialized.', 'success');
     } else {
-        log('Failed to initialize scene.', 'error');
-        statusEl.textContent = 'ERROR: Scene init failed';
+        log('Failed to initialize renderer.', 'error');
+        statusEl.textContent = 'ERROR: Renderer init failed';
     }
 }
 
@@ -155,8 +152,8 @@ function handleRotate(dx, dy) {
 }
 function handleZoom(factor) {
     if (useWasm && engine && engine.setZoom) {
-        const z = engine.getViewMatrix ? 4.0 : 4.0;
-        engine.setZoom((z || 4.0) * factor);
+        const z = 8.0;
+        engine.setZoom(z * factor);
     } else if (renderer) {
         renderer.zoom(factor);
     }
@@ -222,28 +219,42 @@ function frame(now) {
     frameTimeEl.textContent = frameTime.toFixed(1) + 'ms';
 
     if (gl && renderer) {
-        // Update C++ engine (if Wasm) or JS fallback
-        if (useWasm && engine && engine.update) {
-            engine.update(frameTime / 1000);
+        // Update engine (physics simulation)
+        if (useWasm && engine && engine.tick) {
+            engine.tick(frameTime / 1000);
         } else if (renderer) {
             renderer.update(frameTime / 1000);
         }
 
-        // Get matrices: from C++ Wasm or JS fallback
-        let model, view, proj;
         const aspect = gl.canvas.width / gl.canvas.height;
+
+        let view, proj, camPos, modelMatrices;
         if (useWasm && engine) {
-            model = new Float32Array(16);
+            const entityCount = engine.getEntityCount ? engine.getEntityCount() : 0;
+
             view = new Float32Array(16);
             proj = new Float32Array(16);
-            engine.getModelMatrix(model);
             engine.getViewMatrix(view);
             engine.getProjMatrix(aspect, proj);
+
+            modelMatrices = [];
+            for (let i = 0; i < entityCount; i++) {
+                const m = new Float32Array(16);
+                engine.getEntityMatrix(i, m);
+                modelMatrices.push(m);
+            }
+            camPos = [0, 0, 8.0];
+
+            renderer.setEntityCount(entityCount);
         } else {
-            ({ model, view, proj } = renderer.getMatrices(aspect));
+            const fb = renderer.getFallbackView(aspect);
+            view = fb.view;
+            proj = fb.proj;
+            camPos = fb.camPos;
+            modelMatrices = renderer.getFallbackMatrices(5);
         }
 
-        const stats = renderer.render(model, view, proj);
+        const stats = renderer.render(view, proj, camPos, modelMatrices);
         trianglesEl.textContent = stats.triangles;
         drawCallsEl.textContent = stats.drawCalls;
     }
@@ -257,10 +268,9 @@ function frame(now) {
 
 if (gl && renderer) {
     resize();
-    // Try to load Wasm, then start the frame loop.
     loadWasm().then(() => {
         if (!useWasm) {
-            log('Running in JS fallback mode. Run build-wasm.sh to enable C++ engine.', 'warn');
+            log('Running in JS fallback mode. Run build-wasm.sh to enable full C++ engine.', 'warn');
         }
         log('Frame loop started.', 'info');
         requestAnimationFrame(frame);
@@ -271,4 +281,4 @@ if (gl && renderer) {
     });
 }
 
-log('FM Engine Web Preview ready.', 'success');
+log('FM Engine Web App ready.', 'success');
