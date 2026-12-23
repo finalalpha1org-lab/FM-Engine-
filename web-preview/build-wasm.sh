@@ -37,6 +37,7 @@ emcc \
     -s EXPORT_NAME=FMEngine \
     -s EXPORTED_FUNCTIONS='["_fm_engine_init","_fm_engine_tick","_fm_engine_shutdown","_fm_engine_set_rotation","_fm_engine_set_zoom","_fm_engine_set_camera","_fm_engine_get_view_matrix","_fm_engine_get_proj_matrix","_fm_engine_get_entity_matrix","_fm_engine_get_entity_count","_fm_engine_get_stats","_fm_engine_set_fps","_fm_engine_get_engine_version","_fm_engine_is_initialized"]' \
     -s ENVIRONMENT=web \
+    -s SINGLE_FILE=1 \
     -o "$OUT_DIR/fm_engine.js" 2>&1 | tee "$OUT_DIR/build.log"
 
 echo "[FM Engine] Wasm build complete."
