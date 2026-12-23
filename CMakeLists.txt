@@ -73,6 +73,10 @@ endif()
 add_executable(fm_engine_demo main.cpp)
 target_link_libraries(fm_engine_demo PRIVATE FMEngineCore)
 
+# Godot-style Engine singleton + EngineLoop time scale / physics knobs.
+add_executable(engine_test tests/engine_test.cpp)
+target_link_libraries(engine_test PRIVATE FMEngineCore)
+
 # ---- Leak / memory-safety regression test --------------------------------
 # Build with AddressSanitizer + UBSan to catch leaks and memory errors in
 # every subsystem's create/destroy path. Enable with -DFM_ASAN=ON.

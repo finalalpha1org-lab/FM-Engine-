@@ -479,23 +479,41 @@ public:
         elapsedTime += deltaTime;
         frameCount++;
 
-        // Clamp: never feed more than maxFrameTime into the fixed-step
-        // loop, so a lag spike can't make hundreds of steps run at once.
-        clampedDeltaTime = deltaTime;
-        double frameDelta = clampedDeltaTime;
+        // Apply the effective time scale (game * user), frozen to 0 when
+        // freeze_time_scale is set. This scales the frame delta fed into the
+        // fixed-step loop (slow-motion / fast-forward support).
+        double effectiveScale = freezeTimeScale ? 0.0 : timeScale_;
+        double frameDelta = deltaTime * effectiveScale;
+
+        // Clamp: never feed more than maxFrameTime into the fixed-step loop,
+        // so a lag spike can't make hundreds of steps run at once.
+        clampedDeltaTime = frameDelta;
         if (frameDelta > maxFrameTime) {
             frameDelta = maxFrameTime;
             clampedDeltaTime = maxFrameTime;
         }
         timeAccumulator += frameDelta;
 
-        // Run as many fixed steps as the accumulated time allows.
+        // Physics jitter fix: a remainder smaller than the threshold is not
+        // worth a step, so discard it to avoid one-step jitter on slow or
+        // variable-rate frames.
+        if (physicsJitterFix > 0.0 && timeAccumulator > 0.0 &&
+            timeAccumulator < physicsJitterFix) {
+            timeAccumulator = 0.0;
+        }
+
+        // Run as many fixed steps as the accumulated time allows, capped by
+        // the max physics steps per frame so a lag spike can't stall the frame.
+        const int stepCap = userTimeScale > 1.0 ? maxUserPhysicsStepsPerFrame
+                                                : maxPhysicsStepsPerFrame;
+        int stepsRun = 0;
         if (autoProfile_ && profileFixedSteps_) {
             profiler_.beginScope("FixedSteps");
         }
-        while (timeAccumulator >= fixedStep) {
+        while (timeAccumulator >= fixedStep && stepsRun < stepCap) {
             timeAccumulator -= fixedStep;
             fixedStepCount++;
+            stepsRun++;
             if (fixedUpdateCallback) {
                 fixedUpdateCallback(fixedStep);
             }
@@ -544,9 +562,89 @@ public:
     double getAlpha() const { return alpha; }
     double getElapsedTime() const { return elapsedTime; }
 
+    // ---- Time scale (mirrors Godot Engine's time-scale system) ------------
+    // The frame delta fed into the fixed-step loop is multiplied by the
+    // effective time scale (game * user). freeze_time_scale forces the
+    // effective scale to 0 (the loop keeps running, time stops advancing).
+
+    // Game time scale: the developer/user-controlled multiplier. Any value
+    // is accepted (0 freezes effectively, values > 1 speed up, < 1 slow down).
+    void setTimeScale(double p_scale) {
+        gameTimeScale = p_scale;
+        updateTimeScale();
+    }
+
+    // Returns 0.0 when frozen, otherwise the game time scale.
+    double getTimeScale() const { return freezeTimeScale ? 0.0 : gameTimeScale; }
+
+    void setUserTimeScale(double p_scale) {
+        userTimeScale = p_scale;
+        updateTimeScale();
+    }
+
+    double getUserTimeScale() const { return userTimeScale; }
+
+    // Effective multiplier applied to the frame delta (0.0 when frozen).
+    double getEffectiveTimeScale() const {
+        return freezeTimeScale ? 0.0 : timeScale_;
+    }
+
+    // The unfrozen effective scale, regardless of freeze_time_scale.
+    double getUnfrozenTimeScale() const { return timeScale_; }
+
+    void setFreezeTimeScale(bool p_frozen) { freezeTimeScale = p_frozen; }
+    bool isFreezeTimeScale() const { return freezeTimeScale; }
+
+    // ---- Physics knobs (mirrors Godot Engine's physics settings) ----------
+
+    // Physics ticks per second. Setting this also updates the fixed step
+    // size to 1 / ips so the two stay consistent. Values <= 0 are ignored.
+    void setPhysicsTicksPerSecond(int p_ips) {
+        if (p_ips <= 0) return;
+        physicsTicksPerSecond = p_ips;
+        fixedStep = 1.0 / static_cast<double>(p_ips);
+        updateTimeScale();
+    }
+
+    int getPhysicsTicksPerSecond() const { return physicsTicksPerSecond; }
+
+    // ips scaled by the user time scale, at least 1 (mirrors Godot).
+    int getUserPhysicsTicksPerSecond() const { return userIps; }
+
+    // Maximum fixed steps run per tick. Values <= 0 are ignored.
+    void setMaxPhysicsStepsPerFrame(int p_max_steps) {
+        if (p_max_steps <= 0) return;
+        maxPhysicsStepsPerFrame = p_max_steps;
+        updateTimeScale();
+    }
+
+    int getMaxPhysicsStepsPerFrame() const { return maxPhysicsStepsPerFrame; }
+
+    // The per-frame step cap scaled by the user time scale (mirrors Godot's
+    // max_user_physics_steps_per_frame).
+    int getUserMaxPhysicsStepsPerFrame() const { return maxUserPhysicsStepsPerFrame; }
+
+    // Physics jitter threshold in seconds: accumulated remainders smaller
+    // than this are discarded instead of running a single jittery step.
+    void setPhysicsJitterFix(double p_threshold) {
+        physicsJitterFix = p_threshold < 0.0 ? 0.0 : p_threshold;
+    }
+
+    double getPhysicsJitterFix() const { return physicsJitterFix; }
+
     Profiler& profiler() { return profiler_; }
 
 private:
+    // Recomputes the derived time-scale values (mirrors Godot's
+    // Engine::_update_time_scale): the effective scale, the user-scaled
+    // physics ticks per second, and the user-scaled per-frame step cap.
+    void updateTimeScale() {
+        timeScale_ = userTimeScale * gameTimeScale;
+        userIps = std::max(1, static_cast<int>(physicsTicksPerSecond * userTimeScale));
+        maxUserPhysicsStepsPerFrame = std::max(maxPhysicsStepsPerFrame,
+            static_cast<int>(maxPhysicsStepsPerFrame * userTimeScale));
+    }
+
     bool running = false;
     int frameCount = 0;
     int fixedStepCount = 0;
@@ -557,6 +655,15 @@ private:
     double fixedStep = 1.0 / 60.0;
     double maxFrameTime = 0.25;
     double timeAccumulator = 0.0;
+    double gameTimeScale = 1.0;
+    double userTimeScale = 1.0;
+    double timeScale_ = 1.0;
+    bool freezeTimeScale = false;
+    int physicsTicksPerSecond = 60;
+    int userIps = 60;
+    int maxPhysicsStepsPerFrame = 5;
+    int maxUserPhysicsStepsPerFrame = 5;
+    double physicsJitterFix = 0.0;
     std::chrono::steady_clock::time_point lastTickTime;
     FixedUpdateCallback fixedUpdateCallback;
     Profiler profiler_;
