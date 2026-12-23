@@ -48,16 +48,13 @@ jobs:
           git checkout 3.1.64
           ./emsdk install 3.1.64
           ./emsdk activate 3.1.64
-          echo "EMSDK=$PWD/emsdk" >> $GITHUB_ENV
-          echo "EMSDK_NODE=$PWD/node/3.1.64_64bit/bin/node" >> $GITHUB_ENV
-          echo "EM_CONFIG=$PWD/.emscripten" >> $GITHUB_ENV
-          echo "PATH=$PWD/upstream/emscripten:$PWD/node/3.1.64_64bit/bin:$PATH" >> $GITHUB_ENV
 
       - name: Build Wasm bridge
         run: |
           source /tmp/emsdk/emsdk_env.sh
           chmod +x web-preview/build-wasm.sh
           ./web-preview/build-wasm.sh
+        shell: bash
 
       - name: Prepare Pages artifact
         run: |
