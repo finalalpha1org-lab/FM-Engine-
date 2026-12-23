@@ -59,12 +59,13 @@ jobs:
           emcc /tmp/test.cpp -o /tmp/test.js 2>&1 && echo "emcc minimal: PASS" || { echo "emcc minimal: FAIL" >&2; exit 1; }
 
       - name: Build full engine Wasm bridge
+        shell: bash
         run: |
+          set +e          # disable errexit so we can capture emcc's exit code and report errors
           set -uo pipefail
           mkdir -p web-preview/wasm
-          # Capture emcc output and exit code explicitly (no set -e so we can
-          # report the errors). pipefail makes the pipeline reflect emcc's
-          # failure instead of tee's success.
+          # Capture emcc output and exit code explicitly. pipefail makes the
+          # pipeline reflect emcc's failure instead of tee's success.
           emcc web_main.cpp \
             -I . \
             -I engine \
