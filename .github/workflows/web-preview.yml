@@ -50,8 +50,10 @@ jobs:
 
       - name: Test emcc with Math.h
         run: |
-          echo '#include <core/Math.h>
-int main() { fm::Mat4 m = fm::Mat4::identity(); return (int)m.m[0][0]; }' > /tmp/test_math.cpp
+          cat > /tmp/test_math.cpp << 'EOF'
+          #include <core/Math.h>
+          int main() { fm::Mat4 m = fm::Mat4::identity(); return (int)m.m[0][0]; }
+          EOF
           emcc /tmp/test_math.cpp -I . -I engine -I engine/core -std=c++17 -o /tmp/test_math.js 2>&1 && echo "emcc Math.h: PASS" || { echo "emcc Math.h: FAIL" >&2; exit 1; }
 
       - name: Build Wasm bridge
