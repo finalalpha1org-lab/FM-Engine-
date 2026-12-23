@@ -43,13 +43,18 @@ jobs:
           g++ -std=c++17 -fsyntax-only \
               -I . -I engine -I engine/core web_main.cpp
 
+      - name: Test emcc with minimal file
+        run: |
+          echo 'int main() { return 0; }' > /tmp/test.cpp
+          emcc /tmp/test.cpp -o /tmp/test.js 2>&1 && echo "emcc minimal test: PASS" || { echo "emcc minimal test: FAIL" >&2; cat /tmp/test.js.log 2>/dev/null >&2; exit 1; }
+
       - name: Build Wasm bridge
         run: |
           chmod +x web-preview/build-wasm.sh
           echo "emcc version:" && emcc --version | head -1
           ./web-preview/build-wasm.sh > web-preview/wasm/build.log 2>&1 || {
-            echo "=== BUILD FAILED — last 20 lines of emcc output ===" >&2
-            tail -20 web-preview/wasm/build.log >&2
+            echo "=== BUILD FAILED — last 30 lines ===" >&2
+            tail -30 web-preview/wasm/build.log >&2
             exit 1
           }
 
