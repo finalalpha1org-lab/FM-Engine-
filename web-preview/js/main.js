@@ -33,6 +33,13 @@ function log(msg, type = 'info') {
 
 const canvas = document.getElementById('canvas');
 const statusEl = document.getElementById('status');
+const viewportStatusEl = document.getElementById('viewport-status');
+
+function setViewportStatus(msg, cls = '') {
+    if (!viewportStatusEl) return;
+    viewportStatusEl.textContent = msg;
+    viewportStatusEl.className = cls;
+}
 
 let gl = null;
 try {
@@ -65,7 +72,9 @@ let useWasm = false;
 
 async function loadWasm() {
     try {
-        const wasmUrl = new URL('./wasm/fm_engine.js', import.meta.url).href;
+        // main.js lives in js/, the Wasm glue is in the sibling wasm/ dir,
+        // so the correct relative path is ../wasm/fm_engine.js.
+        const wasmUrl = new URL('../wasm/fm_engine.js', import.meta.url).href;
         const mod = await import(wasmUrl);
         engine = await mod.default();
         if (engine.ready) {
@@ -93,6 +102,7 @@ async function loadWasm() {
             log('Full FM Engine initialized — C++ core (ECS + Physics) loaded in Wasm.', 'success');
             useWasm = true;
             statusEl.textContent = (gl instanceof WebGL2RenderingContext ? 'WebGL2' : 'WebGL1') + ' · Wasm';
+            setViewportStatus('', 'hidden');  // hide overlay, 3D is rendering
 
             const count = engine.getEntityCount ? engine.getEntityCount() : 0;
             document.getElementById('object-count').textContent = count;
@@ -102,6 +112,7 @@ async function loadWasm() {
         log('Wasm module not built or failed to load: ' + e.message + '. Falling back to JS simulation.', 'warn');
         engine = null;
         useWasm = false;
+        setViewportStatus('JS fallback mode — run build-wasm.sh for the full C++ engine', 'warn');
     }
 }
 
@@ -114,10 +125,14 @@ if (gl) {
     renderer = new EngineRenderer(gl);
     if (renderer.init()) {
         log('Engine renderer initialized.', 'success');
+        setViewportStatus('Loading C++ engine (Wasm)…');
     } else {
         log('Failed to initialize renderer.', 'error');
         statusEl.textContent = 'ERROR: Renderer init failed';
+        setViewportStatus('WebGL shader init failed — this browser may not support WebGL2', 'error');
     }
+} else {
+    setViewportStatus('No WebGL available in this browser', 'error');
 }
 
 // ==========================================================================

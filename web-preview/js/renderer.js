@@ -92,6 +92,15 @@ function mat4Mul(a, b) {
     return out;
 }
 
+function mat4Translation(x, y, z) {
+    return new Float32Array([
+        1, 0, 0, 0,
+        0, 1, 0, 0,
+        0, 0, 1, 0,
+        x, y, z, 1
+    ]);
+}
+
 function normalize3(v) {
     const len = Math.sqrt(v[0]*v[0]+v[1]*v[1]+v[2]*v[2]);
     return len > 0.001 ? [v[0]/len, v[1]/len, v[2]/len] : [0,0,0];
@@ -279,15 +288,13 @@ export class EngineRenderer {
         return { triangles, drawCalls };
     }
 
-    // JS fallback: generate simple matrix array
+    // JS fallback: generate simple matrix array (cubes in a row on the ground)
     getFallbackMatrices(count) {
         const mats = [];
         for (let i = 0; i < count; i++) {
             const x = (i - Math.floor(count / 2)) * 2.0;
-            const y = 3.0 + i * 1.5;
-            let m = mat4Identity();
-            m = mat4Mul(m, mat4LookAt([0, y, 0], [0, y, 0], [0, 1, 0]));
-            mats.push(m);
+            const y = 0.5;
+            mats.push(mat4Translation(x, y, 0));
         }
         return mats;
     }
