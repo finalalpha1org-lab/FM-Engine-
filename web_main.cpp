@@ -28,11 +28,9 @@
 #include <string>
 
 // Emscripten's EMSCRIPTEN_KEEPALIVE keeps the symbol in the final binary.
-// When compiling with Emscripten, include its header to get the macro.
-// When compiling with g++ (host), define it as a no-op used attribute.
-#ifdef EMSCRIPTEN
-#include <emscripten.h>
-#else
+// If Emscripten hasn't defined it (or when compiling with g++ on host),
+// define it as a used attribute so the symbol is not stripped.
+#ifndef EMSCRIPTEN_KEEPALIVE
 #define EMSCRIPTEN_KEEPALIVE __attribute__((used))
 #endif
 
