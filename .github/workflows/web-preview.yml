@@ -23,13 +23,10 @@ jobs:
   # ---------------------------------------------------------------------------
   build:
     runs-on: ubuntu-latest
+    container:
+      image: emscripten/emsdk:3.1.64
     steps:
       - uses: actions/checkout@v4
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
 
       - name: Validate JS syntax
         run: |
@@ -41,16 +38,10 @@ jobs:
           g++ -std=c++17 -fsyntax-only \
               -I . -I engine -I engine/core web_main.cpp
 
-      - name: Setup Emscripten
-        uses: emscripten-core/setup-emsdk@v4
-        with:
-          version: 3.1.64
-
       - name: Build Wasm bridge
         run: |
           chmod +x web-preview/build-wasm.sh
           echo "emcc version:" && emcc --version | head -1
-          echo "emcc path: $(which emcc)"
           ./web-preview/build-wasm.sh 2>&1 || {
             echo "=== BUILD FAILED ==="
             echo "--- build.log contents ---"
