@@ -1415,3 +1415,14 @@ add_test(NAME fluid_simulation_test COMMAND fluid_simulation_test)
 add_executable(path_tracing_test tests/path_tracing_test.cpp)
 target_include_directories(path_tracing_test PRIVATE engine engine/core engine/rendering engine/math engine/physics)
 add_test(NAME path_tracing_test COMMAND path_tracing_test)
+
+# ============================================================================
+# SceneRenderer: Unified Render Pipeline
+# (Godot RendererSceneRender / Unreal renderer+RDG / Unity SRP Render)
+# ============================================================================
+add_executable(scene_renderer_test tests/scene_renderer_test.cpp
+               engine/rhi/null/NullBackend.cpp
+               engine/rhi/BackendFactory.cpp)
+target_link_libraries(scene_renderer_test PRIVATE FMEngineCore)
+target_compile_options(scene_renderer_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(scene_renderer_test PRIVATE -fsanitize=address,undefined)
