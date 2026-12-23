@@ -48,8 +48,8 @@ jobs:
           chmod +x web-preview/build-wasm.sh
           echo "emcc version:" && emcc --version | head -1
           ./web-preview/build-wasm.sh > web-preview/wasm/build.log 2>&1 || {
-            echo "=== BUILD FAILED — last 20 lines of emcc output ==="
-            tail -20 web-preview/wasm/build.log
+            echo "=== BUILD FAILED — last 20 lines of emcc output ===" >&2
+            tail -20 web-preview/wasm/build.log >&2
             exit 1
           }
 
