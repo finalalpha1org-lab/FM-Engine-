@@ -46,15 +46,14 @@ jobs:
       - name: Test emcc with minimal file
         run: |
           echo 'int main() { return 0; }' > /tmp/test.cpp
-          emcc /tmp/test.cpp -o /tmp/test.js 2>&1 && echo "emcc minimal test: PASS" || { echo "emcc minimal test: FAIL" >&2; cat /tmp/test.js.log 2>/dev/null >&2; exit 1; }
+          emcc /tmp/test.cpp -o /tmp/test.js 2>&1 && echo "emcc minimal: PASS" || { echo "emcc minimal: FAIL" >&2; exit 1; }
 
       - name: Build Wasm bridge
         run: |
           chmod +x web-preview/build-wasm.sh
-          echo "emcc version:" && emcc --version | head -1
           ./web-preview/build-wasm.sh > web-preview/wasm/build.log 2>&1 || {
-            echo "=== BUILD FAILED — last 30 lines ===" >&2
-            tail -30 web-preview/wasm/build.log >&2
+            echo "BUILD_ERROR:" >&2
+            grep -iE "error|fatal|undefined|cannot|not found" web-preview/wasm/build.log | head -3 >&2
             exit 1
           }
 
