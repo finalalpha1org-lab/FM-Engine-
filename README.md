@@ -54,6 +54,20 @@ ctest --test-dir build
 
 The test suite is verified with AddressSanitizer and UndefinedBehaviorSanitizer.
 
+## Web Editor Preview
+
+Serve `web-preview/` over HTTP (ES modules do not load reliably from `file://`):
+
+```bash
+python3 -m http.server 8000 --directory web-preview
+```
+
+Open `http://localhost:8000`. The browser editor supports adding, selecting,
+duplicating and deleting cubes, editing transforms, undo/redo, and importing
+or downloading scenes as JSON. The JavaScript preview remains editable when
+the optional C++ WebAssembly runtime has not been built; build that runtime
+with `web-preview/build-wasm.sh` after enabling the Emscripten SDK.
+
 ## Licensing
 
 ### Godot-Derived Code (MIT)

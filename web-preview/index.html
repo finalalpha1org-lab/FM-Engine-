@@ -196,7 +196,12 @@
   }
   #viewport-status.hidden { display: none; }
   #viewport-status.error { color: #f66; }
-  #viewport-status.warn { color: #cc9; }
+  #viewport-status.warn {
+    inset: auto 8px 8px; justify-content: flex-start;
+    padding: 6px 8px; background: rgba(10,10,14,0.82);
+    border: 1px solid #3a3a1a; border-radius: 4px;
+    font-size: 10px; text-align: left;
+  }
 
   /* ---------- Right panel: Inspector ---------- */
   #right-panel {
@@ -279,6 +284,8 @@
     color: #aab; font-family: 'Consolas', monospace;
     font-size: 10px; outline: none;
   }
+  .insp-value input::-webkit-inner-spin-button,
+  .insp-value input::-webkit-outer-spin-button { margin: 0; }
   .insp-vec3 {
     display: flex; gap: 3px; flex: 1;
   }
@@ -360,6 +367,7 @@
 </div>
 
 <div id="app">
+  <input id="scene-file-input" type="file" accept=".json,application/json" hidden>
 
   <!-- ==================== TOP BAR ==================== -->
   <div id="topbar">
