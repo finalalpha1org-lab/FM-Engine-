@@ -60,11 +60,11 @@ jobs:
 
       - name: Build full engine Wasm bridge
         run: |
-          set -euo pipefail
+          set -uo pipefail
           mkdir -p web-preview/wasm
-          # pipefail ensures an emcc failure fails the step (tee's success
-          # would otherwise mask it). The file-existence check confirms the
-          # glue was actually generated before it is deployed.
+          # Capture emcc output and exit code explicitly (no set -e so we can
+          # report the errors). pipefail makes the pipeline reflect emcc's
+          # failure instead of tee's success.
           emcc web_main.cpp \
             -I . \
             -I engine \
@@ -80,9 +80,13 @@ jobs:
             -s ENVIRONMENT=web \
             -s SINGLE_FILE=1 \
             -o web-preview/wasm/fm_engine.js 2>&1 | tee web-preview/wasm/build.log
-          if [ ! -s web-preview/wasm/fm_engine.js ]; then
-            ERR=$(grep -iE "error|fatal|undefined|cannot|not found" web-preview/wasm/build.log | head -5)
-            echo "::error::Wasm glue was not generated. Build log errors: $ERR"
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" -ne 0 ] || [ ! -s web-preview/wasm/fm_engine.js ]; then
+            echo "::error::Wasm build failed (emcc exit $rc)"
+            echo "::error::Last 15 error lines from build log:"
+            grep -iE "error|fatal|undefined reference|cannot find" web-preview/wasm/build.log | tail -15 | sed 's/^/::error::/'
+            echo "--- full build log (last 40 lines) ---"
+            tail -40 web-preview/wasm/build.log
             exit 1
           fi
           echo "Wasm glue generated: $(wc -c < web-preview/wasm/fm_engine.js) bytes"
