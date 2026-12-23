@@ -4,10 +4,22 @@
 #include <deque>
 #include <functional>
 #include <map>
-#include <mutex>
 #include <string>
 #include <utility>
 #include <vector>
+
+// Emscripten/Wasm compatibility: std::mutex requires pthread support, which
+// the single-threaded web build does not enable. Use the no-op shims from
+// WasmCompat.h so the same header compiles cleanly for both native and wasm.
+#if defined(__EMSCRIPTEN__)
+#include <core/WasmCompat.h>
+#define FM_MUTEX fm::NoOpMutex
+#define FM_LOCK_GUARD fm::NoOpLockGuard
+#else
+#include <mutex>
+#define FM_MUTEX std::mutex
+#define FM_LOCK_GUARD std::lock_guard
+#endif
 
 // FM Engine EngineLoop — reusable timekeeping core.
 //
@@ -32,7 +44,7 @@ class Profiler {
 public:
     void beginFrame() {
         auto now = std::chrono::steady_clock::now();
-        std::lock_guard<std::mutex> lock(mutex_);
+        FM_LOCK_GUARD<FM_MUTEX> lock(mutex_);
         frameStart_ = now;
         frameTime_ = 0.0;
         inFrame_ = true;
@@ -42,7 +54,7 @@ public:
 
     void endFrame() {
         auto now = std::chrono::steady_clock::now();
-        std::lock_guard<std::mutex> lock(mutex_);
+        FM_LOCK_GUARD<FM_MUTEX> lock(mutex_);
         if (!scopeStarts_.empty()) {
             while (!scopeStarts_.empty()) {
                 auto& last = scopeStarts_.back();
@@ -61,7 +73,7 @@ public:
 
     void beginScope(const std::string& name) {
         auto now = std::chrono::steady_clock::now();
-        std::lock_guard<std::mutex> lock(mutex_);
+        FM_LOCK_GUARD<FM_MUTEX> lock(mutex_);
         if (!scopeStarts_.empty()) {
             auto& last = scopeStarts_.back();
             scopeTimes_[last.first] +=
@@ -73,7 +85,7 @@ public:
     void endScope() {
         if (scopeStarts_.empty()) return;
         auto now = std::chrono::steady_clock::now();
-        std::lock_guard<std::mutex> lock(mutex_);
+        FM_LOCK_GUARD<FM_MUTEX> lock(mutex_);
         auto& last = scopeStarts_.back();
         scopeTimes_[last.first] +=
             std::chrono::duration<double>(now - last.second).count();
@@ -81,18 +93,18 @@ public:
     }
 
     double scopeTime(const std::string& name) const {
-        std::lock_guard<std::mutex> lock(mutex_);
+        FM_LOCK_GUARD<FM_MUTEX> lock(mutex_);
         auto it = scopeTimes_.find(name);
         return it != scopeTimes_.end() ? it->second : 0.0;
     }
 
     std::map<std::string, double> allScopeTimes() const {
-        std::lock_guard<std::mutex> lock(mutex_);
+        FM_LOCK_GUARD<FM_MUTEX> lock(mutex_);
         return scopeTimes_;
     }
 
     std::vector<std::pair<std::string, double>> topScopes(int n = 5) const {
-        std::lock_guard<std::mutex> lock(mutex_);
+        FM_LOCK_GUARD<FM_MUTEX> lock(mutex_);
         std::vector<std::pair<std::string, double>> entries(scopeTimes_.begin(), scopeTimes_.end());
         std::sort(entries.begin(), entries.end(),
             [](const auto& a, const auto& b) { return a.second > b.second; });
@@ -101,12 +113,12 @@ public:
     }
 
     double frameTime() const {
-        std::lock_guard<std::mutex> lock(mutex_);
+        FM_LOCK_GUARD<FM_MUTEX> lock(mutex_);
         return frameTime_;
     }
 
     double averageFrameTime() const {
-        std::lock_guard<std::mutex> lock(mutex_);
+        FM_LOCK_GUARD<FM_MUTEX> lock(mutex_);
         if (frameTimes_.empty()) return 0.0;
         double sum = 0.0;
         for (double t : frameTimes_) sum += t;
@@ -119,12 +131,12 @@ public:
     }
 
     size_t frameCount() const {
-        std::lock_guard<std::mutex> lock(mutex_);
+        FM_LOCK_GUARD<FM_MUTEX> lock(mutex_);
         return frameTimes_.size();
     }
 
     void reset() {
-        std::lock_guard<std::mutex> lock(mutex_);
+        FM_LOCK_GUARD<FM_MUTEX> lock(mutex_);
         scopeStarts_.clear();
         scopeTimes_.clear();
         frameTimes_.clear();
@@ -132,7 +144,7 @@ public:
     }
 
     void setMaxFrameHistory(size_t count) {
-        std::lock_guard<std::mutex> lock(mutex_);
+        FM_LOCK_GUARD<FM_MUTEX> lock(mutex_);
         maxFrameHistory_ = count;
         while (frameTimes_.size() > maxFrameHistory_) {
             frameTimes_.pop_front();
@@ -140,7 +152,7 @@ public:
     }
 
 private:
-    mutable std::mutex mutex_;
+    mutable FM_MUTEX mutex_;
     std::vector<std::pair<std::string, std::chrono::steady_clock::time_point>> scopeStarts_;
     std::map<std::string, double> scopeTimes_;
     std::chrono::steady_clock::time_point frameStart_;
@@ -230,7 +242,7 @@ public:
                        const std::string& stringValue,
                        const std::string& description = "",
                        bool hidden = false) {
-        std::lock_guard<std::mutex> lock(mutex_);
+        FM_LOCK_GUARD<FM_MUTEX> lock(mutex_);
         auto it = vars_.find(name);
         if (it != vars_.end()) return it->second;
         auto result = vars_.emplace(name, CVar(name, type,
@@ -263,13 +275,13 @@ public:
     }
 
     const CVar* get(const std::string& name) const {
-        std::lock_guard<std::mutex> lock(mutex_);
+        FM_LOCK_GUARD<FM_MUTEX> lock(mutex_);
         auto it = vars_.find(name);
         return it != vars_.end() ? &it->second : nullptr;
     }
 
     bool set(const std::string& name, double v) {
-        std::lock_guard<std::mutex> lock(mutex_);
+        FM_LOCK_GUARD<FM_MUTEX> lock(mutex_);
         auto it = vars_.find(name);
         if (it == vars_.end()) return false;
         it->second.setByType(v);
@@ -277,7 +289,7 @@ public:
     }
 
     bool setString(const std::string& name, const std::string& v) {
-        std::lock_guard<std::mutex> lock(mutex_);
+        FM_LOCK_GUARD<FM_MUTEX> lock(mutex_);
         auto it = vars_.find(name);
         if (it == vars_.end()) return false;
         if (it->second.type() == CVarType::String) {
@@ -304,7 +316,7 @@ public:
     }
 
     std::vector<const CVar*> allCVars(bool includeHidden = false) const {
-        std::lock_guard<std::mutex> lock(mutex_);
+        FM_LOCK_GUARD<FM_MUTEX> lock(mutex_);
         std::vector<const CVar*> result;
         for (const auto& [name, cvar] : vars_) {
             if (!includeHidden && cvar.hidden()) continue;
@@ -314,7 +326,7 @@ public:
     }
 
     std::map<std::string, std::string> exportConfig() const {
-        std::lock_guard<std::mutex> lock(mutex_);
+        FM_LOCK_GUARD<FM_MUTEX> lock(mutex_);
         std::map<std::string, std::string> result;
         for (const auto& [name, cvar] : vars_) {
             switch (cvar.type()) {
@@ -364,12 +376,12 @@ public:
     }
 
     void clear() {
-        std::lock_guard<std::mutex> lock(mutex_);
+        FM_LOCK_GUARD<FM_MUTEX> lock(mutex_);
         vars_.clear();
     }
 
 private:
-    mutable std::mutex mutex_;
+    mutable FM_MUTEX mutex_;
     std::map<std::string, CVar> vars_;
 };
 
