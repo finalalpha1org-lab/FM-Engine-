@@ -152,3 +152,12 @@ const char* fm_engine_get_engine_version(char* buf, int len) {
 }
 
 } // extern "C"
+
+// ============================================================================
+// main() — Emscripten entry point (no-op; module is function-exported)
+// ============================================================================
+
+int main() {
+    fm_engine_init();
+    return 0;
+}

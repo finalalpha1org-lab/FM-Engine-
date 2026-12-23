@@ -23,7 +23,6 @@ echo "  Output:     $OUT_DIR"
 mkdir -p "$OUT_DIR"
 
 # Flags:
-#   --no-entry            — no main() function; module exposes exported C functions
 #   -s MODULARIZE=1       — export a JS module (ES6 default export)
 #   -s EXPORT_NAME=FMEngine — module factory name
 #   -s ALLOW_MEMORY_GROWTH=1 — let Wasm heap grow
@@ -33,7 +32,6 @@ mkdir -p "$OUT_DIR"
 #   -s ENVIRONMENT=web    — target browser only
 
 emcc \
-    --no-entry \
     "$REPO_ROOT/web_main.cpp" \
     -I "$REPO_ROOT" \
     -I "$REPO_ROOT/engine" \
