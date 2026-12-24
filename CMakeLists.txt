@@ -1513,3 +1513,12 @@ add_executable(godot_core4_test tests/godot_core4_test.cpp)
 target_link_libraries(godot_core4_test PRIVATE FMEngineCore)
 target_compile_options(godot_core4_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(godot_core4_test PRIVATE -fsanitize=address,undefined)
+
+# ============================================================================
+# Godot Core Ports — Batch 5 (3 core subsystems)
+# PropertyInfo, Marshalls, XMLParser
+# ============================================================================
+add_executable(godot_core5_test tests/godot_core5_test.cpp)
+target_link_libraries(godot_core5_test PRIVATE FMEngineCore)
+target_compile_options(godot_core5_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(godot_core5_test PRIVATE -fsanitize=address,undefined)
