@@ -1584,3 +1584,14 @@ target_link_options(doc_data_test PRIVATE -fsanitize=address,undefined)
 # render docs/api/*.md, print coverage; --check fails on broken references.
 add_executable(fm_doctool tools/fm_doctool.cpp)
 target_link_libraries(fm_doctool PRIVATE FMEngineCore)
+
+# Godot drivers/ phase — AudioDriver layer (audio_driver / dummy / manager +
+# ALSA/Pulse/WASAPI stream ideology), MIDIDriver parser (core/os/midi_driver +
+# drivers/alsamidi), PNG driver (drivers/png) and the inflate fixes.
+add_executable(drivers_test tests/drivers_test.cpp)
+target_include_directories(drivers_test PRIVATE tests)
+target_link_libraries(drivers_test PRIVATE FMEngineCore)
+find_package(Threads REQUIRED)
+target_link_libraries(drivers_test PRIVATE Threads::Threads)
+target_compile_options(drivers_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g)
+target_link_options(drivers_test PRIVATE -fsanitize=address,undefined)

@@ -6,7 +6,8 @@
 // with the decoders adapted to produce fm::Image directly.
 //
 // Supported formats:
-//   * PNG (via built-in inflate — no external zlib dependency)
+//   * PNG (all colour types / bit depths, Adam7, tRNS, CRC — asset/PNGDriver.h;
+//     built-in inflate, no external zlib dependency)
 //   * JPG (baseline sequential DCT)
 //   * BMP (uncompressed 24/32-bit)
 //   * TGA (uncompressed 24/32-bit)
@@ -217,6 +218,7 @@ struct State {
     int bitCnt;
     std::vector<std::uint8_t> out;
     bool error;
+    std::size_t maxOut = 0;
 };
 
 inline int getBits(State& st, int need) {
@@ -237,8 +239,12 @@ struct Huffman {
 };
 
 inline void buildHuffman(const int* lengths, int n, Huffman& out) {
+    // Symbols are laid out by code length starting at length 1; unused
+    // symbols (length 0) must not take slots, or every dynamic-Huffman block
+    // (i.e. nearly every real PNG/zlib stream) decodes to garbage.
     int offs[16] = {0};
-    for (int i = 1; i < 16; ++i)
+    offs[1] = 0;
+    for (int i = 2; i < 16; ++i)
         offs[i] = offs[i - 1] + out.counts[i - 1];
     for (int i = 0; i < n; ++i) {
         if (lengths[i])
@@ -272,7 +278,9 @@ inline bool inflateBlock(State& st) {
     Huffman litHuff, distHuff;
 
     if (btype == 0) {
-        // Stored (uncompressed).
+        // Stored (uncompressed). Drop the partial byte, but give back any
+        // whole bytes already pulled into the bit buffer.
+        st.inPos -= static_cast<std::size_t>(st.bitCnt / 8);
         st.bitBuf = 0;
         st.bitCnt = 0;
         if (st.inPos + 4 > st.inLen) { st.error = true; return false; }
@@ -334,7 +342,9 @@ inline bool inflateBlock(State& st) {
                 } else {
                     rep = getBits(st, 7) + 11;
                 }
-                while (rep-- > 0 && idx < hlit + hdist)
+                if (st.error) return false;
+                if (idx + rep > hlit + hdist) { st.error = true; return false; }
+                while (rep-- > 0)
                     ldLen[idx++] = val;
             }
         }
@@ -352,13 +362,14 @@ inline bool inflateBlock(State& st) {
     static const int baseLen[29] = {
         3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,
         67,83,99,115,131,163,195,227,258};
+    // RFC 1951 3.2.5 (the previous table held the distance pattern here).
     static const int extraLen[29] = {
-        0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13};
+        0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0};
     static const int baseDist[30] = {
         1,2,3,4,5,7,9,13,17,25,33,49,65,97,129,193,257,385,513,769,
         1025,1537,2049,3073,4097,6145,8193,12289,16385,24577};
     static const int extraDist[30] = {
-        0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,14};
+        0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13};
 
     for (;;) {
         int sym = decode(st, litHuff);
@@ -379,6 +390,7 @@ inline bool inflateBlock(State& st) {
 
         int dsym = decode(st, distHuff);
         if (st.error) return false;
+        if (dsym >= 30) { st.error = true; return false; }
         int dist = baseDist[dsym];
         if (extraDist[dsym] > 0)
             dist += getBits(st, extraDist[dsym]);
@@ -394,9 +406,23 @@ inline bool inflateBlock(State& st) {
 }
 
 // Decompress zlib data. Returns true on success.
+inline std::uint32_t adler32(const std::uint8_t* d, std::size_t n, std::uint32_t start = 1) {
+    std::uint32_t a = start & 0xFFFF, b = start >> 16;
+    while (n) {
+        std::size_t k = n < 5552 ? n : 5552;
+        n -= k;
+        while (k--) { a += *d++; b += a; }
+        a %= 65521; b %= 65521;
+    }
+    return (b << 16) | a;
+}
+
+// `maxOut` (0 = unlimited) bounds the output size against decompression bombs.
 inline bool inflateZlib(const std::uint8_t* data, std::size_t size,
-                        std::vector<std::uint8_t>& out) {
+                        std::vector<std::uint8_t>& out, std::size_t maxOut = 0,
+                        bool verifyAdler = true) {
     State st;
+    st.maxOut = maxOut;
     st.data = data;
     st.inPos = 0;
     st.inLen = size;
@@ -421,11 +447,26 @@ inline bool inflateZlib(const std::uint8_t* data, std::size_t size,
         st.inPos += 4 + dictLen;
     }
 
+    bool sawFinal = false;
     while (true) {
         bool final = inflateBlock(st);
         if (st.error) return false;
-        if (final) break;
+        if (st.maxOut && st.out.size() > st.maxOut) return false;
+        if (final) { sawFinal = true; break; }
         if (st.inPos >= st.inLen) break;
+    }
+    if (!sawFinal) return false;  // truncated stream
+
+    // Adler-32 trailer (big endian) after the byte-aligned end of the stream.
+    if (verifyAdler) {
+        st.inPos -= static_cast<std::size_t>(st.bitCnt / 8);  // give back whole unread bytes
+        if (st.inPos + 4 <= st.inLen) {
+            std::uint32_t want = (static_cast<std::uint32_t>(data[st.inPos]) << 24) |
+                                 (static_cast<std::uint32_t>(data[st.inPos + 1]) << 16) |
+                                 (static_cast<std::uint32_t>(data[st.inPos + 2]) << 8) |
+                                 static_cast<std::uint32_t>(data[st.inPos + 3]);
+            if (adler32(st.out.data(), st.out.size()) != want) return false;
+        }
     }
 
     out = std::move(st.out);
@@ -438,103 +479,7 @@ inline bool inflateZlib(const std::uint8_t* data, std::size_t size,
 // PNG loader
 // ============================================================================
 
-inline bool ImageLoader::loadPNG(const std::uint8_t* data, std::size_t size,
-                                 Image& out) {
-    if (size < 8) return false;
-    // PNG signature.
-    if (data[0] != 0x89 || data[1] != 0x50 || data[2] != 0x4E ||
-        data[3] != 0x47 || data[4] != 0x0D || data[5] != 0x0A ||
-        data[6] != 0x1A || data[7] != 0x0A)
-        return false;
-
-    std::vector<std::uint8_t> compressed;
-    std::size_t pos = 8;
-    int width = 0, height = 0, bitDepth = 0, colorType = 0;
-
-    while (pos + 8 <= size) {
-        std::uint32_t chunkLen = readU32BE(data + pos);
-        pos += 4;
-        const std::uint8_t* ctype = data + pos;
-        pos += 4;
-        if (pos + chunkLen + 4 > size) return false;
-
-        if (std::memcmp(ctype, "IHDR", 4) == 0) {
-            width = static_cast<int>(readU32BE(data + pos));
-            height = static_cast<int>(readU32BE(data + pos + 4));
-            bitDepth = data[pos + 8];
-            colorType = data[pos + 9];
-            if (data[pos + 10] != 0 || data[pos + 11] != 0) return false;
-            if (data[pos + 12] != 0) return false;  // no interlace
-        } else if (std::memcmp(ctype, "IDAT", 4) == 0) {
-            compressed.insert(compressed.end(), data + pos, data + pos + chunkLen);
-        } else if (std::memcmp(ctype, "IEND", 4) == 0) {
-            break;
-        }
-        pos += chunkLen + 4;
-    }
-
-    if (width <= 0 || height <= 0) return false;
-    if (bitDepth != 8) return false;  // only 8-bit
-
-    ImageFormat fmt;
-    int channels;
-    switch (colorType) {
-        case 0: fmt = ImageFormat::L8; channels = 1; break;
-        case 2: fmt = ImageFormat::RGB8; channels = 3; break;
-        case 4: fmt = ImageFormat::LA8; channels = 2; break;
-        case 6: fmt = ImageFormat::RGBA8; channels = 4; break;
-        default: return false;  // palette (3) not supported
-    }
-
-    // Decompress IDAT.
-    std::vector<std::uint8_t> raw;
-    if (!img_inflate::inflateZlib(compressed.data(), compressed.size(), raw))
-        return false;
-
-    // Verify size: each scanline has 1 filter byte + width*channels data.
-    std::size_t expected = static_cast<std::size_t>(height) *
-                           (static_cast<std::size_t>(width) * channels + 1);
-    if (raw.size() < expected) return false;
-
-    // Unfilter.
-    Image img(width, height, fmt);
-    std::size_t srcPos = 0;
-    for (int y = 0; y < height; ++y) {
-        int filter = raw[srcPos++];
-        std::uint8_t* row = img.data() +
-                            static_cast<std::size_t>(y) * width * channels;
-        const std::uint8_t* prevRow = (y > 0)
-            ? img.data() + static_cast<std::size_t>(y - 1) * width * channels
-            : nullptr;
-
-        for (int x = 0; x < width * channels; ++x) {
-            std::uint8_t raw8 = raw[srcPos++];
-            std::uint8_t a = (x >= channels) ? row[x - channels] : 0;
-            std::uint8_t b = prevRow ? prevRow[x] : 0;
-            std::uint8_t c = (prevRow && x >= channels) ? prevRow[x - channels] : 0;
-            std::uint8_t v;
-            switch (filter) {
-                case 0: v = raw8; break;
-                case 1: v = static_cast<std::uint8_t>(raw8 + a); break;
-                case 2: v = static_cast<std::uint8_t>(raw8 + b); break;
-                case 3: v = static_cast<std::uint8_t>(raw8 + ((a + b) >> 1)); break;
-                case 4: {  // Paeth
-                    int p = a + b - c;
-                    int pa = std::abs(p - a), pb = std::abs(p - b), pc = std::abs(p - c);
-                    if (pa <= pb && pa <= pc) v = static_cast<std::uint8_t>(raw8 + a);
-                    else if (pb <= pc) v = static_cast<std::uint8_t>(raw8 + b);
-                    else v = static_cast<std::uint8_t>(raw8 + c);
-                    break;
-                }
-                default: return false;
-            }
-            row[x] = v;
-        }
-    }
-
-    out = std::move(img);
-    return true;
-}
+// loadPNG() is defined in asset/PNGDriver.h (full Godot drivers/png port).
 
 // ============================================================================
 // JPG loader (baseline sequential DCT)
@@ -927,3 +872,6 @@ inline bool ImageLoader::loadJPG(const std::uint8_t* data, std::size_t size,
 }
 
 } // namespace fm
+
+// Full PNG decoder/encoder (defines ImageLoader::loadPNG).
+#include "asset/PNGDriver.h"

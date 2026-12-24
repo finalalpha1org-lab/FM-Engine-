@@ -151,9 +151,9 @@ static std::vector<std::uint8_t> makePNG(int width, int height) {
         pos += chunk;
     }
 
-    // Adler-32 checksum.
+    // Adler-32 checksum of the uncompressed data (RFC 1950).
     std::uint32_t a = 1, b = 0;
-    for (std::uint8_t c : zlib) {
+    for (std::uint8_t c : raw) {
         a = (a + c) % 65521;
         b = (b + a) % 65521;
     }
@@ -181,9 +181,12 @@ static std::vector<std::uint8_t> makePNG(int width, int height) {
         for (int i = 0; i < 4; ++i) png.push_back(static_cast<std::uint8_t>(type[i]));
         // Data.
         png.insert(png.end(), data, data + len);
-        // CRC32 of type+data (we use a simplified zero CRC for testing).
-        // Real PNG requires correct CRC, but our loader doesn't verify it.
-        png.push_back(0); png.push_back(0); png.push_back(0); png.push_back(0);
+        // CRC32 of type+data. The PNG driver verifies critical-chunk CRCs
+        // (libpng behaviour), so the test file must carry real ones.
+        std::uint32_t crc = fm::png::crc32(reinterpret_cast<const std::uint8_t*>(type), 4);
+        if (len) crc = fm::png::crc32(data, len, crc);
+        png.push_back((crc >> 24) & 0xFF); png.push_back((crc >> 16) & 0xFF);
+        png.push_back((crc >> 8) & 0xFF); png.push_back(crc & 0xFF);
     };
 
     // IHDR.
