@@ -1475,3 +1475,23 @@ add_executable(compute_scheduler_test tests/compute_scheduler_test.cpp
 target_link_libraries(compute_scheduler_test PRIVATE FMEngineCore)
 target_compile_options(compute_scheduler_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(compute_scheduler_test PRIVATE -fsanitize=address,undefined)
+
+# ============================================================================
+# Godot Core Ports — Phase 3 (14 core components)
+# Callable, RefCounted, NodePath, Curve, Timer, ConfigFile, FileAccess,
+# Resource, MessageQueue, WorkerThreadPool, HTTPClient, PackedScene,
+# AnimationMixer, AnimationBlendSpace1D
+# ============================================================================
+add_executable(godot_core_test tests/godot_core_test.cpp)
+target_link_libraries(godot_core_test PRIVATE FMEngineCore)
+target_compile_options(godot_core_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(godot_core_test PRIVATE -fsanitize=address,undefined)
+
+# ============================================================================
+# Godot Core Ports — Batch 2 (7 core subsystems)
+# StringName, Dictionary, OS, Memory, Time, Regex, PackedArrays
+# ============================================================================
+add_executable(godot_core2_test tests/godot_core2_test.cpp)
+target_link_libraries(godot_core2_test PRIVATE FMEngineCore)
+target_compile_options(godot_core2_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(godot_core2_test PRIVATE -fsanitize=address,undefined)
