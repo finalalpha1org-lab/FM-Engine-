@@ -1,217 +1,176 @@
-// ============================================================================
-// FM Engine — Core: Logger (ported from Godot core/io/logger.h, MIT)
-// ----------------------------------------------------------------------------
-// A logging system with stdout, file, and composite loggers,
-// ported from Godot's Logger, adapted to FM Engine.
-//
-//   Logger           — abstract base with logv() / log_error() / logf()
-//                      and ErrorType enum (ERR_ERROR, ERR_WARNING,
-//                      ERR_SCRIPT, ERR_SHADER).
-//   StdLogger        — writes to stdout/stderr.
-//   RotatedFileLogger — writes to a file with rotation/backup.
-//   CompositeLogger  — fans out to multiple loggers.
-//
-// Design notes (from Godot):
-//   - Logger is abstract; subclasses implement logv().
-//   - Error types have string labels and indentation.
-//   - RotatedFileLogger backs up and rotates files.
-//
-// FM Engine adaptation:
-//   - Uses std::FILE for file logging (no FileAccess dependency).
-//   - Uses std::string / std::vector instead of Godot's String/Vector.
-//   - Removed ScriptBacktrace dependency (FM Engine doesn't have it).
-//
-// License: MIT (ported from Godot Engine) / FM Engine.
-// ============================================================================
 #pragma once
-
-#include <cstdarg>
-#include <cstdio>
-#include <cstring>
-#include <filesystem>
 #include <fstream>
-#include <mutex>
+#include <iostream>
+#include <sstream>
 #include <string>
-#include <vector>
 
-namespace fm {
+// FM Engine Logger — severity-based console output.
+//
+// Severity levels, from most to least detailed:
+//   Trace < Info < Warn < Error < Fatal
+//
+// Only messages at or above the current level are printed.
+// The default level is Info, so Trace messages are hidden by default.
+
+enum class LogLevel {
+    Trace = 0,
+    Info = 1,
+    Warn = 2,
+    Error = 3,
+    Fatal = 4
+};
 
 class Logger {
 public:
-    enum ErrorType {
-        ERR_ERROR,
-        ERR_WARNING,
-        ERR_SCRIPT,
-        ERR_SHADER
-    };
-
-    static const char* errorTypeString(ErrorType pType) {
-        switch (pType) {
-            case ERR_ERROR: return "ERROR";
-            case ERR_WARNING: return "WARNING";
-            case ERR_SCRIPT: return "SCRIPT ERROR";
-            case ERR_SHADER: return "SHADER ERROR";
+    // Prints a message with its severity tag, e.g. "[INFO] Engine started".
+    // Does nothing if the message is below the current level.
+    void log(LogLevel level, const std::string& message) const {
+        if (level < level_) return;
+        std::string line = "[" + std::string(name(level)) + "] " + message + "\n";
+        std::cout << line;
+        if (logFile_.is_open()) {
+            logFile_ << line;
+            logFile_.flush();
         }
-        return "UNKNOWN ERROR";
     }
 
-    static const char* errorTypeIndent(ErrorType pType) {
-        switch (pType) {
-            case ERR_ERROR: return "   ";
-            case ERR_WARNING: return "     ";
-            case ERR_SCRIPT: return "          ";
-            case ERR_SHADER: return "          ";
+    // Same as log(), but replaces each "{}" in the format string with the
+    // given arguments in order. Example:
+    //   logf(LogLevel::Info, "Frame {}: delta {}s", 7, 0.0167);
+    template <typename... Args>
+    void logf(LogLevel level, const std::string& format, Args&&... args) const {
+        if (level < level_) return;
+        std::string line = "[" + std::string(name(level)) + "] " +
+                           formatString(format, std::forward<Args>(args)...) + "\n";
+        std::cout << line;
+        if (logFile_.is_open()) {
+            logFile_ << line;
+            logFile_.flush();
         }
-        return "           ";
     }
 
-    static void setFlushStdoutOnPrint(bool pValue) {
-        sFlushStdout = pValue;
+    // Per-level convenience wrappers around log().
+    void trace(const std::string& msg) const { log(LogLevel::Trace, msg); }
+    void info(const std::string& msg) const { log(LogLevel::Info, msg); }
+    void warn(const std::string& msg) const { log(LogLevel::Warn, msg); }
+    void error(const std::string& msg) const { log(LogLevel::Error, msg); }
+    void fatal(const std::string& msg) const { log(LogLevel::Fatal, msg); }
+
+    // Per-level convenience wrappers around logf().
+    template <typename... Args>
+    void tracef(const std::string& format, Args&&... args) const {
+        logf(LogLevel::Trace, format, std::forward<Args>(args)...);
+    }
+    template <typename... Args>
+    void infof(const std::string& format, Args&&... args) const {
+        logf(LogLevel::Info, format, std::forward<Args>(args)...);
+    }
+    template <typename... Args>
+    void warnf(const std::string& format, Args&&... args) const {
+        logf(LogLevel::Warn, format, std::forward<Args>(args)...);
+    }
+    template <typename... Args>
+    void errorf(const std::string& format, Args&&... args) const {
+        logf(LogLevel::Error, format, std::forward<Args>(args)...);
+    }
+    template <typename... Args>
+    void fatalf(const std::string& format, Args&&... args) const {
+        logf(LogLevel::Fatal, format, std::forward<Args>(args)...);
     }
 
-    virtual ~Logger() {}
+    // Whether a message at the given level would be printed (i.e. the level
+    // is >= the current minimum level).
+    bool shouldLog(LogLevel level) const { return level >= level_; }
 
-    virtual void logv(const char* pFormat, va_list pList, bool pErr) = 0;
+    // Sets the minimum level that will be printed.
+    // Messages below this level are ignored.
+    void setLevel(LogLevel level) {
+        level_ = level;
+    }
 
-    virtual void logError(const char* pFunction, const char* pFile,
-                          int pLine, const char* pCode,
-                          const char* pRationale, bool pEditorNotify = false,
-                          ErrorType pType = ERR_ERROR) {
-        std::string msg = "[";
-        msg += errorTypeString(pType);
-        msg += "] ";
-        if (pCode && pCode[0]) {
-            msg += std::string(errorTypeIndent(pType)) + " --> " + pCode + ": ";
+    LogLevel level() const {
+        return level_;
+    }
+
+    // Returns the human-readable name for a level (e.g. "INFO").
+    static const char* levelName(LogLevel level) {
+        return name(level);
+    }
+
+    // Opens a log file for writing. All log output (console + file) is
+    // mirrored to this file. Pass an empty string to close the file.
+    void setLogFile(const std::string& path) {
+        if (logFile_.is_open()) {
+            logFile_.close();
         }
-        if (pRationale && pRationale[0]) {
-            msg += pRationale;
-        }
-        if (pFunction) {
-            msg += " (";
-            msg += pFunction;
-            if (pFile) {
-                msg += " at ";
-                msg += pFile;
-                if (pLine > 0) msg += ":" + std::to_string(pLine);
+        logFilePath_.clear();
+        if (!path.empty()) {
+            logFile_.open(path, std::ios::out | std::ios::app);
+            if (logFile_.is_open()) {
+                logFilePath_ = path;
             }
-            msg += ")";
         }
-        msg += "\n";
-        logf("%s", msg.c_str());
     }
 
-    void logf(const char* pFormat, ...) {
-        va_list args;
-        va_start(args, pFormat);
-        logv(pFormat, args, false);
-        va_end(args);
+    bool hasLogFile() const { return logFile_.is_open(); }
+
+    // Returns the path of the currently open log file (empty if none).
+    // Note: the path is stored separately since std::fstream does not
+    // expose the path it was opened with.
+    std::string logFilePath() const { return logFilePath_; }
+
+    // Truncates (empties) the log file without closing it.
+    void clearLogFile() {
+        if (logFile_.is_open()) {
+            logFile_.close();
+            logFile_.open(logFilePath_, std::ios::out | std::ios::trunc);
+        }
     }
 
-    void logfError(const char* pFormat, ...) {
-        va_list args;
-        va_start(args, pFormat);
-        logv(pFormat, args, true);
-        va_end(args);
+    // Flushes any buffered log output to the file (and console).
+    void flush() const {
+        if (logFile_.is_open()) {
+            logFile_.flush();
+        }
     }
 
 private:
-    static inline bool sFlushStdout = true;
-};
-
-// ============================================================================
-// StdLogger — writes to stdout/stderr
-// ============================================================================
-class StdLogger : public Logger {
-public:
-    void logv(const char* pFormat, va_list pList, bool pErr) override {
-        FILE* out = pErr ? stderr : stdout;
-        vfprintf(out, pFormat, pList);
-        if (sFlush) fflush(out);
-    }
-
-private:
-    static inline bool sFlush = true;
-};
-
-// ============================================================================
-// RotatedFileLogger — writes to a file with rotation
-// ============================================================================
-class RotatedFileLogger : public Logger {
-public:
-    explicit RotatedFileLogger(const std::string& pBasePath, int pMaxFiles = 10)
-        : basePath_(pBasePath), maxFiles_(pMaxFiles) {
-        clearOldBackups();
-        rotateFile();
-    }
-
-    void logv(const char* pFormat, va_list pList, bool pErr) override {
-        if (!file_) return;
-        std::lock_guard<std::mutex> lock(mutex_);
-        vfprintf(file_, pFormat, pList);
-        fflush(file_);
-    }
-
-private:
-    void rotateFile() {
-        // Close current file.
-        if (file_) {
-            fclose(file_);
-            file_ = nullptr;
+    static const char* name(LogLevel level) {
+        switch (level) {
+            case LogLevel::Trace: return "TRACE";
+            case LogLevel::Info:  return "INFO";
+            case LogLevel::Warn:  return "WARN";
+            case LogLevel::Error: return "ERROR";
+            case LogLevel::Fatal: return "FATAL";
         }
-        // Create directory if needed.
-        std::filesystem::path path(basePath_);
-        if (path.has_parent_path()) {
-            std::error_code ec;
-            std::filesystem::create_directories(path.parent_path(), ec);
+        return "?";
+    }
+
+    template <typename... Args>
+    static std::string formatString(const std::string& format, Args&&... args) {
+        std::ostringstream oss;
+        formatInto(oss, format, std::forward<Args>(args)...);
+        return oss.str();
+    }
+
+    static void formatInto(std::ostringstream& oss, const std::string& format) {
+        oss << format;
+    }
+
+    template <typename First, typename... Rest>
+    static void formatInto(std::ostringstream& oss, const std::string& format,
+                           First&& first, Rest&&... rest) {
+        std::size_t pos = format.find("{}");
+        if (pos == std::string::npos) {
+            oss << format;
+            return;
         }
-        // Open new file.
-        file_ = fopen(basePath_.c_str(), "a");
+        oss << format.substr(0, pos);
+        oss << first;
+        formatInto(oss, format.substr(pos + 2), std::forward<Rest>(rest)...);
     }
 
-    void clearOldBackups() {
-        // For simplicity, we don't implement full backup rotation
-        // with timestamped files in this port. The file is opened
-        // in append mode, and rotation happens on construction.
-    }
-
-    std::string basePath_;
-    int maxFiles_;
-    FILE* file_ = nullptr;
-    std::mutex mutex_;
+    LogLevel level_ = LogLevel::Info;
+    mutable std::fstream logFile_;
+    std::string logFilePath_;
 };
-
-// ============================================================================
-// CompositeLogger — fans out to multiple loggers
-// ============================================================================
-class CompositeLogger : public Logger {
-public:
-    explicit CompositeLogger(const std::vector<Logger*>& pLoggers)
-        : loggers_(pLoggers) {}
-
-    void logv(const char* pFormat, va_list pList, bool pErr) override {
-        for (auto* logger : loggers_) {
-            va_list copy;
-            va_copy(copy, pList);
-            logger->logv(pFormat, copy, pErr);
-            va_end(copy);
-        }
-    }
-
-    void logError(const char* pFunction, const char* pFile,
-                  int pLine, const char* pCode, const char* pRationale,
-                  bool pEditorNotify, ErrorType pType) override {
-        for (auto* logger : loggers_) {
-            logger->logError(pFunction, pFile, pLine, pCode, pRationale,
-                             pEditorNotify, pType);
-        }
-    }
-
-    void addLogger(Logger* pLogger) { loggers_.push_back(pLogger); }
-
-    ~CompositeLogger() override {}
-
-private:
-    std::vector<Logger*> loggers_;
-};
-
-}  // namespace fm

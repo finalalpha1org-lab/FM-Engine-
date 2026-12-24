@@ -4,7 +4,7 @@
 #include <core/StringBuilder.h>
 #include <core/StringBuffer.h>
 #include <core/IPAddress.h>
-#include <core/Logger.h>
+#include <core/LoggerSinks.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -181,20 +181,20 @@ static void testLogger() {
     stdLogger.logf("Test log message: %d\n", 42);
     stdLogger.logfError("Test error message: %s\n", "something");
 
-    CHECK(std::string(fm::Logger::errorTypeString(fm::Logger::ERR_ERROR)) == "ERROR",
+    CHECK(std::string(fm::LogSink::errorTypeString(fm::LogSink::ERR_ERROR)) == "ERROR",
           "error type string");
-    CHECK(std::string(fm::Logger::errorTypeString(fm::Logger::ERR_WARNING)) == "WARNING",
+    CHECK(std::string(fm::LogSink::errorTypeString(fm::LogSink::ERR_WARNING)) == "WARNING",
           "warning type string");
-    CHECK(std::string(fm::Logger::errorTypeString(fm::Logger::ERR_SCRIPT)) == "SCRIPT ERROR",
+    CHECK(std::string(fm::LogSink::errorTypeString(fm::LogSink::ERR_SCRIPT)) == "SCRIPT ERROR",
           "script type string");
-    CHECK(std::string(fm::Logger::errorTypeString(fm::Logger::ERR_SHADER)) == "SHADER ERROR",
+    CHECK(std::string(fm::LogSink::errorTypeString(fm::LogSink::ERR_SHADER)) == "SHADER ERROR",
           "shader type string");
 
-    CHECK(std::string(fm::Logger::errorTypeIndent(fm::Logger::ERR_ERROR)) == "   ",
+    CHECK(std::string(fm::LogSink::errorTypeIndent(fm::LogSink::ERR_ERROR)) == "   ",
           "error indent");
 
     // Composite logger
-    std::vector<fm::Logger*> loggers = {&stdLogger};
+    std::vector<fm::LogSink*> loggers = {&stdLogger};
     fm::CompositeLogger composite(loggers);
     composite.logf("Composite: %d\n", 7);
     composite.addLogger(&stdLogger);
