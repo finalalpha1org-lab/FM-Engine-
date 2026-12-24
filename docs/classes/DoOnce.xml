@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="DoOnce" inherits="FlowNode" api_type="flow" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Passes a trigger through only once until reset.
+	</brief_description>
+	<description>
+		[member out_execute] is [code]true[/code] on the first triggered run only. Set [member in_reset] to allow it again. Exec-pin version: [ExecDoOnce].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="in_reset" type="bool" setter="input" getter="" default="false">
+			Re-arms the node.
+		</member>
+		<member name="in_trigger" type="bool" setter="input" getter="" default="false">
+			Pulse input: the node acts on runs where this is [code]true[/code].
+		</member>
+		<member name="out_execute" type="bool" setter="" getter="output">
+			[code]true[/code] for the single run that passed.
+		</member>
+	</members>
+</class>

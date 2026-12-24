@@ -32,6 +32,85 @@
 
 namespace fm {
 
+// Appends code point `c` as UTF-8.
+inline void xmlAppendUtf8(std::string& out, std::uint32_t c) {
+    if (c < 0x80) out += static_cast<char>(c);
+    else if (c < 0x800) { out += static_cast<char>(0xC0 | (c >> 6)); out += static_cast<char>(0x80 | (c & 0x3F)); }
+    else if (c < 0x10000) {
+        out += static_cast<char>(0xE0 | (c >> 12));
+        out += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+        out += static_cast<char>(0x80 | (c & 0x3F));
+    } else if (c <= 0x10FFFF) {
+        out += static_cast<char>(0xF0 | (c >> 18));
+        out += static_cast<char>(0x80 | ((c >> 12) & 0x3F));
+        out += static_cast<char>(0x80 | ((c >> 6) & 0x3F));
+        out += static_cast<char>(0x80 | (c & 0x3F));
+    }
+}
+
+// Port of Godot String::xml_unescape (core/string/ustring.cpp): &lt; &gt;
+// &amp; &quot; &apos; and numeric &#123; / &#x7B; entities. Invalid or
+// unterminated entities are left as-is, like Godot.
+inline std::string xmlUnescape(const std::string& in) {
+    std::string out;
+    out.reserve(in.size());
+    const std::size_t n = in.size();
+    for (std::size_t i = 0; i < n; ++i) {
+        if (in[i] != '&') { out += in[i]; continue; }
+        auto is = [&](const char* ent) {
+            std::size_t len = std::char_traits<char>::length(ent);
+            return in.compare(i, len, ent) == 0;
+        };
+        if (is("&lt;")) { out += '<'; i += 3; continue; }
+        if (is("&gt;")) { out += '>'; i += 3; continue; }
+        if (is("&amp;")) { out += '&'; i += 4; continue; }
+        if (is("&quot;")) { out += '"'; i += 5; continue; }
+        if (is("&apos;")) { out += '\''; i += 5; continue; }
+        if (i + 3 < n && in[i + 1] == '#') {
+            const bool hex = in[i + 2] == 'x';
+            std::size_t j = i + (hex ? 3 : 2);
+            std::uint64_t c = 0;
+            bool digits = false, overflow = false;
+            for (; j < n; ++j) {
+                char ch = in[j];
+                int d;
+                if (ch >= '0' && ch <= '9') d = ch - '0';
+                else if (hex && ch >= 'a' && ch <= 'f') d = ch - 'a' + 10;
+                else if (hex && ch >= 'A' && ch <= 'F') d = ch - 'A' + 10;
+                else break;
+                digits = true;
+                c = c * (hex ? 16 : 10) + static_cast<std::uint64_t>(d);
+                if (c > 0x10FFFF) { overflow = true; break; }
+            }
+            if (digits && !overflow && c != 0 && j < n && in[j] == ';') {
+                xmlAppendUtf8(out, static_cast<std::uint32_t>(c));
+                i = j;
+                continue;
+            }
+        }
+        out += '&';  // not a valid entity: keep literally
+    }
+    return out;
+}
+
+// Inverse of xmlUnescape for writing XML text / attribute values (Godot
+// String::xml_escape(true)).
+inline std::string xmlEscape(const std::string& in, bool escapeQuotes = true) {
+    std::string out;
+    out.reserve(in.size());
+    for (char c : in) {
+        switch (c) {
+        case '&': out += "&amp;"; break;
+        case '<': out += "&lt;"; break;
+        case '>': out += "&gt;"; break;
+        case '"': if (escapeQuotes) out += "&quot;"; else out += c; break;
+        case '\'': if (escapeQuotes) out += "&apos;"; else out += c; break;
+        default: out += c;
+        }
+    }
+    return out;
+}
+
 class XMLParser {
 public:
     enum SourceFormat {
@@ -57,7 +136,10 @@ public:
         OK = 0,
         FAILED = 1,
         FILE_NOT_FOUND = 2,
-        UNKNOWN_ERROR = 3
+        UNKNOWN_ERROR = 3,
+        // End of input (Godot ERR_FILE_EOF). Loops of the form
+        // `while (parser.read() == OK)` terminate on it.
+        FILE_EOF = 4
     };
 
     XMLParser() = default;
@@ -104,7 +186,10 @@ public:
     Error read() {
         if (!data_ || P_ >= data_ + length_) {
             nodeType_ = NODE_NONE;
-            return OK;
+            nodeName_.clear();
+            nodeData_.clear();
+            attributes_.clear();
+            return FILE_EOF;
         }
 
         nodeOffset_ = static_cast<std::uint64_t>(P_ - data_);
@@ -113,14 +198,18 @@ public:
         nodeData_.clear();
         nodeEmpty_ = true;
 
-        // Skip whitespace between nodes.
+        // Skip whitespace between nodes. If text follows, rewind so the text
+        // node keeps its leading whitespace (Godot XMLParser returns text
+        // verbatim; doc XML relies on it to dedent multi-line blocks).
+        const char* wsStart = P_;
+        const auto wsLine = currentLine_;
         while (P_ < data_ + length_ && (*P_ == ' ' || *P_ == '\t' || *P_ == '\n' || *P_ == '\r')) {
             nextChar();
         }
 
         if (P_ >= data_ + length_) {
             nodeType_ = NODE_NONE;
-            return OK;
+            return FILE_EOF;
         }
 
         // Check for closing tag.
@@ -150,7 +239,7 @@ public:
         if (*P_ == '<' && P_ + 1 < data_ + length_ && *(P_ + 1) == '!' &&
             P_ + 9 < data_ + length_ &&
             std::string(P_, 9) == "<!DOCTYPE") {
-            skipSection();
+            skipDeclaration();
             nodeType_ = NODE_UNKNOWN;
             return OK;
         }
@@ -158,7 +247,7 @@ public:
         // Check for XML declaration.
         if (*P_ == '<' && P_ + 4 < data_ + length_ &&
             std::string(P_, 5) == "<?xml") {
-            skipSection();
+            skipDeclaration();
             nodeType_ = NODE_UNKNOWN;
             return OK;
         }
@@ -169,6 +258,8 @@ public:
             parseOpeningElement();
         } else {
             // Text node.
+            P_ = wsStart;
+            currentLine_ = wsLine;
             nodeType_ = NODE_TEXT;
             parseText();
         }
@@ -216,8 +307,21 @@ public:
     bool isEmpty() const { return nodeEmpty_; }
     int getCurrentLine() const { return static_cast<int>(currentLine_); }
 
+    // Godot XMLParser::skip_section: skips the rest of the current element,
+    // including all nested children, leaving the parser on its end tag.
     void skipSection() {
-        // Skip until the matching closing >.
+        if (nodeType_ != NODE_ELEMENT || isEmpty()) return;
+        int tagcount = 1;
+        while (tagcount && read() == OK) {
+            if (nodeType_ == NODE_ELEMENT && !isEmpty()) ++tagcount;
+            else if (nodeType_ == NODE_ELEMENT_END) --tagcount;
+        }
+    }
+
+private:
+    // Skips a <?xml ...?> / <!DOCTYPE ...> declaration up to its closing '>',
+    // ignoring quoted text and a DOCTYPE internal subset "[ <!ENTITY ...> ]".
+    void skipDeclaration() {
         if (!P_) return;
         int depth = 0;
         bool inQuote = false;
@@ -226,20 +330,21 @@ public:
             char c = *P_;
             if (inQuote) {
                 if (c == quoteChar) inQuote = false;
-            } else {
-                if (c == '"' || c == '\'') {
-                    inQuote = true;
-                    quoteChar = c;
-                } else if (c == '>') {
-                    break;
-                }
+            } else if (c == '"' || c == '\'') {
+                inQuote = true;
+                quoteChar = c;
+            } else if (c == '[') {
+                ++depth;
+            } else if (c == ']') {
+                if (depth > 0) --depth;
+            } else if (c == '>' && depth == 0) {
+                break;
             }
             nextChar();
         }
         if (P_ < data_ + length_) nextChar();  // consume '>'
     }
 
-private:
     struct Attribute {
         std::string name;
         std::string value;
@@ -304,7 +409,8 @@ private:
             }
 
             if (!attrName.empty()) {
-                attributes_.push_back({attrName, attrValue});
+                // Godot: attr.value = s.xml_unescape()
+                attributes_.push_back({attrName, xmlUnescape(attrValue)});
             }
         }
 
@@ -382,7 +488,7 @@ private:
             content += *P_;
             nextChar();
         }
-        nodeData_ = content;
+        nodeData_ = xmlUnescape(content);  // Godot _set_text: xml_unescape()
         nodeEmpty_ = false;
     }
 

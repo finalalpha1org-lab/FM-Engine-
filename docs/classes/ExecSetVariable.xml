@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="ExecSetVariable" inherits="FlowNode" api_type="flow" keywords="Set Variable" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Sets a float variable in execution order.
+	</brief_description>
+	<description>
+		Writes [member in_value] to the blackboard variable [member in_name], then continues.
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="in_name" type="string" setter="input" getter="">
+			Name of the blackboard variable (or array) to access.
+		</member>
+		<member name="in_value" type="float" setter="input" getter="" default="0">
+			The value to store.
+		</member>
+		<member name="out_value" type="float" setter="" getter="output">
+			The value that was read or written.
+		</member>
+	</members>
+	<signals>
+		<signal name="then">
+			<description>
+				Fires when the node has finished.
+			</description>
+		</signal>
+	</signals>
+</class>

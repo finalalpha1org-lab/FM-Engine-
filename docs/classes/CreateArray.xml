@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="CreateArray" inherits="FlowNode" api_type="flow" keywords="Create Array" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Creates an empty named array.
+	</brief_description>
+	<description>
+		Arrays belong to the running graph context and are addressed by name. Running this node again clears the array. An empty name means [code]"array"[/code]. Iterate arrays with [ForEach].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="in_name" type="string" setter="input" getter="">
+			Name of the new array.
+		</member>
+	</members>
+</class>

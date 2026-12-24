@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="FlowNode" api_type="flow" keywords="abstract" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Base class of every FM Flow visual-scripting node.
+	</brief_description>
+	<description>
+		An FM Flow graph is made of nodes connected by wires. Data pins carry typed values (float, int, bool, string, vec2/vec3/vec4 or [i]any[/i]); exec pins carry the order of execution, Blueprint style.
+		In this reference, input data pins are listed as members prefixed with [code]in_[/code] (their default is the value used while the pin is not connected), output data pins as members prefixed with [code]out_[/code], and exec outputs as signals. The exec input of a node is implicit.
+		Custom nodes are registered with [code]registerFlowNodeType[/code] and appear in this reference automatically the next time [code]fm_doctool[/code] runs.
+	</description>
+	<tutorials>
+	</tutorials>
+</class>

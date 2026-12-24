@@ -2289,6 +2289,87 @@ inline std::unique_ptr<FlowNode> createFlowNode(const std::string& type) {
     return nullptr;
 }
 
+// Every creatable node type: the built-ins handled by createFlowNode plus
+// everything in flowNodeRegistry() (Godot ClassDB::get_class_list — used by
+// the doc generator and the editor's node palette). Sorted, unique.
+inline std::vector<std::string> flowNodeTypeNames() {
+    static const char* const kBuiltin[] = {
+        "SetPosition",
+        "SetVelocity",
+        "CreateObject",
+        "Add",
+        "Multiply",
+        "If",
+        "AddVector",
+        "SubtractVector",
+        "MultiplyVector",
+        "LengthVector",
+        "Branch",
+        "Gate",
+        "SetVariable",
+        "GetVariable",
+        "SetBool",
+        "GetBool",
+        "SetString",
+        "GetString",
+        "SetVec3",
+        "GetVec3",
+        "Compare",
+        "And",
+        "Or",
+        "Not",
+        "Sequence",
+        "DoOnce",
+        "FlipFlop",
+        "Loop",
+        "Delay",
+        "Print",
+        "CreateArray",
+        "PushArray",
+        "GetArray",
+        "SetArray",
+        "ArrayLength",
+        "ToInt",
+        "ToFloat",
+        "ToBool",
+        "ToBoolInt",
+        "ToString",
+        "ToIntBool",
+        "ToFloatBool",
+        "Event",
+        "ExecBranch",
+        "ExecSequence",
+        "ForLoop",
+        "WhileLoop",
+        "ExecDoOnce",
+        "ExecFlipFlop",
+        "ExecPrint",
+        "ExecSetVariable",
+        "FormatNumber",
+        "ForEach",
+        "SwitchInt",
+        "SwitchString",
+        "Select",
+        "Chance",
+        "RandomExec",
+        "ExecDelay",
+        "EmitEvent",
+        "Reroute",
+        "ExecReroute",
+        "Comment",
+        "MakeVec3",
+        "BreakVec3",
+        "MakeVec2",
+        "BreakVec2",
+        "GetVar",
+        "SetVar"};
+    std::vector<std::string> out(std::begin(kBuiltin), std::end(kBuiltin));
+    for (const auto& [name, f] : flowNodeRegistry()) out.push_back(name);
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
+}
+
 // ============================================================================
 // Implementation
 // ============================================================================

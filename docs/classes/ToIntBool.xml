@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="ToIntBool" inherits="FlowNode" api_type="flow" keywords="To Int (Bool)" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Converts a bool to an int.
+	</brief_description>
+	<description>
+		[code]true[/code] becomes [code]1[/code], [code]false[/code] becomes [code]0[/code].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="in_value" type="bool" setter="input" getter="" default="false">
+			The bool to convert.
+		</member>
+		<member name="out_result" type="int" setter="" getter="output">
+			The result, updated every time the node runs.
+		</member>
+	</members>
+</class>

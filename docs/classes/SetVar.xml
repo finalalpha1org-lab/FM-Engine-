@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SetVar" inherits="FlowNode" api_type="flow" keywords="Set " xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Writes a typed graph variable in execution order.
+	</brief_description>
+	<description>
+		Stores [member in_value] in the graph variable [member in_name], then continues from [signal then].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="in_name" type="string" setter="input" getter="">
+			Name of the blackboard variable (or array) to access.
+		</member>
+		<member name="in_value" type="float" setter="input" getter="" default="0">
+			The value to store.
+		</member>
+		<member name="out_value" type="float" setter="" getter="output">
+			The value that was read or written.
+		</member>
+	</members>
+	<signals>
+		<signal name="then">
+			<description>
+				Fires when the node has finished.
+			</description>
+		</signal>
+	</signals>
+</class>

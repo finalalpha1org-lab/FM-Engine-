@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="ExecSequence" inherits="FlowNode" api_type="flow" keywords="Sequence" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Runs several exec outputs in order.
+	</brief_description>
+	<description>
+		Runs [signal then_0] to completion, then [signal then_1], and so on. [member out_index] tells downstream nodes which step is running.
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="out_index" type="int" setter="" getter="output">
+			Index of the step being run.
+		</member>
+	</members>
+	<signals>
+		<signal name="then_0">
+			<description>
+				First step.
+			</description>
+		</signal>
+		<signal name="then_1">
+			<description>
+				Second step.
+			</description>
+		</signal>
+		<signal name="then_2">
+			<description>
+				Third step.
+			</description>
+		</signal>
+	</signals>
+</class>

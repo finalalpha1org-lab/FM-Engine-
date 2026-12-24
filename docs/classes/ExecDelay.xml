@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="ExecDelay" inherits="FlowNode" api_type="flow" keywords="Delay" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Waits a number of seconds, then continues.
+	</brief_description>
+	<description>
+		A latent node: [signal then] fires after [member in_duration] seconds of executor time. Triggering again while it is waiting is ignored, as with Blueprint Delay.
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="in_duration" type="float" setter="input" getter="" default="1">
+			Seconds to wait.
+		</member>
+	</members>
+	<signals>
+		<signal name="then">
+			<description>
+				Fires when the node has finished.
+			</description>
+		</signal>
+	</signals>
+</class>

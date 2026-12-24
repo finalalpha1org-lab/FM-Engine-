@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="AddVector" inherits="FlowNode" api_type="flow" keywords="Add Vector" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Adds two vec3 values component-wise.
+	</brief_description>
+	<description>
+		Outputs [member in_a] + [member in_b].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="in_a" type="vec3" setter="input" getter="" default="(0, 0, 0)">
+			First operand.
+		</member>
+		<member name="in_b" type="vec3" setter="input" getter="" default="(0, 0, 0)">
+			Second operand.
+		</member>
+		<member name="out_result" type="vec3" setter="" getter="output">
+			The result, updated every time the node runs.
+		</member>
+	</members>
+</class>

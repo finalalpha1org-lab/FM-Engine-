@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="MakeVec3" inherits="FlowNode" api_type="flow" keywords="Make Vec3" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Builds a vec3 from three floats.
+	</brief_description>
+	<description>
+		The inverse of [BreakVec3].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="in_x" type="float" setter="input" getter="" default="0">
+			X component.
+		</member>
+		<member name="in_y" type="float" setter="input" getter="" default="0">
+			Y component.
+		</member>
+		<member name="in_z" type="float" setter="input" getter="" default="0">
+			Z component.
+		</member>
+		<member name="out_value" type="vec3" setter="" getter="output">
+			The composed vector.
+		</member>
+	</members>
+</class>

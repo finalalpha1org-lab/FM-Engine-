@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="Branch" inherits="FlowNode" api_type="flow" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Splits a bool into true/false flags (data-flow style).
+	</brief_description>
+	<description>
+		Sets [member out_true] or [member out_false] from [member in_condition]. For exec-pin graphs use [ExecBranch] instead.
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="in_condition" type="bool" setter="input" getter="" default="false">
+			The condition to test.
+		</member>
+		<member name="out_false" type="bool" setter="" getter="output">
+			[code]true[/code] when the condition is false.
+		</member>
+		<member name="out_true" type="bool" setter="" getter="output">
+			[code]true[/code] when the condition is true.
+		</member>
+	</members>
+</class>

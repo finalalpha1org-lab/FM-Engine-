@@ -37,6 +37,7 @@
 #include <scripting/Native.h>
 #include <scripting/Script.h>
 
+#include <algorithm>
 #include <cctype>
 #include <cmath>
 #include <cstdlib>
@@ -175,6 +176,16 @@ public:
     // Expose a native C++ function to scripts: name(args...).
     void registerFunction(const std::string& name, NativeFunc fn) {
         natives_[name] = std::move(fn);
+    }
+    bool hasNative(const std::string& name) const { return natives_.count(name) != 0; }
+    // Names of every native function (built-ins + registerFunction), sorted —
+    // the doc generator documents these as the @FMScript global scope.
+    std::vector<std::string> nativeNames() const {
+        std::vector<std::string> out;
+        out.reserve(natives_.size());
+        for (const auto& [n, f] : natives_) out.push_back(n);
+        std::sort(out.begin(), out.end());
+        return out;
     }
 
     // --- loading ------------------------------------------------------------

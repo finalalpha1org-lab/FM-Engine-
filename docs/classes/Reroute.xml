@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="Reroute" inherits="FlowNode" api_type="flow" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		A knot for tidying data wires.
+	</brief_description>
+	<description>
+		Passes [member in_in] to [member out_out] unchanged.
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="in_in" type="any" setter="input" getter="" default="(none)">
+			Incoming value.
+		</member>
+		<member name="out_out" type="any" setter="" getter="output">
+			The same value.
+		</member>
+	</members>
+</class>

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="ToString" inherits="FlowNode" api_type="flow" keywords="To String" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Converts a float to text.
+	</brief_description>
+	<description>
+		Uses fixed six-decimal notation. Use [FormatNumber] for display text.
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="in_value" type="float" setter="input" getter="" default="0">
+			The float to convert.
+		</member>
+		<member name="out_result" type="string" setter="" getter="output">
+			The result, updated every time the node runs.
+		</member>
+	</members>
+</class>

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="MultiplyVector" inherits="FlowNode" api_type="flow" keywords="Multiply Vector" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Scales a vec3 by a float.
+	</brief_description>
+	<description>
+		Outputs [member in_vec] * [member in_scale].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="in_scale" type="float" setter="input" getter="" default="0">
+			The scale factor. Note the default is [code]0[/code], so connect or set it.
+		</member>
+		<member name="in_vec" type="vec3" setter="input" getter="" default="(0, 0, 0)">
+			The vector to scale.
+		</member>
+		<member name="out_result" type="vec3" setter="" getter="output">
+			The result, updated every time the node runs.
+		</member>
+	</members>
+</class>

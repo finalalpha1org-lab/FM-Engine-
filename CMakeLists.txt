@@ -1571,3 +1571,16 @@ add_executable(flow_blueprint_test tests/flow_blueprint_test.cpp)
 target_link_libraries(flow_blueprint_test PRIVATE FMEngineCore)
 target_compile_options(flow_blueprint_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g)
 target_link_options(flow_blueprint_test PRIVATE -fsanitize=address,undefined)
+
+# Class reference system — Godot doc pipeline (doc_data / doc_tools /
+# doc_status.py / make_rst.py / --doctool). Set FM_GODOT_DOC to a list of
+# Godot doc_classes folders to also run the Godot corpus round-trip check.
+add_executable(doc_data_test tests/doc_data_test.cpp engine/scripting/ClassDB.cpp)
+target_link_libraries(doc_data_test PRIVATE FMEngineCore)
+target_compile_options(doc_data_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g)
+target_link_options(doc_data_test PRIVATE -fsanitize=address,undefined)
+
+# fm_doctool — regenerate docs/classes/*.xml from reflection (prose kept),
+# render docs/api/*.md, print coverage; --check fails on broken references.
+add_executable(fm_doctool tools/fm_doctool.cpp)
+target_link_libraries(fm_doctool PRIVATE FMEngineCore)

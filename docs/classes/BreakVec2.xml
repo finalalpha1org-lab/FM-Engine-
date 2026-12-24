@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="BreakVec2" inherits="FlowNode" api_type="flow" keywords="Break Vec2" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Splits a vec2 into its components.
+	</brief_description>
+	<description>
+		The inverse of [MakeVec2].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="in_value" type="vec2" setter="input" getter="" default="(0, 0)">
+			The vector to split.
+		</member>
+		<member name="out_x" type="float" setter="" getter="output">
+			X component.
+		</member>
+		<member name="out_y" type="float" setter="" getter="output">
+			Y component.
+		</member>
+	</members>
+</class>

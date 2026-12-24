@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="RandomExec" inherits="FlowNode" api_type="flow" keywords="Random" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Fires one of its exec outputs at random.
+	</brief_description>
+	<description>
+		Each output is equally likely. Add outputs in the node.
+	</description>
+	<tutorials>
+	</tutorials>
+	<signals>
+		<signal name="out_0">
+			<description>
+				First random output.
+			</description>
+		</signal>
+		<signal name="out_1">
+			<description>
+				Second random output.
+			</description>
+		</signal>
+	</signals>
+</class>

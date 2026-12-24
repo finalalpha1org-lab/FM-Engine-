@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="EmitEvent" inherits="FlowNode" api_type="flow" keywords="Emit Event" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Raises a custom event.
+	</brief_description>
+	<description>
+		Synchronously runs every [Event] node named [member in_name], passing [member in_payload], and then continues from [signal then].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="in_name" type="string" setter="input" getter="">
+			Name of the event to raise.
+		</member>
+		<member name="in_payload" type="float" setter="input" getter="" default="0">
+			A number delivered to [member Event.out_payload].
+		</member>
+	</members>
+	<signals>
+		<signal name="then">
+			<description>
+				Fires when the node has finished.
+			</description>
+		</signal>
+	</signals>
+</class>

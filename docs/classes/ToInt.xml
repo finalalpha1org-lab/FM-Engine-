@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="ToInt" inherits="FlowNode" api_type="flow" keywords="To Int" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Converts a float to an int.
+	</brief_description>
+	<description>
+		Truncates toward zero.
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="in_value" type="float" setter="input" getter="" default="0">
+			The float to convert.
+		</member>
+		<member name="out_result" type="int" setter="" getter="output">
+			The result, updated every time the node runs.
+		</member>
+	</members>
+</class>

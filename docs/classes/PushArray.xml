@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="PushArray" inherits="FlowNode" api_type="flow" keywords="Push Array" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Appends a value to a named array.
+	</brief_description>
+	<description>
+		Creates the array when it does not exist yet. An empty name means [code]"array"[/code].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="in_name" type="string" setter="input" getter="">
+			Name of the array.
+		</member>
+		<member name="in_value" type="float" setter="input" getter="" default="0">
+			The value to append.
+		</member>
+	</members>
+</class>

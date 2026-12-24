@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="WhileLoop" inherits="FlowNode" api_type="flow" keywords="While Loop" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Loops while a condition holds.
+	</brief_description>
+	<description>
+		Runs [signal body] repeatedly while [member in_condition] is true, then [signal completed]. The executor step limit protects against infinite loops.
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="in_condition" type="bool" setter="input" getter="" default="false">
+			The condition to test.
+		</member>
+	</members>
+	<signals>
+		<signal name="body">
+			<description>
+				Fires once per iteration. Execution returns to the loop when the branch connected here finishes.
+			</description>
+		</signal>
+		<signal name="completed">
+			<description>
+				Fires once after the last iteration.
+			</description>
+		</signal>
+	</signals>
+</class>

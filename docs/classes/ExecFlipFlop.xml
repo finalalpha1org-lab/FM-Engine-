@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="ExecFlipFlop" inherits="FlowNode" api_type="flow" keywords="Flip Flop" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Alternates between two exec outputs.
+	</brief_description>
+	<description>
+		The first run continues from [signal a], the second from [signal b], and so on.
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="out_isa" type="bool" setter="" getter="output">
+			[code]true[/code] when the last run took [signal a].
+		</member>
+	</members>
+	<signals>
+		<signal name="a">
+			<description>
+				Taken on odd runs.
+			</description>
+		</signal>
+		<signal name="b">
+			<description>
+				Taken on even runs.
+			</description>
+		</signal>
+	</signals>
+</class>

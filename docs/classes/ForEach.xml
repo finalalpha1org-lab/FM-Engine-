@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="ForEach" inherits="FlowNode" api_type="flow" keywords="For Each" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Iterates over a named array.
+	</brief_description>
+	<description>
+		Runs [signal body] once per element of the array named [member in_array] (see [CreateArray]), then [signal completed].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="in_array" type="string" setter="input" getter="">
+			Name of the array to iterate.
+		</member>
+		<member name="out_element" type="float" setter="" getter="output">
+			The current element.
+		</member>
+		<member name="out_index" type="int" setter="" getter="output">
+			Index of the current element.
+		</member>
+	</members>
+	<signals>
+		<signal name="aborted">
+			<description>
+				Fires instead of [signal completed] when the loop is stopped through its [i]break[/i] exec input.
+			</description>
+		</signal>
+		<signal name="body">
+			<description>
+				Fires once per iteration. Execution returns to the loop when the branch connected here finishes.
+			</description>
+		</signal>
+		<signal name="completed">
+			<description>
+				Fires once after the last iteration.
+			</description>
+		</signal>
+	</signals>
+</class>

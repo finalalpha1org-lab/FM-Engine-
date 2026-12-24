@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="Delay" inherits="FlowNode" api_type="flow" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Raises a flag after a time has elapsed (data-flow style).
+	</brief_description>
+	<description>
+		A run with [member in_trigger] starts the timer. Every run adds [member in_time] (usually the frame delta) until [member in_duration] is reached; [member out_trigger] is then true for one run. Exec-pin version: [ExecDelay].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="in_duration" type="float" setter="input" getter="" default="0">
+			Seconds to wait.
+		</member>
+		<member name="in_time" type="float" setter="input" getter="" default="0">
+			Time to add on each run, typically [member Event.out_delta].
+		</member>
+		<member name="in_trigger" type="bool" setter="input" getter="" default="false">
+			Pulse input: the node acts on runs where this is [code]true[/code].
+		</member>
+		<member name="out_trigger" type="bool" setter="" getter="output">
+			[code]true[/code] on the run where the delay finishes.
+		</member>
+	</members>
+</class>

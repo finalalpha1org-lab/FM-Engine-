@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SetArray" inherits="FlowNode" api_type="flow" keywords="Set Array Element" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Writes an element of a named array.
+	</brief_description>
+	<description>
+		Out-of-range indices are ignored; use [PushArray] to grow the array.
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="in_index" type="int" setter="input" getter="" default="0">
+			Zero-based index.
+		</member>
+		<member name="in_name" type="string" setter="input" getter="">
+			Name of the array.
+		</member>
+		<member name="in_value" type="float" setter="input" getter="" default="0">
+			The value to store.
+		</member>
+	</members>
+</class>
