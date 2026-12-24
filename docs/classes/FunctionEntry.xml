@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="FunctionEntry" inherits="FlowNode" api_type="flow" keywords="Function Entry" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Start of a function body.
+	</brief_description>
+	<description>
+		Every function graph has exactly one entry node. [signal then] starts the body, and each parameter of the function appears as a data output carrying the argument passed by the [CallFunction] node. The pins are rebuilt when the signature changes, and wires on parameters that still exist are kept.
+	</description>
+	<tutorials>
+	</tutorials>
+	<signals>
+		<signal name="then">
+			<description>
+				Starts the function body.
+			</description>
+		</signal>
+	</signals>
+</class>

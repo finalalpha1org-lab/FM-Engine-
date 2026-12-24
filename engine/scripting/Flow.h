@@ -95,6 +95,19 @@ struct FlowPin {
     // (set when a value is copied in over a wire). None = no value yet.
     PinType valueType = PinType::None;
 
+    // Split struct pin (Unreal "Split Struct Pin", Orchestrator
+    // OScriptNodePin::split): a Vec2/Vec3/Vec4 pin shown as one float
+    // sub-pin per component. Wires then attach to components
+    // (FlowWire::sourceComp / targetComp); the unwired components of a split
+    // input keep this pin's own value as their default, so recombining
+    // folds the sub-pin defaults straight back into the vector.
+    bool split = false;
+    // Orphaned pin (Unreal bOrphanedPin, Orchestrator ORPHANED flag): created
+    // by FlowGraph::reconstructNode() when a wire could not be moved to the
+    // node's new pin layout. Keeps the wire visible for the user to fix
+    // instead of silently dropping it; ignored by execution.
+    bool orphaned = false;
+
     bool hasValue() const { return type != PinType::None; }
     // The concrete type of the held value (resolves Any).
     PinType effectiveType() const { return type == PinType::Any ? valueType : type; }
@@ -135,6 +148,79 @@ inline std::string flowPinToString(const FlowPin& pin) {
     default:              return "(none)";
     }
 }
+
+// ---- Struct components (Orchestrator VariantStructSchema) -----------------
+// Number of float components of a composite pin type; 0 = not splittable.
+inline int pinComponentCount(PinType t) {
+    switch (t) {
+    case PinType::Vec2: return 2;
+    case PinType::Vec3: return 3;
+    case PinType::Vec4: return 4;
+    default:            return 0;
+    }
+}
+inline bool pinTypeIsComposite(PinType t) { return pinComponentCount(t) > 0; }
+// Component names in constructor order (get_component_names).
+inline const char* pinComponentName(PinType t, int c) {
+    static const char* const kXyzw[] = {"x", "y", "z", "w"};
+    return (c >= 0 && c < pinComponentCount(t)) ? kXyzw[c] : "";
+}
+// Component index by name ("x".."w", also "r".."a"); -1 if not found.
+inline int pinComponentIndex(PinType t, const std::string& name) {
+    static const char* const kXyzw[] = {"x", "y", "z", "w"};
+    static const char* const kRgba[] = {"r", "g", "b", "a"};
+    for (int c = 0; c < pinComponentCount(t); ++c)
+        if (name == kXyzw[c] || name == kRgba[c]) return c;
+    return -1;
+}
+inline float getPinComponent(const FlowPin& p, int c) {
+    switch (p.effectiveType()) {
+    case PinType::Vec2: return c == 0 ? p.vec2Value.x : c == 1 ? p.vec2Value.y : 0.0f;
+    case PinType::Vec3: return c == 0 ? p.vec3Value.x : c == 1 ? p.vec3Value.y : c == 2 ? p.vec3Value.z : 0.0f;
+    case PinType::Vec4:
+        return c == 0 ? p.vec4Value.x : c == 1 ? p.vec4Value.y : c == 2 ? p.vec4Value.z : c == 3 ? p.vec4Value.w : 0.0f;
+    default: return 0.0f;
+    }
+}
+inline void setPinComponent(FlowPin& p, int c, float v) {
+    switch (p.effectiveType()) {
+    case PinType::Vec2: if (c == 0) p.vec2Value.x = v; else if (c == 1) p.vec2Value.y = v; break;
+    case PinType::Vec3:
+        if (c == 0) p.vec3Value.x = v; else if (c == 1) p.vec3Value.y = v; else if (c == 2) p.vec3Value.z = v;
+        break;
+    case PinType::Vec4:
+        if (c == 0) p.vec4Value.x = v; else if (c == 1) p.vec4Value.y = v;
+        else if (c == 2) p.vec4Value.z = v; else if (c == 3) p.vec4Value.w = v;
+        break;
+    default: break;
+    }
+}
+// Copies a pin's value into another pin, converting where it is lossless
+// enough to be useful: same type -> verbatim, Int <-> Float, VecN -> VecM
+// (overlapping components). Returns false (target untouched) otherwise.
+// Used when node reconstruction carries a default across a type change.
+inline bool convertPinValue(const FlowPin& from, FlowPin& to) {
+    const PinType a = from.effectiveType(), b = to.type == PinType::Any ? a : to.type;
+    if (a == PinType::None || b == PinType::None || a == PinType::Exec || b == PinType::Exec) return false;
+    if (to.type == PinType::Any) to.valueType = a;
+    if (a == b) {
+        to.floatValue = from.floatValue; to.intValue = from.intValue;
+        to.vec2Value = from.vec2Value;   to.vec3Value = from.vec3Value;
+        to.vec4Value = from.vec4Value;   to.boolValue = from.boolValue;
+        to.stringValue = from.stringValue;
+        return true;
+    }
+    if (a == PinType::Int && b == PinType::Float) { to.floatValue = static_cast<float>(from.intValue); return true; }
+    if (a == PinType::Float && b == PinType::Int) { to.intValue = static_cast<int>(from.floatValue); return true; }
+    if (pinTypeIsComposite(a) && pinTypeIsComposite(b)) {
+        const int n = std::min(pinComponentCount(a), pinComponentCount(b));
+        for (int c = 0; c < n; ++c) setPinComponent(to, c, getPinComponent(from, c));
+        return true;
+    }
+    return false;
+}
+
+class FlowGraph;
 
 // ============================================================================
 // Node — a typed operation
@@ -219,22 +305,41 @@ public:
     virtual void resetState() {}
 
     // A node with any exec pin takes part in execution flow.
+    // Orphaned pins (left behind by reconstruction) never count.
     bool isExecNode() const {
-        for (const auto& p : inputs) if (p.type == PinType::Exec) return true;
-        for (const auto& p : outputs) if (p.type == PinType::Exec) return true;
+        for (const auto& p : inputs) if (p.type == PinType::Exec && !p.orphaned) return true;
+        for (const auto& p : outputs) if (p.type == PinType::Exec && !p.orphaned) return true;
         return false;
     }
     int execOutputCount() const {
         int n = 0;
-        for (const auto& p : outputs) if (p.type == PinType::Exec) ++n;
+        for (const auto& p : outputs) if (p.type == PinType::Exec && !p.orphaned) ++n;
         return n;
     }
     // Raw output-pin index of the k-th exec output, or -1.
     int execOutputPin(int k) const {
         for (int i = 0; i < static_cast<int>(outputs.size()); ++i)
-            if (outputs[i].type == PinType::Exec && k-- == 0) return i;
+            if (outputs[i].type == PinType::Exec && !outputs[i].orphaned && k-- == 0) return i;
         return -1;
     }
+
+    // ---- Reconstruction (Orchestrator allocate_default_pins /
+    // reallocate_pins_during_reconstruction / post_reconstruct_node,
+    // Unreal UEdGraphNode::ReconstructNode) ------------------------------
+    // Fills the pin layout this node SHOULD have now (e.g. a function call
+    // node after the function's signature changed). `library` is the graph
+    // that owns function definitions. Return false when the node has no
+    // computed layout; FlowGraph::reconstructNode then falls back to the
+    // pins a freshly created node of the same type has.
+    virtual bool allocatePins(const FlowGraph& /*library*/, std::vector<FlowPin>& /*ins*/,
+                              std::vector<FlowPin>& /*outs*/) const {
+        return false;
+    }
+    // Wire matching by pin position instead of by name
+    // (rewire_old_pins_by_position).
+    virtual bool rewirePinsByPosition() const { return false; }
+    // Called after the node's pins were rebuilt and its wires moved.
+    virtual void onReconstructed() {}
 
     // Convenience: get input pin by name.
     FlowPin* getInput(const std::string& name) {
@@ -263,6 +368,10 @@ struct FlowWire {
     int sourcePin = -1;     // index in source node's outputs
     int targetNode = -1;
     int targetPin = -1;      // index in target node's inputs
+    // Component of a split struct pin the wire attaches to (0=x .. 3=w);
+    // -1 = the whole pin. A component end carries a Float.
+    int sourceComp = -1;
+    int targetComp = -1;
 };
 
 // ============================================================================
@@ -273,6 +382,29 @@ struct FlowWire {
 // NodeVariable): name + type + default value, serialized with the graph and
 // loaded into the blackboard by FlowGraph::applyVariableDefaults().
 struct FlowBlackboard;
+struct FlowFunction;
+
+// Options / result of FlowGraph::reconstructNode (namespace scope so they
+// can be default arguments inside FlowGraph).
+struct FlowReconstructOptions {
+    // Match old pins to new pins by position instead of by name.
+    bool byPosition = false;
+    // Wires that no longer fit go to orphaned pins (true) or are
+    // dropped (false).
+    bool keepOrphans = true;
+    // Carry input default values across (converted when the type
+    // changed, see convertPinValue).
+    bool keepDefaults = true;
+};
+struct FlowReconstructReport {
+    bool ok = false;
+    int kept = 0;          // wires moved to a matching new pin
+    int orphaned = 0;      // wires moved to orphaned pins
+    int dropped = 0;       // wires removed
+    int healed = 0;        // wires moved off an orphaned pin back to a real one
+    int splitRestored = 0; // split pins re-split on the new layout
+    std::vector<std::string> messages;
+};
 
 struct FlowVariable {
     FlowPin value;            // value.name = variable name, value.type = type
@@ -307,40 +439,48 @@ public:
 
     // Add a wire between two pins.
     void addWire(int sourceNode, int sourcePin, int targetNode, int targetPin) {
-        if (sourceNode < 0 || sourceNode >= static_cast<int>(nodes_.size())) return;
-        if (targetNode < 0 || targetNode >= static_cast<int>(nodes_.size())) return;
-        FlowNode& src = *nodes_[sourceNode];
-        FlowNode& tgt = *nodes_[targetNode];
-        if (sourcePin < 0 || sourcePin >= static_cast<int>(src.outputs.size())) return;
-        if (targetPin < 0 || targetPin >= static_cast<int>(tgt.inputs.size())) return;
+        link(sourceNode, sourcePin, -1, targetNode, targetPin, -1);
+    }
+    // Wire to/from a COMPONENT of a split struct pin (comp -1 = whole pin).
+    // E.g. a float output into the "y" sub-pin of a split Vec3 input:
+    //   addComponentWire(src, 0, -1, dst, 1, 1).
+    // Returns false (graph unchanged) if the wire is not allowed.
+    bool addComponentWire(int sourceNode, int sourcePin, int sourceComp,
+                          int targetNode, int targetPin, int targetComp) {
+        return link(sourceNode, sourcePin, sourceComp, targetNode, targetPin, targetComp);
+    }
+    // Why a wire would be refused ("" = allowed). Editors show this as the
+    // drag tooltip (Orchestrator can_accept / Unreal CanCreateConnection).
+    std::string canLink(int sourceNode, int sourcePin, int sourceComp,
+                        int targetNode, int targetPin, int targetComp) const {
+        if (sourceNode < 0 || sourceNode >= static_cast<int>(nodes_.size())) return "invalid source node";
+        if (targetNode < 0 || targetNode >= static_cast<int>(nodes_.size())) return "invalid target node";
+        const FlowNode& src = *nodes_[sourceNode];
+        const FlowNode& tgt = *nodes_[targetNode];
+        if (sourcePin < 0 || sourcePin >= static_cast<int>(src.outputs.size())) return "invalid source pin";
+        if (targetPin < 0 || targetPin >= static_cast<int>(tgt.inputs.size())) return "invalid target pin";
         // A node cannot feed itself.
-        if (sourceNode == targetNode) return;
+        if (sourceNode == targetNode) return "a node cannot connect to itself";
+        const FlowPin& so = src.outputs[sourcePin];
+        const FlowPin& ti = tgt.inputs[targetPin];
+        if (so.orphaned || ti.orphaned) return "orphaned pins cannot take new wires";
+        // Split pins: wires go to the sub-pins, never to the split pin itself
+        // (Orchestrator refuses linking a split pin), and only split pins
+        // have sub-pins.
+        if (sourceComp >= 0 ? (!so.split || sourceComp >= pinComponentCount(so.type)) : so.split)
+            return so.split ? "pin is split; connect one of its components" : "pin is not split";
+        if (targetComp >= 0 ? (!ti.split || targetComp >= pinComponentCount(ti.type)) : ti.split)
+            return ti.split ? "pin is split; connect one of its components" : "pin is not split";
         // Type check: types must match, except int <-> float, which is
         // converted on the wire (Blueprints auto-inserts this conversion;
-        // VisualScript converts through Variant).
-        PinType st = src.outputs[sourcePin].type, tt = tgt.inputs[targetPin].type;
-        if (!pinTypesCompatible(st, tt)) return;
-        if (!tgt.canConnectInput(targetPin, src.outputs[sourcePin]) ||
-            !src.canConnectOutput(sourcePin, tgt.inputs[targetPin]))
-            return;
-        if (st == PinType::Exec) {
-            // An exec OUTPUT drives exactly one node (exec inputs may have
-            // many incoming wires). Rewiring replaces the old wire.
-            removeWiresIf([&](const FlowWire& w) {
-                return w.sourceNode == sourceNode && w.sourcePin == sourcePin;
-            });
-        } else {
-            // A data INPUT has exactly one source. Rewiring replaces it
-            // (previously a second wire was silently added and the value
-            // depended on wire order).
-            removeWiresIf([&](const FlowWire& w) {
-                return w.targetNode == targetNode && w.targetPin == targetPin;
-            });
-        }
-        wires_.push_back({sourceNode, sourcePin, targetNode, targetPin});
-        ++revision_;
-        src.onPinConnected(sourcePin, false);
-        tgt.onPinConnected(targetPin, true);
+        // VisualScript converts through Variant). A component is a Float.
+        const PinType st = sourceComp >= 0 ? PinType::Float : so.type;
+        const PinType tt = targetComp >= 0 ? PinType::Float : ti.type;
+        if (!pinTypesCompatible(st, tt))
+            return std::string("incompatible pin types ") + pinTypeName(st) + " -> " + pinTypeName(tt);
+        if (!tgt.canConnectInput(targetPin, so) || !src.canConnectOutput(sourcePin, ti))
+            return "connection vetoed by node";
+        return "";
     }
 
     static bool pinTypesCompatible(PinType a, PinType b) {
@@ -353,15 +493,164 @@ public:
                (a == PinType::Float && b == PinType::Int);
     }
 
-    // Removes one specific wire. Returns true if it existed.
+    // Removes one specific (whole-pin) wire. Returns true if it existed.
     bool removeWire(int sourceNode, int sourcePin, int targetNode, int targetPin) {
+        return removeComponentWire(sourceNode, sourcePin, -1, targetNode, targetPin, -1);
+    }
+    bool removeComponentWire(int sourceNode, int sourcePin, int sourceComp,
+                             int targetNode, int targetPin, int targetComp) {
         std::size_t before = wires_.size();
         removeWiresIf([&](const FlowWire& w) {
             return w.sourceNode == sourceNode && w.sourcePin == sourcePin &&
-                   w.targetNode == targetNode && w.targetPin == targetPin;
+                   w.targetNode == targetNode && w.targetPin == targetPin &&
+                   w.sourceComp == sourceComp && w.targetComp == targetComp;
         });
         return wires_.size() != before;
     }
+
+    // ---- Split / recombine struct pins (Orchestrator split_pin /
+    // recombine_pin, Unreal SplitStructPin / RecombineStructPin) ----------
+    // A Vec2/Vec3/Vec4 data pin with no wires can be split into float
+    // sub-pins. A split pin can be recombined once no sub-pin is wired.
+    bool canSplitPin(int index, int pin, bool input) const {
+        const FlowPin* p = pinAt(index, pin, input);
+        if (!p || p->split || p->orphaned || !pinTypeIsComposite(p->type)) return false;
+        return input ? !isInputConnected(index, pin) : !isOutputConnected(index, pin);
+    }
+    bool splitPin(int index, int pin, bool input) {
+        if (!canSplitPin(index, pin, input)) return false;
+        (input ? nodes_[index]->inputs : nodes_[index]->outputs)[pin].split = true;
+        ++revision_;
+        return true;
+    }
+    bool canRecombinePin(int index, int pin, bool input) const {
+        const FlowPin* p = pinAt(index, pin, input);
+        if (!p || !p->split) return false;
+        return input ? !isInputConnected(index, pin) : !isOutputConnected(index, pin);
+    }
+    bool recombinePin(int index, int pin, bool input) {
+        if (!canRecombinePin(index, pin, input)) return false;
+        (input ? nodes_[index]->inputs : nodes_[index]->outputs)[pin].split = false;
+        ++revision_;
+        return true;
+    }
+    // Sub-pin default of a split input (unwired component value).
+    bool setComponentDefault(int index, int pin, int comp, float v) {
+        FlowNode* n = node(index);
+        if (!n || pin < 0 || pin >= static_cast<int>(n->inputs.size())) return false;
+        FlowPin& p = n->inputs[pin];
+        if (!p.split || comp < 0 || comp >= pinComponentCount(p.type)) return false;
+        setPinComponent(p, comp, v);
+        ++revision_;
+        return true;
+    }
+
+    // One visible pin row (Orchestrator get_slot_pins): a whole pin, or one
+    // component of a split pin. Editors lay out and hit-test these;
+    // `name` is "position.x" for sub-pins (Orchestrator's dotted path).
+    struct PinSlot {
+        int pin = -1;
+        int comp = -1;
+        PinType type = PinType::None;
+        std::string name;
+    };
+    std::vector<PinSlot> pinSlots(int index, bool input) const {
+        std::vector<PinSlot> r;
+        const FlowNode* n = node(index);
+        if (!n) return r;
+        const auto& pins = input ? n->inputs : n->outputs;
+        for (int i = 0; i < static_cast<int>(pins.size()); ++i) {
+            const FlowPin& p = pins[i];
+            if (!p.split) { r.push_back({i, -1, p.type, p.name}); continue; }
+            for (int c = 0; c < pinComponentCount(p.type); ++c)
+                r.push_back({i, c, PinType::Float, p.name + "." + pinComponentName(p.type, c)});
+        }
+        return r;
+    }
+    // Slot row of (pin, comp), or -1.
+    int slotIndex(int index, int pin, int comp, bool input) const {
+        const auto slots = pinSlots(index, input);
+        for (int i = 0; i < static_cast<int>(slots.size()); ++i)
+            if (slots[i].pin == pin && slots[i].comp == comp) return i;
+        return -1;
+    }
+
+    // ---- Node reconstruction (Orchestrator reconstruct_node, Unreal
+    // ReconstructNode): rebuild a node's pins WITHOUT losing its wires. ---
+    using ReconstructOptions = FlowReconstructOptions;
+    using ReconstructReport = FlowReconstructReport;
+    // Replaces node `index`'s pins with `newInputs`/`newOutputs`.
+    ReconstructReport reconstructNode(int index, std::vector<FlowPin> newInputs,
+                                      std::vector<FlowPin> newOutputs,
+                                      const ReconstructOptions& opt = ReconstructOptions{});
+    // Rebuilds from the node's own layout: FlowNode::allocatePins (resolved
+    // against `library`, default this graph), else its current live pins
+    // (revalidates wires, heals orphans that fit again).
+    ReconstructReport reconstructNode(int index, const FlowGraph* library = nullptr,
+                                      const ReconstructOptions& opt = ReconstructOptions{});
+    // Changes one pin's type and reconstructs: wires that are still type
+    // compatible stay, the rest become orphans.
+    ReconstructReport setPinType(int index, int pin, bool input, PinType type,
+                                 const ReconstructOptions& opt = ReconstructOptions{});
+    // Unreal "Refresh Node" / placeholder upgrade: replaces the node object
+    // with a fresh createFlowNode(type) instance (id, label, position,
+    // mode, breakpoint and params kept) and rewires it. Brings a
+    // placeholder of an unknown type back to life once its type is
+    // registered. Fails (graph unchanged) if the type is unknown.
+    ReconstructReport refreshNode(int index, const ReconstructOptions& opt = ReconstructOptions{});
+    // Refreshes every placeholder node whose type can be created now.
+    int upgradePlaceholderNodes();
+    // Removes orphaned pins that no longer have wires (after the user
+    // fixed them). Returns the number removed.
+    int pruneOrphanedPins(int index);
+    // (node index, pin index, isInput) of every orphaned pin — compile
+    // errors in the editor.
+    struct PinRef { int node = -1; int pin = -1; bool input = true; };
+    std::vector<PinRef> orphanedPins() const {
+        std::vector<PinRef> r;
+        for (int i = 0; i < static_cast<int>(nodes_.size()); ++i) {
+            for (int p = 0; p < static_cast<int>(nodes_[i]->inputs.size()); ++p)
+                if (nodes_[i]->inputs[p].orphaned) r.push_back({i, p, true});
+            for (int p = 0; p < static_cast<int>(nodes_[i]->outputs.size()); ++p)
+                if (nodes_[i]->outputs[p].orphaned) r.push_back({i, p, false});
+        }
+        return r;
+    }
+    bool isReconstructing() const { return reconstructing_; }
+
+    // ---- Function graphs (Orchestrator OScriptFunction + FunctionEntry /
+    // FunctionResult / CallScriptFunction; Unreal Blueprint functions).
+    // Implemented in scripting/FlowFunctions.h. ---------------------------
+    // Creates a function with its body graph (an Entry node wired to a
+    // Result node). Returns nullptr if the name is empty or taken.
+    FlowFunction* addFunction(const std::string& name, const std::vector<FlowPin>& params = {},
+                              const std::vector<FlowPin>& returns = {}, bool pure = false);
+    FlowFunction* findFunction(const std::string& name);
+    const FlowFunction* findFunction(const std::string& name) const;
+    std::shared_ptr<FlowFunction> functionPtr(const std::string& name) const;
+    const std::vector<std::shared_ptr<FlowFunction>>& functions() const { return functions_; }
+    std::vector<std::string> functionNames() const;
+    // Removes a function. Call nodes referencing it are removed too
+    // (Orchestrator graph.cpp _remove_orphan_function_references) unless
+    // `removeCallNodes` is false, in which case they stay and report an
+    // error when run.
+    bool removeFunction(const std::string& name, bool removeCallNodes = true);
+    // Renames a function and every Entry/Result/Call node referencing it.
+    bool renameFunction(const std::string& from, const std::string& to);
+    // Changes a function's signature and reconstructs its Entry/Result
+    // nodes and every call node (in this graph and in all function bodies)
+    // — wires survive by pin name. Returns the summed report.
+    ReconstructReport setFunctionSignature(const std::string& name, const std::vector<FlowPin>& params,
+                                           const std::vector<FlowPin>& returns);
+    ReconstructReport setFunctionPure(const std::string& name, bool pure);
+    // Adds a call node for `name` to this graph. Returns its index or -1.
+    int addFunctionCall(const std::string& name, Vec2 position = Vec2{0, 0});
+    // Problems that would stop the graph's functions from running: missing
+    // or duplicate entries, unknown functions, latent nodes inside a
+    // function body, orphaned pins. Empty = OK.
+    std::vector<std::string> validateFunctions() const;
+    // Number of call nodes referencing `name` (this graph + bodies).
+    int functionCallCount(const std::string& name) const;
 
     // Remove a node and all wires touching it.
     void removeNode(int index) {
@@ -527,17 +816,62 @@ public:
     // Writes every variable's default into the blackboard (call at start).
     void applyVariableDefaults(FlowBlackboard& bb) const;
 
-    // Serialize to JSON (format version 2; version 1 files still load).
+    // Serialize to JSON. Format 3 adds functions, split pins, component
+    // wires and orphaned pins; it is written only when one is used, so
+    // other graphs stay version 2. Versions 1-3 load.
     std::string serialize() const;
-    static constexpr int kSerializeVersion = 2;
+    static constexpr int kSerializeVersion = 3;
 
     // Deserialize from JSON. Returns false on error or if the file was
     // written by a newer format version.
     bool deserialize(const std::string& jsonText);
 
+    // JSON document form of serialize()/deserialize() (function bodies are
+    // nested graphs in the same document).
+    JsonValue toJson() const;
+    bool fromJson(const JsonValue& root);
+    // True if the graph uses format-3 features (functions, split pins,
+    // component wires, orphaned pins); serialize() then writes version 3.
+    bool usesV3Features() const;
+
 private:
+    JsonValue functionsJson() const;            // FlowFunctions.h
+    void loadFunctionsJson(const JsonValue& j); // FlowFunctions.h
     std::vector<std::unique_ptr<FlowNode>> nodes_;
     std::vector<FlowWire> wires_;
+    std::vector<std::shared_ptr<FlowFunction>> functions_;
+    bool reconstructing_ = false;
+
+    const FlowPin* pinAt(int index, int pin, bool input) const {
+        const FlowNode* n = node(index);
+        if (!n) return nullptr;
+        const auto& pins = input ? n->inputs : n->outputs;
+        return pin >= 0 && pin < static_cast<int>(pins.size()) ? &pins[pin] : nullptr;
+    }
+    bool link(int sourceNode, int sourcePin, int sourceComp, int targetNode, int targetPin, int targetComp) {
+        if (!canLink(sourceNode, sourcePin, sourceComp, targetNode, targetPin, targetComp).empty()) return false;
+        FlowNode& src = *nodes_[sourceNode];
+        FlowNode& tgt = *nodes_[targetNode];
+        if (src.outputs[sourcePin].type == PinType::Exec) {
+            // An exec OUTPUT drives exactly one node (exec inputs may have
+            // many incoming wires). Rewiring replaces the old wire.
+            removeWiresIf([&](const FlowWire& w) {
+                return w.sourceNode == sourceNode && w.sourcePin == sourcePin;
+            });
+        } else {
+            // A data INPUT (or input component) has exactly one source.
+            // Rewiring replaces it (previously a second wire was silently
+            // added and the value depended on wire order).
+            removeWiresIf([&](const FlowWire& w) {
+                return w.targetNode == targetNode && w.targetPin == targetPin && w.targetComp == targetComp;
+            });
+        }
+        wires_.push_back({sourceNode, sourcePin, targetNode, targetPin, sourceComp, targetComp});
+        ++revision_;
+        src.onPinConnected(sourcePin, false);
+        tgt.onPinConnected(targetPin, true);
+        return true;
+    }
 
     int insertPin(int index, const FlowPin& pin, int at, bool input) {
         FlowNode* n = node(index);
@@ -611,6 +945,28 @@ inline void copyPinValue(const FlowPin& out, FlowPin& in) {
         in.floatValue = static_cast<float>(out.intValue);
     else if (st == PinType::Float && in.type == PinType::Int)
         in.intValue = static_cast<int>(out.floatValue);
+}
+
+// Copies a value across a wire, honouring split-pin components: a source
+// component reads one float of the vector; a target component writes one
+// float into the (split) input's vector, leaving the unwired components —
+// the sub-pin defaults — alone.
+inline void copyWireValue(const FlowWire& w, const FlowPin& out, FlowPin& in) {
+    if (w.sourceComp < 0 && w.targetComp < 0) { copyPinValue(out, in); return; }
+    float v;
+    if (w.sourceComp >= 0) v = getPinComponent(out, w.sourceComp);
+    else v = out.effectiveType() == PinType::Int ? static_cast<float>(out.intValue) : out.floatValue;
+    if (w.targetComp >= 0) { setPinComponent(in, w.targetComp, v); return; }
+    if (in.type == PinType::Any) in.valueType = PinType::Float;
+    in.floatValue = v;
+    in.intValue = static_cast<int>(v);
+}
+// True if the wire's endpoints are both live (not orphaned) and in range.
+inline bool flowWireLive(const FlowWire& w, const FlowNode* src, const FlowNode* tgt) {
+    if (!src || !tgt) return false;
+    if (w.sourcePin < 0 || w.sourcePin >= static_cast<int>(src->outputs.size())) return false;
+    if (w.targetPin < 0 || w.targetPin >= static_cast<int>(tgt->inputs.size())) return false;
+    return !src->outputs[w.sourcePin].orphaned && !tgt->inputs[w.targetPin].orphaned;
 }
 
 // LiteGraph-style bypass: every data output receives the first data input
@@ -720,6 +1076,17 @@ public:
     // Installed by FlowExecutor while running: fires custom event `name`
     // synchronously (EmitEvent node). Returns false on error.
     std::function<bool(const std::string& name, float payload)> emitEvent;
+
+    // ---- Function calls (scripting/FlowFunctions.h) --------------------
+    // Graph whose function definitions CallFunction nodes resolve against;
+    // installed by the executor for a top-level run.
+    FlowGraph* functionLibrary = nullptr;
+    int callDepth = 0;          // current function-call nesting
+    int maxCallDepth = 64;      // recursion guard (Godot's max call stack style)
+    // Return channel of the innermost running function: FunctionResult
+    // writes here, then ends the body (kStepExit).
+    std::vector<FlowPin>* functionReturn = nullptr;
+    bool functionReturned = false;
 };
 
 // ============================================================================
@@ -757,6 +1124,9 @@ public:
     void setMaxFlowStack(int n) { maxFlowStack_ = n; }
     void setMaxSteps(long n) { maxSteps_ = n; }
     void setMaxEventDepth(int n) { maxEventDepth_ = n; }
+    // Nested executors run function bodies on the caller's context: they
+    // keep the caller's EmitEvent hook and function library.
+    void setNested(bool on) { nested_ = on; }
 
     const std::string& lastError() const { return lastError_; }
     int lastErrorNode() const { return lastErrorNode_; }
@@ -817,6 +1187,7 @@ private:
     int maxFlowStack_ = 1024;
     long maxSteps_ = 1000000;
     int maxEventDepth_ = 32;
+    bool nested_ = false;
     std::string lastError_;
     int lastErrorNode_ = -1;
     long lastSteps_ = 0;
@@ -872,6 +1243,9 @@ inline void registerFlowNodeType(const std::string& type, FlowNodeFactory factor
 // registry. Returns nullptr for unknown types. Defined after the built-in
 // node implementations (see below).
 std::unique_ptr<FlowNode> createFlowNode(const std::string& type);
+// Function graph node types (FunctionEntry / FunctionResult / CallFunction),
+// defined in scripting/FlowFunctions.h.
+inline std::unique_ptr<FlowNode> createFlowFunctionNode(const std::string& type);
 
 // ============================================================================
 // Built-in node implementations
@@ -2281,6 +2655,7 @@ inline std::unique_ptr<FlowNode> createFlowNode(const std::string& type) {
     if (type == "BreakVec2")        return std::make_unique<BreakVec2Node>();
     if (type == "GetVar")           return std::make_unique<GetVarNode>();
     if (type == "SetVar")           return std::make_unique<SetVarNode>();
+    if (auto fn = createFlowFunctionNode(type)) return fn;
 
     auto it = flowNodeRegistry().find(type);
     if (it != flowNodeRegistry().end())
@@ -2294,6 +2669,9 @@ inline std::unique_ptr<FlowNode> createFlowNode(const std::string& type) {
 // the doc generator and the editor's node palette). Sorted, unique.
 inline std::vector<std::string> flowNodeTypeNames() {
     static const char* const kBuiltin[] = {
+        "CallFunction",
+        "FunctionEntry",
+        "FunctionResult",
         "SetPosition",
         "SetVelocity",
         "CreateObject",
@@ -2379,10 +2757,11 @@ inline std::vector<int> FlowExecutor::topologicalSort(const FlowGraph& graph) {
     std::vector<std::unordered_set<int>> adj(graph.nodeCount());
     std::vector<int> inDegree(graph.nodeCount(), 0);
     for (const auto& w : graph.wires()) {
-        if (w.sourceNode >= 0 && w.targetNode >= 0 &&
-            w.sourceNode != w.targetNode) {
-            adj[w.sourceNode].insert(w.targetNode);
-            ++inDegree[w.targetNode];
+        // Orphaned wires carry nothing, so they impose no order (and cannot
+        // create a cycle).
+        if (w.sourceNode >= 0 && w.targetNode >= 0 && w.sourceNode != w.targetNode &&
+            flowWireLive(w, graph.node(w.sourceNode), graph.node(w.targetNode))) {
+            if (adj[w.sourceNode].insert(w.targetNode).second) ++inDegree[w.targetNode];
         }
     }
 
@@ -2426,6 +2805,15 @@ inline void FlowExecutor::reset(FlowGraph& graph) {
 }
 
 inline bool FlowExecutor::execute(FlowGraph& graph, FlowContext& ctx) {
+    // Data-flow evaluation can call pure functions: make this graph's
+    // function definitions visible unless a caller already installed some.
+    struct LibraryScope {
+        FlowContext& c; bool set;
+        LibraryScope(FlowContext& cc, FlowGraph& g) : c(cc), set(cc.functionLibrary == nullptr) {
+            if (set) c.functionLibrary = &g;
+        }
+        ~LibraryScope() { if (set) c.functionLibrary = nullptr; }
+    } libraryScope(ctx, graph);
     auto order = topologicalSort(graph);
     if (order.size() != static_cast<std::size_t>(graph.nodeCount()))
         return false; // cycle
@@ -2477,9 +2865,11 @@ inline bool FlowExecutor::execute(FlowGraph& graph, FlowContext& ctx) {
                                ? &src->outputs[w.sourcePin] : nullptr;
             FlowPin* in = (w.targetPin >= 0 && w.targetPin < static_cast<int>(n->inputs.size()))
                               ? &n->inputs[w.targetPin] : nullptr;
-            if (out && in && out->type != PinType::Exec &&
-                FlowGraph::pinTypesCompatible(out->type, in->type)) {
-                copyPinValue(*out, *in);
+            const PinType ot = w.sourceComp >= 0 ? PinType::Float : (out ? out->type : PinType::None);
+            const PinType it = w.targetComp >= 0 ? PinType::Float : (in ? in->type : PinType::None);
+            if (out && in && out->type != PinType::Exec && !out->orphaned && !in->orphaned &&
+                FlowGraph::pinTypesCompatible(ot, it)) {
+                copyWireValue(w, *out, *in);
             }
         }
         if (n->mode == FlowNode::Mode::Bypass) applyBypass(*n);
@@ -2494,6 +2884,260 @@ public:
     NullNode() { type = "Null"; label = "Null"; }
     void execute(FlowContext&) override {}
 };
+
+// ============================================================================
+// Node reconstruction — port of Orchestrator OScriptNode::reconstruct_node
+// (save old pins -> allocate new pins -> rewire by name/position -> restore
+// split pins -> post_reconstruct) with Unreal's orphaned-pin behaviour for
+// wires that no longer fit.
+// ============================================================================
+inline FlowGraph::ReconstructReport FlowGraph::reconstructNode(int index, std::vector<FlowPin> newInputs,
+                                                               std::vector<FlowPin> newOutputs,
+                                                               const ReconstructOptions& opt) {
+    ReconstructReport rep;
+    FlowNode* n = node(index);
+    if (!n) { rep.messages.push_back("invalid node index " + std::to_string(index)); return rep; }
+    // Re-entrancy guard (Orchestrator _reconstructing): a hook that
+    // reconstructs again while we are mid-way would see half-moved wires.
+    if (reconstructing_) { rep.messages.push_back("reconstruction already in progress"); return rep; }
+    reconstructing_ = true;
+
+    for (auto& p : newInputs) { p.orphaned = false; if (!pinTypeIsComposite(p.type)) p.split = false; }
+    for (auto& p : newOutputs) { p.orphaned = false; if (!pinTypeIsComposite(p.type)) p.split = false; }
+    const std::vector<FlowPin> oldIn = n->inputs, oldOut = n->outputs;
+    const bool byPos = opt.byPosition || n->rewirePinsByPosition();
+
+    // Old pin -> new pin. Live pins match by name (or position); orphaned
+    // pins match by name only, which "heals" them when the pin comes back.
+    auto mapPins = [&](const std::vector<FlowPin>& olds, const std::vector<FlowPin>& news) {
+        std::vector<int> map(olds.size(), -1);
+        std::vector<char> used(news.size(), 0);
+        int pos = 0;
+        for (int i = 0; i < static_cast<int>(olds.size()); ++i) {
+            if (olds[i].orphaned) continue;
+            if (byPos) {
+                if (pos < static_cast<int>(news.size())) { map[i] = pos; used[pos] = 1; }
+                ++pos;
+                continue;
+            }
+            for (int j = 0; j < static_cast<int>(news.size()); ++j)
+                if (!used[j] && news[j].name == olds[i].name) { map[i] = j; used[j] = 1; break; }
+        }
+        // An orphan may share its pin with a live old pin (both wires can
+        // fit: several wires per output, or the live one was unwired); the
+        // single-source / single-target rules are enforced when rewiring.
+        for (int i = 0; i < static_cast<int>(olds.size()); ++i) {
+            if (!olds[i].orphaned) continue;
+            for (int j = 0; j < static_cast<int>(news.size()); ++j)
+                if (news[j].name == olds[i].name) { map[i] = j; break; }
+        }
+        return map;
+    };
+    const std::vector<int> inMap = mapPins(oldIn, newInputs);
+    const std::vector<int> outMap = mapPins(oldOut, newOutputs);
+
+    // Defaults (rewire_old_pins_to_new_pins) and split state
+    // (_restore_split_pin: re-split when the new type is still composite).
+    for (int i = 0; i < static_cast<int>(oldIn.size()); ++i) {
+        if (inMap[i] < 0) continue;
+        FlowPin& np = newInputs[inMap[i]];
+        if (opt.keepDefaults && oldIn[i].type != PinType::Exec) convertPinValue(oldIn[i], np);
+        if (oldIn[i].split && pinTypeIsComposite(np.type)) { np.split = true; ++rep.splitRestored; }
+    }
+    for (int i = 0; i < static_cast<int>(oldOut.size()); ++i) {
+        if (outMap[i] < 0) continue;
+        FlowPin& np = newOutputs[outMap[i]];
+        if (oldOut[i].split && pinTypeIsComposite(np.type)) { np.split = true; ++rep.splitRestored; }
+    }
+
+    n->inputs = std::move(newInputs);
+    n->outputs = std::move(newOutputs);
+    std::map<int, int> orphanIn, orphanOut;  // old pin -> orphan pin index
+    std::vector<FlowWire> dropped;
+    std::vector<FlowWire> keep;
+    keep.reserve(wires_.size());
+
+    auto describe = [&](const FlowWire& w) {
+        const FlowNode* s = node(w.sourceNode);
+        const FlowNode* t = node(w.targetNode);
+        return (s ? s->label : std::string("?")) + " -> " + (t ? t->label : std::string("?"));
+    };
+
+    // Each wire is re-validated against the NEW layout (types, split
+    // rules, node veto hooks) with canLink(). Wires on live old pins go
+    // first; wires on orphaned old pins then heal only into slots that are
+    // still free (a data input / input component takes one source, an exec
+    // output drives one target).
+    enum Fate { kKeep, kMove, kOrphan, kDrop };
+    std::vector<Fate> fate(wires_.size(), kKeep);
+    std::vector<FlowWire> moved(wires_);
+    std::vector<std::string> why(wires_.size());
+    auto slotTaken = [&](const FlowWire& c, std::size_t self) {
+        const FlowNode* s2 = node(c.sourceNode);
+        const bool execOut = s2 && c.sourcePin >= 0 && c.sourcePin < static_cast<int>(s2->outputs.size()) &&
+                             s2->outputs[c.sourcePin].type == PinType::Exec;
+        for (std::size_t k = 0; k < wires_.size(); ++k) {
+            if (k == self || fate[k] == kOrphan || fate[k] == kDrop) continue;
+            const FlowWire& o = moved[k];
+            if (execOut ? (o.sourceNode == c.sourceNode && o.sourcePin == c.sourcePin)
+                        : (o.targetNode == c.targetNode && o.targetPin == c.targetPin && o.targetComp == c.targetComp))
+                return true;
+        }
+        return false;
+    };
+    for (int phase = 0; phase < 2; ++phase) {
+        for (std::size_t k = 0; k < wires_.size(); ++k) {
+            const FlowWire& w = wires_[k];
+            const bool asTarget = w.targetNode == index, asSource = w.sourceNode == index;
+            if (!asTarget && !asSource) continue;
+            const int oldPin = asTarget ? w.targetPin : w.sourcePin;
+            const auto& olds = asTarget ? oldIn : oldOut;
+            if (oldPin < 0 || oldPin >= static_cast<int>(olds.size())) {
+                if (phase == 0) fate[k] = kDrop;
+                continue;
+            }
+            const bool wasOrphan = olds[oldPin].orphaned;
+            if (wasOrphan != (phase == 1)) continue;
+            const int np = (asTarget ? inMap : outMap)[oldPin];
+            why[k] = "pin '" + olds[oldPin].name + "' no longer exists";
+            fate[k] = kOrphan;
+            if (np < 0) continue;
+            FlowWire cand = w;
+            (asTarget ? cand.targetPin : cand.sourcePin) = np;
+            why[k] = canLink(cand.sourceNode, cand.sourcePin, cand.sourceComp, cand.targetNode, cand.targetPin,
+                             cand.targetComp);
+            if (why[k].empty() && wasOrphan && slotTaken(cand, k)) why[k] = "slot already connected";
+            if (why[k].empty()) {
+                moved[k] = cand;
+                fate[k] = kMove;
+                ++(wasOrphan ? rep.healed : rep.kept);
+            }
+        }
+    }
+    for (std::size_t k = 0; k < wires_.size(); ++k) {
+        FlowWire w = wires_[k];
+        if (fate[k] == kKeep || fate[k] == kMove) { keep.push_back(moved[k]); continue; }
+        if (fate[k] == kOrphan && !opt.keepOrphans) {
+            fate[k] = kDrop;
+            rep.messages.push_back("dropped wire " + describe(w) + ": " + why[k]);
+        }
+        if (fate[k] == kDrop) { dropped.push_back(w); ++rep.dropped; continue; }
+        const bool asTarget = w.targetNode == index;
+        const int oldPin = asTarget ? w.targetPin : w.sourcePin;
+        const auto& olds = asTarget ? oldIn : oldOut;
+        auto& orphans = asTarget ? orphanIn : orphanOut;
+        auto it = orphans.find(oldPin);
+        if (it == orphans.end()) {
+            FlowPin op = olds[oldPin];
+            op.orphaned = true;
+            auto& pins = asTarget ? n->inputs : n->outputs;
+            pins.push_back(op);
+            it = orphans.emplace(oldPin, static_cast<int>(pins.size()) - 1).first;
+        }
+        (asTarget ? w.targetPin : w.sourcePin) = it->second;
+        keep.push_back(w);
+        ++rep.orphaned;
+        rep.messages.push_back("orphaned wire " + describe(w) + ": " + why[k]);
+    }
+    wires_.swap(keep);
+    ++revision_;
+    for (const auto& w : dropped) {
+        // Tell the far end its wire is gone (this node was rebuilt anyway).
+        if (w.targetNode == index) { if (FlowNode* s = node(w.sourceNode)) s->onPinDisconnected(w.sourcePin, false); }
+        else if (FlowNode* t = node(w.targetNode)) t->onPinDisconnected(w.targetPin, true);
+    }
+    reconstructing_ = false;
+    n->onReconstructed();
+    rep.ok = true;
+    return rep;
+}
+
+inline FlowGraph::ReconstructReport FlowGraph::reconstructNode(int index, const FlowGraph* library,
+                                                               const ReconstructOptions& opt) {
+    FlowNode* n = node(index);
+    if (!n) {
+        ReconstructReport r;
+        r.messages.push_back("invalid node index " + std::to_string(index));
+        return r;
+    }
+    std::vector<FlowPin> ins, outs;
+    if (n->allocatePins(library ? *library : *this, ins, outs)) return reconstructNode(index, ins, outs, opt);
+    // No computed layout: keep the node's current live pins. This
+    // revalidates every wire and heals orphans whose pin fits again,
+    // without resetting construction-time configuration (refreshNode() is
+    // the explicit "reset to the type's pins").
+    for (const auto& q : n->inputs) if (!q.orphaned) ins.push_back(q);
+    for (const auto& q : n->outputs) if (!q.orphaned) outs.push_back(q);
+    return reconstructNode(index, ins, outs, opt);
+}
+
+inline FlowGraph::ReconstructReport FlowGraph::setPinType(int index, int pin, bool input, PinType type,
+                                                          const ReconstructOptions& opt) {
+    ReconstructReport r;
+    FlowNode* n = node(index);
+    const FlowPin* p = pinAt(index, pin, input);
+    if (!n || !p) { r.messages.push_back("invalid pin"); return r; }
+    if (p->orphaned) { r.messages.push_back("cannot retype an orphaned pin"); return r; }
+    std::vector<FlowPin> ins, outs;
+    for (const auto& q : n->inputs) if (!q.orphaned) ins.push_back(q);
+    for (const auto& q : n->outputs) if (!q.orphaned) outs.push_back(q);
+    FlowPin np;
+    np.name = p->name;
+    np.type = type;
+    (input ? ins : outs)[pin] = np;  // orphans sit after live pins, so `pin` indexes live pins
+    return reconstructNode(index, ins, outs, opt);
+}
+
+inline FlowGraph::ReconstructReport FlowGraph::refreshNode(int index, const ReconstructOptions& opt) {
+    ReconstructReport r;
+    FlowNode* old = node(index);
+    if (!old) { r.messages.push_back("invalid node index " + std::to_string(index)); return r; }
+    std::unique_ptr<FlowNode> fresh = createFlowNode(old->type);
+    if (!fresh) { r.messages.push_back("node type '" + old->type + "' is unknown"); return r; }
+    std::vector<FlowPin> ins = fresh->inputs, outs = fresh->outputs;
+    fresh->id = old->id;
+    fresh->label = old->label;
+    fresh->position = old->position;
+    fresh->size = old->size;
+    fresh->mode = old->mode;
+    fresh->breakpoint = old->breakpoint;
+    if (old->params.type() != JsonValue::Type::Null) fresh->params = old->params;
+    // The new object starts with the old pins so reconstruction can map
+    // them; allocatePins (if any) sees the restored params.
+    fresh->inputs = old->inputs;
+    fresh->outputs = old->outputs;
+    std::vector<FlowPin> ai, ao;
+    if (fresh->allocatePins(*this, ai, ao)) { ins = std::move(ai); outs = std::move(ao); }
+    nodes_[index] = std::move(fresh);
+    ++revision_;
+    return reconstructNode(index, std::move(ins), std::move(outs), opt);
+}
+
+inline int FlowGraph::upgradePlaceholderNodes() {
+    int upgraded = 0;
+    for (int i = 0; i < static_cast<int>(nodes_.size()); ++i) {
+        FlowNode* n = nodes_[i].get();
+        if (!dynamic_cast<NullNode*>(n) || n->type == "Null") continue;
+        if (!createFlowNode(n->type)) continue;
+        if (refreshNode(i).ok) ++upgraded;
+    }
+    return upgraded;
+}
+
+inline int FlowGraph::pruneOrphanedPins(int index) {
+    FlowNode* n = node(index);
+    if (!n) return 0;
+    int removed = 0;
+    for (int input = 0; input < 2; ++input) {
+        auto& pins = input ? n->inputs : n->outputs;
+        for (int p = static_cast<int>(pins.size()) - 1; p >= 0; --p) {
+            if (!pins[p].orphaned) continue;
+            const bool wired = input ? isInputConnected(index, p) : isOutputConnected(index, p);
+            if (!wired && erasePin(index, p, input != 0)) ++removed;
+        }
+    }
+    return removed;
+}
 
 // ============================================================================
 // FlowGraph serialization (JSON)
@@ -2547,6 +3191,8 @@ inline JsonValue pinToJson(const FlowPin& pin, bool withValue) {
         JsonValue v = pinValue(pin);
         if (v.type() != JsonValue::Type::Null) kv.emplace_back("value", std::move(v));
     }
+    if (pin.split) kv.emplace_back("split", JsonValue::makeBool(true));
+    if (pin.orphaned) kv.emplace_back("orphaned", JsonValue::makeBool(true));
     return JsonValue::makeObject(std::move(kv));
 }
 inline FlowPin pinFromJson(const JsonValue& pj) {
@@ -2555,7 +3201,23 @@ inline FlowPin pinFromJson(const JsonValue& pj) {
     if (auto* t = pj.find("type")) p.type = pinTypeFromName(t->asString());
     if (auto* vt = pj.find("valueType")) p.valueType = pinTypeFromName(vt->asString());
     if (auto* v = pj.find("value")) readPinValue(*v, p);
+    if (auto* sp = pj.find("split")) p.split = sp->asBool() && pinTypeIsComposite(p.type);
+    if (auto* o = pj.find("orphaned")) p.orphaned = o->asBool();
     return p;
+}
+inline JsonValue wireToJson(const FlowWire& w, int s, int t) {
+    std::vector<std::pair<std::string, JsonValue>> kv = {
+        {"sourceNode", num(s)}, {"sourcePin", num(w.sourcePin)},
+        {"targetNode", num(t)}, {"targetPin", num(w.targetPin)},
+    };
+    if (w.sourceComp >= 0) kv.emplace_back("sourceComp", num(w.sourceComp));
+    if (w.targetComp >= 0) kv.emplace_back("targetComp", num(w.targetComp));
+    return JsonValue::makeObject(std::move(kv));
+}
+inline bool nodeUsesV3(const FlowNode& n) {
+    for (const auto& p : n.inputs) if (p.split || p.orphaned) return true;
+    for (const auto& p : n.outputs) if (p.split || p.orphaned) return true;
+    return false;
 }
 inline const char* modeName(FlowNode::Mode m) {
     return m == FlowNode::Mode::Disabled ? "disabled" : m == FlowNode::Mode::Bypass ? "bypass" : "always";
@@ -2629,21 +3291,23 @@ inline std::unique_ptr<FlowNode> FlowGraph::nodeFromJson(const JsonValue& nj) {
     return node;
 }
 
-inline std::string FlowGraph::serialize() const {
+inline bool FlowGraph::usesV3Features() const {
+    if (!functions_.empty()) return true;
+    for (const auto& n : nodes_) if (flow_json_detail::nodeUsesV3(*n)) return true;
+    for (const auto& w : wires_) if (w.sourceComp >= 0 || w.targetComp >= 0) return true;
+    return false;
+}
+
+inline JsonValue FlowGraph::toJson() const {
     using namespace flow_json_detail;
     std::vector<JsonValue> nodeArr;
     for (const auto& node : nodes_) nodeArr.push_back(nodeToJson(*node));
     std::vector<JsonValue> wireArr;
-    for (const auto& w : wires_) {
-        wireArr.push_back(JsonValue::makeObject({
-            {"sourceNode", num(w.sourceNode)},
-            {"sourcePin", num(w.sourcePin)},
-            {"targetNode", num(w.targetNode)},
-            {"targetPin", num(w.targetPin)},
-        }));
-    }
+    for (const auto& w : wires_) wireArr.push_back(wireToJson(w, w.sourceNode, w.targetNode));
+    // Version 3 only when the document needs it, so plain graphs stay
+    // readable by version-2 builds.
     std::vector<std::pair<std::string, JsonValue>> rootKv = {
-        {"version", num(kSerializeVersion)},
+        {"version", num(usesV3Features() ? 3 : 2)},
         {"nodes", JsonValue::makeArray(std::move(nodeArr))},
         {"wires", JsonValue::makeArray(std::move(wireArr))},
     };
@@ -2658,8 +3322,11 @@ inline std::string FlowGraph::serialize() const {
         }
         rootKv.emplace_back("variables", JsonValue::makeArray(std::move(varArr)));
     }
-    return serializeJson(JsonValue::makeObject(std::move(rootKv)));
+    if (!functions_.empty()) rootKv.emplace_back("functions", functionsJson());
+    return JsonValue::makeObject(std::move(rootKv));
 }
+
+inline std::string FlowGraph::serialize() const { return serializeJson(toJson()); }
 
 inline std::vector<int> FlowGraph::appendFromJson(const JsonValue& root, Vec2 offset, bool keepIds) {
     std::vector<int> added;
@@ -2692,7 +3359,22 @@ inline std::vector<int> FlowGraph::appendFromJson(const JsonValue& root, Vec2 of
             if (s < 0 || t < 0 || s >= static_cast<int>(remap.size()) || t >= static_cast<int>(remap.size()))
                 continue;
             if (remap[s] < 0 || remap[t] < 0) continue;
-            addWire(remap[s], static_cast<int>(sp->asNumber()), remap[t], static_cast<int>(tp->asNumber()));
+            const JsonValue* sc = wj.find("sourceComp");
+            const JsonValue* tc = wj.find("targetComp");
+            const int sComp = sc ? static_cast<int>(sc->asNumber()) : -1;
+            const int tComp = tc ? static_cast<int>(tc->asNumber()) : -1;
+            const int spi = static_cast<int>(sp->asNumber()), tpi = static_cast<int>(tp->asNumber());
+            // Wires on orphaned pins are restored verbatim (they must
+            // survive a save/load until the user fixes them); everything
+            // else goes through the normal validation.
+            const FlowPin* so = pinAt(remap[s], spi, false);
+            const FlowPin* ti = pinAt(remap[t], tpi, true);
+            if (so && ti && (so->orphaned || ti->orphaned) && remap[s] != remap[t]) {
+                wires_.push_back({remap[s], spi, remap[t], tpi, sComp, tComp});
+                ++revision_;
+                continue;
+            }
+            link(remap[s], spi, sComp, remap[t], tpi, tComp);
         }
     }
     return added;
@@ -2701,6 +3383,11 @@ inline std::vector<int> FlowGraph::appendFromJson(const JsonValue& root, Vec2 of
 inline bool FlowGraph::deserialize(const std::string& jsonText) {
     JsonValue root;
     if (!parseJson(jsonText, root)) return false;
+    return fromJson(root);
+}
+
+inline bool FlowGraph::fromJson(const JsonValue& root) {
+    if (root.type() != JsonValue::Type::Object) return false;
     const JsonValue* nodes = root.find("nodes");
     const JsonValue* wires = root.find("wires");
     if (!nodes || !wires || nodes->type() != JsonValue::Type::Array) return false;
@@ -2711,6 +3398,7 @@ inline bool FlowGraph::deserialize(const std::string& jsonText) {
     nodes_.clear();
     wires_.clear();
     variables_.clear();
+    functions_.clear();
     nextId_ = 1;
     ++revision_;
     appendFromJson(root, Vec2{0, 0}, /*keepIds=*/true);
@@ -2726,6 +3414,7 @@ inline bool FlowGraph::deserialize(const std::string& jsonText) {
             }
         }
     }
+    if (const JsonValue* fns = root.find("functions")) loadFunctionsJson(*fns);
     return true;
 }
 
@@ -2739,17 +3428,19 @@ inline std::string FlowGraph::exportNodes(const std::vector<int>& indices) const
         return it == sel.end() ? -1 : static_cast<int>(it - sel.begin());
     };
     std::vector<JsonValue> nodeArr, wireArr;
-    for (int i : sel) nodeArr.push_back(nodeToJson(*nodes_[i]));
+    bool v3 = false;
+    for (int i : sel) {
+        nodeArr.push_back(nodeToJson(*nodes_[i]));
+        v3 = v3 || nodeUsesV3(*nodes_[i]);
+    }
     for (const auto& w : wires_) {
         int s = local(w.sourceNode), t = local(w.targetNode);
         if (s < 0 || t < 0) continue;  // only wires inside the selection
-        wireArr.push_back(JsonValue::makeObject({
-            {"sourceNode", num(s)}, {"sourcePin", num(w.sourcePin)},
-            {"targetNode", num(t)}, {"targetPin", num(w.targetPin)},
-        }));
+        wireArr.push_back(wireToJson(w, s, t));
+        v3 = v3 || w.sourceComp >= 0 || w.targetComp >= 0;
     }
     return serializeJson(JsonValue::makeObject({
-        {"version", num(kSerializeVersion)},
+        {"version", num(v3 ? 3 : 2)},
         {"nodes", JsonValue::makeArray(std::move(nodeArr))},
         {"wires", JsonValue::makeArray(std::move(wireArr))},
     }));
@@ -2781,6 +3472,7 @@ inline bool FlowExecutor::pullInputs(FlowGraph& graph, FlowContext& ctx, int idx
             w.targetPin < 0 || w.targetPin >= static_cast<int>(n->inputs.size()))
             continue;
         if (src->outputs[w.sourcePin].type == PinType::Exec) continue;  // control, not data
+        if (!flowWireLive(w, src, n)) continue;                         // orphaned pin
         if (!src->isExecNode() && passStamp[w.sourceNode] != pass) {
             // Pure node: evaluate (once per pass), after its own inputs.
             if (inProgress[w.sourceNode])
@@ -2798,7 +3490,7 @@ inline bool FlowExecutor::pullInputs(FlowGraph& graph, FlowContext& ctx, int idx
             passStamp[w.sourceNode] = pass;
             if (!ctx.error.empty()) return fail(w.sourceNode, ctx.error);
         }
-        copyPinValue(src->outputs[w.sourcePin], n->inputs[w.targetPin]);
+        copyWireValue(w, src->outputs[w.sourcePin], n->inputs[w.targetPin]);
     }
     return true;
 }
@@ -2810,6 +3502,8 @@ inline void FlowExecutor::beginTopLevel(FlowGraph& graph, FlowContext& ctx) {
     lastErrorNode_ = -1;
     lastSteps_ = 0;
     ctx.error.clear();
+    if (nested_) return;
+    ctx.functionLibrary = &graph;
     ctx.emitEvent = [this, &graph, &ctx](const std::string& name, float payload) {
         if (eventDepth_ >= maxEventDepth_) {
             ctx.error = "custom event recursion deeper than " + std::to_string(maxEventDepth_) +
@@ -2858,13 +3552,14 @@ inline bool FlowExecutor::runLoop(FlowGraph& graph, FlowContext& ctx, RunState& 
         FlowNode* src = graph.node(w.sourceNode);
         FlowNode* tgt = graph.node(w.targetNode);
         if (w.sourcePin < 0 || w.sourcePin >= static_cast<int>(src->outputs.size()) ||
-            src->outputs[w.sourcePin].type != PinType::Exec)
+            src->outputs[w.sourcePin].type != PinType::Exec || !flowWireLive(w, src, tgt))
             continue;
         int k = 0;
-        for (int p = 0; p < w.sourcePin; ++p) if (src->outputs[p].type == PinType::Exec) ++k;
+        for (int p = 0; p < w.sourcePin; ++p)
+            if (src->outputs[p].type == PinType::Exec && !src->outputs[p].orphaned) ++k;
         int in = 0;
         for (int p = 0; p < w.targetPin && p < static_cast<int>(tgt->inputs.size()); ++p)
-            if (tgt->inputs[p].type == PinType::Exec) ++in;
+            if (tgt->inputs[p].type == PinType::Exec && !tgt->inputs[p].orphaned) ++in;
         if (execNext[w.sourceNode][k].first < 0) execNext[w.sourceNode][k] = {w.targetNode, in};
     }
 
@@ -3082,3 +3777,6 @@ inline bool FlowExecutor::stepNext(FlowGraph& graph, FlowContext& ctx) {
 }
 
 } // namespace fm
+
+// Function graphs (entry / result / call nodes, FlowFunction, call runtime).
+#include "scripting/FlowFunctions.h"

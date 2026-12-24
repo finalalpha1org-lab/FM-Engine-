@@ -1595,3 +1595,11 @@ find_package(Threads REQUIRED)
 target_link_libraries(drivers_test PRIVATE Threads::Threads)
 target_compile_options(drivers_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g)
 target_link_options(drivers_test PRIVATE -fsanitize=address,undefined)
+
+# FM Flow — the last three open Blueprint features (docs/FM_FLOW_GAP_MATRIX.md
+# rows 19-21): function graphs (FlowFunctions.h), split struct pins and node
+# reconstruction with orphaned pins.
+add_executable(flow_functions_test tests/flow_functions_test.cpp)
+target_link_libraries(flow_functions_test PRIVATE FMEngineCore)
+target_compile_options(flow_functions_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g)
+target_link_options(flow_functions_test PRIVATE -fsanitize=address,undefined)

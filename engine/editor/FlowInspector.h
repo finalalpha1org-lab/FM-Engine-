@@ -126,6 +126,9 @@ public:
         int sourcePin = -1;
         int targetNode = -1;
         int targetPin = -1;
+        int sourceComp = -1;   // split-pin component (0=x..3=w), -1 = whole pin
+        int targetComp = -1;
+        bool orphaned = false; // touches an orphaned pin (reconstruction)
         std::string description;
     };
 
@@ -140,6 +143,9 @@ public:
             info.sourcePin = wire.sourcePin;
             info.targetNode = wire.targetNode;
             info.targetPin = wire.targetPin;
+            info.sourceComp = wire.sourceComp;
+            info.targetComp = wire.targetComp;
+            info.orphaned = !flowWireLive(wire, graph_->node(wire.sourceNode), graph_->node(wire.targetNode));
 
             // Build a description: "Node[src].outPin -> Node[tgt].inPin"
             std::string srcLabel = getNodeLabel(wire.sourceNode);

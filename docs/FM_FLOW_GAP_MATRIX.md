@@ -11,7 +11,7 @@ This compares FM Flow (`engine/scripting/Flow.h`) with the open-source projects 
 | [React Flow / xyflow](https://github.com/xyflow/xyflow) | MIT | `packages/system/src/utils/graph.ts`, `edges/general.ts` (it is a UI library, so only the graph utilities apply) |
 | [godot-visual-script](https://github.com/godotengine/godot-visual-script) | MIT | `visual_script.cpp` `_call_internal` / `_dependency_step` (flow-stack executor, ported in the previous FM Flow commit) |
 
-Tests: `tests/flow_blueprint_test.cpp` (this matrix) and `tests/flow_exec_test.cpp` (exec pins).
+Tests: `tests/flow_blueprint_test.cpp` (rows 1–18), `tests/flow_functions_test.cpp` (rows 19–21) and `tests/flow_exec_test.cpp` (exec pins).
 
 ## Implemented
 
@@ -35,6 +35,9 @@ Tests: `tests/flow_blueprint_test.cpp` (this matrix) and `tests/flow_exec_test.c
 | 16 | The format version was written but ignored on load | Orchestrator `_upgrade`; LiteGraph `configure` | Writes v2 (id, pos, size, mode, breakpoint, Any `valueType`, variables); loads v1/v2; refuses newer versions and leaves the graph intact |
 | 17 | Legacy executor: O(N·W) wire scans; Gate only skipped its direct child; Gate's only output (type None) could not be wired, so gating never fired | LiteGraph per-slot link lists | Incoming-wire lists; gating is transitive; Gate gains `value → out` (Any) pass-through pins |
 | 18 | No change tracking or profiling | LiteGraph `connectionChange`, `onNodeTrace`, `execution_time` | `FlowGraph::revision()`, `setTraceCallback`, `nodeExecutionCounts`, `resetProfile` |
+| 19 | No exec function graphs: logic could not be reused inside a graph | Orchestrator `OScriptFunction`, `function_entry`, `function_result`, `function_terminator`, `call_function` (`CallScriptFunction`, `_on_function_changed → reconstruct_node`); Unreal function rules (multiple Return nodes, pure functions, no latent nodes) | `FlowGraph::addFunction/findFunction/removeFunction/renameFunction/setFunctionSignature/setFunctionPure/addFunctionCall/validateFunctions` in `scripting/FlowFunctions.h`; `FunctionEntry`, `FunctionResult` and `CallFunction` nodes. Arguments and return values are matched by name. Pure calls have no exec pins. Recursion runs on a per-depth copy of the body (pin edits are synced on every call) with a `FlowContext::maxCallDepth` guard (default 64). Locals are scoped per call and graph variables are shared. `EmitEvent` inside a body reaches the outer graph. Latent nodes are refused and body breakpoints are ignored. Errors are chained as `in function 'f': …`. Saved as format 3. |
+| 20 | No split struct pins (only `MakeVec*`/`BreakVec*` nodes) | Orchestrator `OScriptNodePin::split/recombine/can_split/get_slot_pins`, `VariantStructSchema`, parser `build_composed_input` / `wrap_components`; Unreal `SplitStructPin` | `FlowPin::split`, `FlowWire::sourceComp/targetComp`, `canSplitPin/splitPin/canRecombinePin/recombinePin`, `addComponentWire/removeComponentWire`, `setComponentDefault`, `pinSlots/slotIndex` (dotted `pos.x` rows for the editor), and `canLink` (returns the reason a wire is refused). Unwired components keep the pin's own value, so recombining folds them back. Both executors and the material WGSL emitter (`materialWireInputVars`: `o3_0.y` swizzles, `vec4<f32>(…)` composition) honour components. **Design choice:** sub-pins are not inserted into the node's pin vector as Orchestrator does. FM nodes read pins by index, so the components live on the wire and every existing node works unchanged. |
+| 21 | Changing a pin's type or a node's layout lost wires | Orchestrator `reconstruct_node` (`reallocate_pins_during_reconstruction`, `rewire_old_pins_to_new_pins`, `rewire_old_pins_by_position`, `_restore_split_pin`, `_reconstructing` guard, `post_reconstruct_node`); Unreal `ReconstructNode` + `bOrphanedPin` | `FlowGraph::reconstructNode(index, ins, outs, opt)`, `reconstructNode(index)` (uses `FlowNode::allocatePins`, otherwise revalidates the current pins), `setPinType`, `refreshNode`, `upgradePlaceholderNodes` (placeholders come back to life once their type is registered), `pruneOrphanedPins`, `orphanedPins`. Wires are matched by name (or by position) and re-validated with types, split rules and node veto hooks. Wires that no longer fit go to **orphaned pins**: they are kept, saved, ignored by execution, reported by `validateFunctions`, and **healed** when a matching pin returns. Defaults are converted (int↔float, vecN→vecM) and split state is restored when the new type is still composite. A report gives kept/orphaned/healed/dropped counts with reasons. |
 
 ## Considered and not ported
 
@@ -48,6 +51,8 @@ Tests: `tests/flow_blueprint_test.cpp` (this matrix) and `tests/flow_exec_test.c
 
 ## Still open
 
-- **Exec function graphs** (Orchestrator `function_entry` / `function_result` / `call_function`; node-blueprint function graphs). FM has data-only subgraphs (`FlowGroups.h`). Exec functions with inputs and return values are the next step.
-- **Split / recombine struct pins** (Orchestrator `split_pin`). `MakeVec*`/`BreakVec*` nodes cover this for now.
-- **Node reconstruction on type upgrade** (Orchestrator `reconstruct_node`, orphaned pins). Unknown node types already load as placeholders that keep their pins and wires.
+None of the Blueprint features listed here earlier remain open. Exec function graphs, split struct pins and node reconstruction are rows 19–21. The next candidates are:
+
+- **Macros and collapsed graphs** (Unreal macros, node-blueprint sub-graphs with exec pins). A macro inlines its body at each use and may contain latent nodes, which functions refuse.
+- **Function libraries shared across graphs** (Orchestrator autoload scripts, Unreal Blueprint Function Libraries). Today a function belongs to one root graph.
+- **Editor UI for split pins and orphans.** The data model (`pinSlots`, `orphanedPins`, `canLink` reasons) is ready; the native editor still has to draw them.
