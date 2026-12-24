@@ -49,6 +49,7 @@ struct FlowFunction {
     std::string name;
     std::string description;
     bool pure = false;                 // call node without exec pins
+    bool isPrivate = false;            // library functions: callable only inside the library
     std::vector<FlowPin> params;       // name, type, default value
     std::vector<FlowPin> returns;      // name, type, default (returned if no Result runs)
     std::vector<FlowVariable> locals;  // per-call blackboard entries
@@ -83,7 +84,10 @@ struct FlowFunction {
     // Per-depth copies of `graph` used by calls (frames[d] runs calls at
     // nesting depth d). Rebuilt when the body changes.
     std::vector<std::unique_ptr<FlowGraph>> frames;
-    unsigned framesRevision = ~0u;
+    // frameMaps[d][bodyIndex] = node index in frames[d] (-1 for macro
+    // instances, which the frame holds in expanded form).
+    std::vector<std::vector<int>> frameMaps;
+    unsigned long long framesRevision = ~0ull;
 };
 
 namespace flow_fn_detail {
@@ -91,8 +95,15 @@ inline std::string functionOf(const FlowNode& n) {
     if (const JsonValue* f = n.params.find("function")) return f->asString();
     return "";
 }
-inline JsonValue functionParams(const std::string& name) {
-    return JsonValue::makeObject({{"function", JsonValue::makeString(name)}});
+// Library a call node / macro instance is bound to ("" = resolve by scope).
+inline std::string libraryOf(const FlowNode& n) {
+    if (n.params.type() != JsonValue::Type::Object) return "";
+    if (const JsonValue* f = n.params.find("library")) return f->asString();
+    return "";
+}
+inline JsonValue functionParams(const std::string& name, const std::string& library = "") {
+    if (library.empty()) return JsonValue::makeObject({{"function", JsonValue::makeString(name)}});
+    return JsonValue::makeObject({{"function", JsonValue::makeString(name)}, {"library", JsonValue::makeString(library)}});
 }
 inline bool isFunctionNodeType(const std::string& t) {
     return t == "CallFunction" || t == "FunctionEntry" || t == "FunctionResult";
@@ -176,6 +187,8 @@ private:
 };
 } // namespace flow_fn_detail
 
+inline const std::string& flowLibraryName(const FlowLibrary& l);  // FlowMacros.h
+
 // Runs function `name` of ctx.functionLibrary: reads the arguments from
 // `caller`'s data inputs (by parameter name; missing ones use the declared
 // default) and writes the return values into `caller`'s data outputs (by
@@ -253,6 +266,7 @@ public:
         outputs.push_back(flow_fn_detail::execPin("then"));
     }
     std::string functionName() const { return flow_fn_detail::functionOf(*this); }
+    std::string libraryName() const { return flow_fn_detail::libraryOf(*this); }
     void execute(FlowContext& ctx) override { flowCallFunction(ctx, functionName(), *this); }
     int step(FlowContext& ctx, StartMode) override {
         flowCallFunction(ctx, functionName(), *this);
@@ -260,7 +274,7 @@ public:
     }
     bool allocatePins(const FlowGraph& library, std::vector<FlowPin>& ins,
                       std::vector<FlowPin>& outs) const override {
-        const FlowFunction* fn = library.findFunction(functionName());
+        const FlowFunction* fn = library.resolveFunction(functionName(), libraryName()).fn.get();
         if (!fn) return false;
         ins.clear();
         outs.clear();
@@ -274,11 +288,12 @@ public:
     }
 };
 
+inline std::unique_ptr<FlowNode> createFlowMacroNode(const std::string& type);  // FlowMacros.h
 inline std::unique_ptr<FlowNode> createFlowFunctionNode(const std::string& type) {
     if (type == "CallFunction")   return std::make_unique<CallFunctionNode>();
     if (type == "FunctionEntry")  return std::make_unique<FunctionEntryNode>();
     if (type == "FunctionResult") return std::make_unique<FunctionResultNode>();
-    return nullptr;
+    return createFlowMacroNode(type);
 }
 
 // ============================================================================
@@ -296,37 +311,67 @@ inline bool flow_fn_detail::callFunctionImpl(FlowContext& ctx, const std::string
     FlowGraph* lib = ctx.functionLibrary;
     if (!lib) { ctx.error = "function '" + name + "' called outside a graph run"; return false; }
     // Hold a reference: the body may remove the function while it runs.
-    std::shared_ptr<FlowFunction> keep = lib->functionPtr(name);
-    if (!keep) { ctx.error = "unknown function '" + name + "'"; return false; }
+    // Resolution follows the caller's scope: this graph, then attached
+    // libraries; a library function's body runs in the library's scope.
+    FlowGraph::ResolvedFunction resolved = lib->resolveFunction(name, libraryOf(caller));
+    std::shared_ptr<FlowFunction> keep = resolved.fn;
+    if (!keep) {
+        const std::string l = libraryOf(caller);
+        ctx.error = "unknown function '" + name + "'" + (l.empty() ? std::string() : " in library '" + l + "'");
+        return false;
+    }
     FlowFunction& fn = *keep;
+    FlowGraph* owner = resolved.owner ? resolved.owner : lib;
     if (ctx.callDepth >= ctx.maxCallDepth) {
         ctx.error = "function call depth limit (" + std::to_string(ctx.maxCallDepth) + ") exceeded in '" + name +
                     "' - runaway recursion?";
         return false;
     }
 
-    // Frame for this depth (a private copy of the body graph).
-    if (fn.framesRevision != fn.graph.revision()) {
+    // Frame for this depth (a private copy of the body graph, with macro
+    // instances expanded in the owner's scope).
+    const bool usesMacros = fn.graph.hasMacroInstances();
+    const unsigned long long key =
+        usesMacros ? owner->compileKey() * 1000003ull + fn.graph.revision() : fn.graph.revision();
+    if (fn.framesRevision != key) {
         fn.frames.clear();
-        fn.framesRevision = fn.graph.revision();
+        fn.frameMaps.clear();
+        fn.framesRevision = key;
     }
     const std::size_t depth = static_cast<std::size_t>(ctx.callDepth);
-    if (fn.frames.size() <= depth) fn.frames.resize(depth + 1);
+    if (fn.frames.size() <= depth) {
+        fn.frames.resize(depth + 1);
+        fn.frameMaps.resize(depth + 1);
+    }
     if (!fn.frames[depth]) {
         auto g = std::make_unique<FlowGraph>();
         if (!g->fromJson(fn.graph.toJson())) { ctx.error = "function '" + name + "': body failed to load"; return false; }
+        if (usesMacros) {
+            FlowGraph::MacroExpansion ex = g->expandMacrosWith(*owner);
+            if (!ex.ok) {
+                ctx.error = "function '" + name + "': " + (ex.errors.empty() ? std::string("macro expansion failed") : ex.errors.front());
+                return false;
+            }
+        }
+        std::vector<int> map(static_cast<std::size_t>(fn.graph.nodeCount()), -1);
+        for (int b = 0; b < fn.graph.nodeCount(); ++b)
+            if (fn.graph.node(b)->type != "MacroInstance") map[b] = g->indexOfId(fn.graph.node(b)->id);
+        fn.frameMaps[depth] = std::move(map);
         fn.frames[depth] = std::move(g);
     }
     FlowGraph& frame = *fn.frames[depth];
     // Defaults edited in place (pin values, node params, modes) do not bump
     // the body's revision: copy them from the definition on every call.
-    // Pin counts are compared so a layout change made behind the graph's
-    // back rebuilds the frame instead of mis-syncing.
-    bool layoutOk = frame.nodeCount() == fn.graph.nodeCount();
-    for (int i = 0; layoutOk && i < frame.nodeCount(); ++i) {
+    // Nodes are matched by id (macro expansion adds nodes); pin counts are
+    // compared so a layout change made behind the graph's back rebuilds the
+    // frame instead of mis-syncing.
+    const std::vector<int>& fmap = fn.frameMaps[depth];
+    bool layoutOk = static_cast<int>(fmap.size()) == fn.graph.nodeCount();
+    for (int i = 0; layoutOk && i < fn.graph.nodeCount(); ++i) {
         const FlowNode* d = fn.graph.node(i);
-        FlowNode* f = frame.node(i);
-        layoutOk = d->inputs.size() == f->inputs.size() && d->outputs.size() == f->outputs.size() &&
+        if (d->type == "MacroInstance") continue;
+        FlowNode* f = frame.node(fmap[i]);
+        layoutOk = f && d->inputs.size() == f->inputs.size() && d->outputs.size() == f->outputs.size() &&
                    d->type == f->type;
         if (!layoutOk) break;
         f->inputs = d->inputs;
@@ -335,7 +380,8 @@ inline bool flow_fn_detail::callFunctionImpl(FlowContext& ctx, const std::string
     }
     if (!layoutOk) {
         fn.frames.clear();
-        fn.framesRevision = ~0u;
+        fn.frameMaps.clear();
+        fn.framesRevision = ~0ull;
         if (rebuilt) { ctx.error = "function '" + name + "': body copy does not match its definition"; return false; }
         return callFunctionImpl(ctx, name, caller, true);
     }
@@ -366,15 +412,18 @@ inline bool flow_fn_detail::callFunctionImpl(FlowContext& ctx, const std::string
     const bool savedReturned = ctx.functionReturned;
     const int savedInput = ctx.execInput;
     const float savedYield = ctx.yieldSeconds;
+    FlowGraph* savedLibrary = ctx.functionLibrary;
     bool ok;
     {
         LocalScope locals(ctx.blackboard, fn.locals);
         ctx.functionReturn = &results;
         ctx.functionReturned = false;
+        ctx.functionLibrary = owner;  // library bodies resolve in their own scope
         ++ctx.callDepth;
         ok = ex.runFrom(frame, ctx, entry);
         --ctx.callDepth;
     }
+    ctx.functionLibrary = savedLibrary;
     ctx.functionReturn = savedReturn;
     ctx.functionReturned = savedReturned;
     ctx.execInput = savedInput;
@@ -423,17 +472,12 @@ inline bool validFunctionName(const std::string& n) {
     for (char c : n) if (c == '"' || c == '\\' || static_cast<unsigned char>(c) < 32) return false;
     return true;
 }
-// Every graph that can hold call nodes: the root and all function bodies.
-inline std::vector<FlowGraph*> allGraphs(FlowGraph& root) {
-    std::vector<FlowGraph*> r{&root};
-    for (const auto& f : root.functions()) r.push_back(&f->graph);
-    return r;
-}
-inline std::vector<const FlowGraph*> allGraphs(const FlowGraph& root) {
-    std::vector<const FlowGraph*> r{&root};
-    for (const auto& f : root.functions()) r.push_back(&f->graph);
-    return r;
-}
+// Every graph that can hold call nodes: the root, all function bodies and
+// all macro bodies (defined in FlowMacros.h, FlowMacro is incomplete here).
+inline std::vector<FlowGraph*> allGraphs(FlowGraph& root);
+inline std::vector<const FlowGraph*> allGraphs(const FlowGraph& root);
+// Same, with a human-readable location ("graph", "function 'f'", "macro 'm'").
+inline std::vector<std::pair<const FlowGraph*, std::string>> namedGraphs(const FlowGraph& root);
 inline void merge(FlowGraph::ReconstructReport& into, const FlowGraph::ReconstructReport& r) {
     into.kept += r.kept;
     into.orphaned += r.orphaned;
@@ -494,15 +538,26 @@ inline FlowFunction* FlowGraph::addFunction(const std::string& name, const std::
     return fn.get();
 }
 
-inline int FlowGraph::addFunctionCall(const std::string& name, Vec2 position) {
-    if (!findFunction(name)) return -1;
-    auto call = std::make_unique<CallFunctionNode>(name);
+inline int FlowGraph::addFunctionCall(const std::string& name, Vec2 position, const std::string& library) {
+    return addFunctionCallIn(*this, name, position, library);
+}
+
+inline int FlowGraph::addFunctionCallIn(FlowGraph& body, const std::string& name, Vec2 position,
+                                        const std::string& library) {
+    const ResolvedFunction r = resolveFunction(name, library);
+    if (!r.fn) return -1;
+    if (r.fn->isPrivate && r.library && r.library != libraryOwner_) return -1;  // private to its library
+    auto call = std::make_unique<CallFunctionNode>(r.name);
+    // Calls into a library are bound to it (like Unreal call nodes bound to
+    // their function library), so a local function added later with the
+    // same name cannot silently take the call over.
+    if (r.library) call->params = flow_fn_detail::functionParams(r.name, flowLibraryName(*r.library));
     std::vector<FlowPin> ins, outs;
     call->allocatePins(*this, ins, outs);
     call->inputs = ins;
     call->outputs = outs;
     call->position = position;
-    return addNode(std::move(call));
+    return body.addNode(std::move(call));
 }
 
 inline int FlowGraph::functionCallCount(const std::string& name) const {
@@ -533,10 +588,18 @@ inline bool FlowGraph::renameFunction(const std::string& from, const std::string
     FlowFunction* fn = findFunction(from);
     if (!fn || !flow_fn_detail::validFunctionName(to) || (from != to && findFunction(to))) return false;
     fn->name = to;
+    // Library graphs leave a redirect so call nodes in other graphs follow
+    // the rename (Unreal CoreRedirects ideology); see syncLibraries().
+    if (libraryOwner_ && from != to) {
+        for (auto& r : functionRedirects_) if (r.second == from) r.second = to;
+        functionRedirects_.erase(to);
+        functionRedirects_[from] = to;
+    }
     for (FlowGraph* g : flow_fn_detail::allGraphs(*this)) {
         for (int i = 0; i < g->nodeCount(); ++i) {
             FlowNode* n = g->node(i);
             if (!flow_fn_detail::isFunctionNodeType(n->type) || flow_fn_detail::functionOf(*n) != from) continue;
+            if (!flow_fn_detail::libraryOf(*n).empty()) continue;  // bound to another library
             n->params = flow_fn_detail::functionParams(to);
             if (n->label == from) n->label = to;
         }
@@ -610,14 +673,21 @@ inline std::vector<std::string> FlowGraph::validateFunctions() const {
                 errors.push_back("function '" + f->name + "': " + n->type + " belongs to '" + functionOf(*n) + "'");
         }
     }
-    const auto graphs = allGraphs(*this);
-    for (std::size_t gi = 0; gi < graphs.size(); ++gi) {
-        const FlowGraph* g = graphs[gi];
-        const std::string where = gi == 0 ? std::string("graph") : "function '" + functions_[gi - 1]->name + "'";
+    for (const auto& gw : namedGraphs(*this)) {
+        const FlowGraph* g = gw.first;
+        const std::string& where = gw.second;
         for (int i = 0; i < g->nodeCount(); ++i) {
             const FlowNode* n = g->node(i);
-            if (n->type == "CallFunction" && !findFunction(functionOf(*n)))
-                errors.push_back(where + ": call to unknown function '" + functionOf(*n) + "'");
+            if (n->type != "CallFunction") continue;
+            const ResolvedFunction r = resolveFunction(functionOf(*n), libraryOf(*n));
+            if (!r.fn) {
+                const std::string l = libraryOf(*n);
+                errors.push_back(where + ": call to unknown function '" + functionOf(*n) + "'" +
+                                 (l.empty() ? std::string() : " in library '" + l + "'"));
+            } else if (r.fn->isPrivate && r.library && r.library != libraryOwner_) {
+                errors.push_back(where + ": function '" + r.name + "' is private to library '" +
+                                 flowLibraryName(*r.library) + "'");
+            }
         }
         for (const auto& o : g->orphanedPins()) {
             const FlowNode* n = g->node(o.node);
@@ -645,6 +715,7 @@ inline JsonValue FlowGraph::functionsJson() const {
             {"outputs", pins(f->returns)},
         };
         if (f->pure) kv.emplace_back("pure", JsonValue::makeBool(true));
+        if (f->isPrivate) kv.emplace_back("private", JsonValue::makeBool(true));
         if (!f->description.empty()) kv.emplace_back("description", JsonValue::makeString(f->description));
         if (!locals.empty()) kv.emplace_back("locals", pins(locals));
         kv.emplace_back("graph", f->graph.toJson());
@@ -663,6 +734,7 @@ inline void FlowGraph::loadFunctionsJson(const JsonValue& j) {
         auto fn = std::make_shared<FlowFunction>();
         fn->name = nm->asString();
         if (const JsonValue* p = fj.find("pure")) fn->pure = p->asBool();
+        if (const JsonValue* p = fj.find("private")) fn->isPrivate = p->asBool();
         if (const JsonValue* d = fj.find("description")) fn->description = d->asString();
         auto readPins = [&](const char* key, std::vector<FlowPin>& out) {
             const JsonValue* a = fj.find(key);

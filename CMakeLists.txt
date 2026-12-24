@@ -1615,3 +1615,11 @@ add_executable(flow_functions_test tests/flow_functions_test.cpp)
 target_link_libraries(flow_functions_test PRIVATE FMEngineCore)
 target_compile_options(flow_functions_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g)
 target_link_options(flow_functions_test PRIVATE -fsanitize=address,undefined)
+
+# FM Flow — macros (inlined at compile time: latent nodes, per-instance state,
+# several exec pins, locals) and function/macro libraries shared across graphs
+# (docs/FM_FLOW_GAP_MATRIX.md rows 22-23).
+add_executable(flow_macros_test tests/flow_macros_test.cpp)
+target_link_libraries(flow_macros_test PRIVATE FMEngineCore)
+target_compile_options(flow_macros_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g)
+target_link_options(flow_macros_test PRIVATE -fsanitize=address,undefined)

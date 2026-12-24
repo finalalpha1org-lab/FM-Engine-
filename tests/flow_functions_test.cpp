@@ -209,7 +209,8 @@ static void testSplitExecAndSerialize() {
           "v3 doc loads");
     CHECK(!bad.node(0)->inputs[0].split, "split ignored on a float pin");
     FlowGraph future;
-    CHECK(!future.deserialize(R"({"version":4,"nodes":[],"wires":[]})"), "version 4 refused");
+    // Format 4 (macros / libraries) is current; the next one is refused.
+    CHECK(!future.deserialize(R"({"version":5,"nodes":[],"wires":[]})"), "version 5 refused");
 }
 
 static void testSplitWgsl() {

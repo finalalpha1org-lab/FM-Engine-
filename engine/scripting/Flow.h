@@ -383,6 +383,8 @@ struct FlowWire {
 // loaded into the blackboard by FlowGraph::applyVariableDefaults().
 struct FlowBlackboard;
 struct FlowFunction;
+struct FlowMacro;
+class FlowLibrary;
 
 // Options / result of FlowGraph::reconstructNode (namespace scope so they
 // can be default arguments inside FlowGraph).
@@ -644,13 +646,117 @@ public:
                                            const std::vector<FlowPin>& returns);
     ReconstructReport setFunctionPure(const std::string& name, bool pure);
     // Adds a call node for `name` to this graph. Returns its index or -1.
-    int addFunctionCall(const std::string& name, Vec2 position = Vec2{0, 0});
+    // `name` may be a function of this graph or of an attached library;
+    // `library` forces the library ("" = this graph first, then libraries
+    // in attach order).
+    int addFunctionCall(const std::string& name, Vec2 position = Vec2{0, 0}, const std::string& library = "");
+    // Same, but adds the node to `body` (a function or macro body of this
+    // graph, or of this library) while resolving `name` in THIS graph's
+    // scope. Body graphs do not know their owner, so editors add calls
+    // through the owner.
+    int addFunctionCallIn(FlowGraph& body, const std::string& name, Vec2 position = Vec2{0, 0},
+                          const std::string& library = "");
     // Problems that would stop the graph's functions from running: missing
     // or duplicate entries, unknown functions, latent nodes inside a
     // function body, orphaned pins. Empty = OK.
     std::vector<std::string> validateFunctions() const;
     // Number of call nodes referencing `name` (this graph + bodies).
     int functionCallCount(const std::string& name) const;
+
+    // ---- Macros (Unreal Blueprint macros / macro libraries, node-blueprint
+    // sub-graphs). Implemented in scripting/FlowMacros.h. -----------------
+    // A macro is a graph with an Inputs and an Outputs tunnel node and any
+    // number of exec and data pins on each. Unlike a function it is
+    // INLINED: compile() / expandMacros() replace every MacroInstance with
+    // a private copy of the body, so macros may contain latent nodes
+    // (Delay) and per-instance state (DoOnce, Gate, loop counters).
+    FlowMacro* addMacro(const std::string& name, const std::vector<FlowPin>& inputs = {},
+                        const std::vector<FlowPin>& outputs = {});
+    FlowMacro* findMacro(const std::string& name);
+    const FlowMacro* findMacro(const std::string& name) const;
+    const std::vector<std::shared_ptr<FlowMacro>>& macros() const { return macros_; }
+    std::vector<std::string> macroNames() const;
+    bool removeMacro(const std::string& name, bool removeInstances = true);
+    bool renameMacro(const std::string& from, const std::string& to);
+    ReconstructReport setMacroSignature(const std::string& name, const std::vector<FlowPin>& inputs,
+                                        const std::vector<FlowPin>& outputs);
+    int addMacroInstance(const std::string& name, Vec2 position = Vec2{0, 0}, const std::string& library = "");
+    int addMacroInstanceIn(FlowGraph& body, const std::string& name, Vec2 position = Vec2{0, 0},
+                           const std::string& library = "");
+    int macroInstanceCount(const std::string& name) const;
+    bool hasMacroInstances() const;
+    // Problems that would stop macros from expanding: missing/duplicate
+    // tunnels, recursion, unknown macros, out-of-date instances, latent
+    // macros used inside functions, missing libraries. Empty = OK.
+    std::vector<std::string> validateMacros() const;
+    // validateFunctions() + validateMacros().
+    std::vector<std::string> validate() const;
+
+    struct MacroExpansion {
+        bool ok = true;
+        int instancesExpanded = 0;
+        std::vector<std::string> errors;
+        std::vector<std::string> messages;
+        // Per node index of the expanded graph: the chain of node ids it
+        // came from, outermost first ({id} for nodes of the original graph,
+        // {instanceId, bodyNodeId} for a macro body copy, deeper for nested
+        // macros). Debuggers map breakpoints / traces back with it.
+        std::vector<std::vector<int>> origin;
+        // Node id in the ORIGINAL graph that a compiled node belongs to
+        // (the outermost macro instance for macro body copies); -1 if none.
+        int sourceNodeId(int compiledIndex) const {
+            if (compiledIndex < 0 || compiledIndex >= static_cast<int>(origin.size()) || origin[compiledIndex].empty())
+                return -1;
+            return origin[compiledIndex].front();
+        }
+    };
+    // Expands every MacroInstance of THIS graph in place (function bodies
+    // are expanded when called). Macros resolve against `scope` (default:
+    // this graph and its libraries).
+    MacroExpansion expandMacros(int maxInstances = 10000);
+    MacroExpansion expandMacrosWith(const FlowGraph& scope, int maxInstances = 10000);
+    // Copy of this graph (same node ids, functions, variables, libraries)
+    // with all macros expanded: the form a FlowExecutor runs.
+    std::unique_ptr<FlowGraph> compile(MacroExpansion* report = nullptr) const;
+    // Changes whenever anything compile() depends on changes (graph,
+    // function bodies, macro bodies, attached libraries).
+    unsigned long long compileKey() const;
+
+    // ---- Function / macro libraries shared across graphs (Unreal Blueprint
+    // Function Libraries + Macro Libraries, Orchestrator autoloads). -----
+    bool addLibrary(std::shared_ptr<FlowLibrary> library);
+    bool removeLibrary(const std::string& name);
+    const std::vector<std::shared_ptr<FlowLibrary>>& libraries() const { return libraries_; }
+    FlowLibrary* findLibrary(const std::string& name) const;
+    // Library names referenced by a loaded document that are not in the
+    // FlowLibraryRegistry (kept and saved again, reported by validate()).
+    const std::vector<std::string>& missingLibraries() const { return missingLibraries_; }
+    // Attaches missing libraries that are registered now. Returns count.
+    int relinkLibraries();
+    // The library this graph is the body of (nullptr for normal graphs).
+    FlowLibrary* ownerLibrary() const { return libraryOwner_; }
+
+    struct ResolvedFunction {
+        std::shared_ptr<FlowFunction> fn;
+        FlowGraph* owner = nullptr;      // graph that owns the definition
+        FlowLibrary* library = nullptr;  // set when it came from a library
+        std::string name;                // resolved name (after redirects)
+    };
+    struct ResolvedMacro {
+        std::shared_ptr<FlowMacro> macro;
+        FlowGraph* owner = nullptr;
+        FlowLibrary* library = nullptr;
+        std::string name;
+    };
+    // Name lookup used by call nodes / macro instances: `library` = "" ->
+    // this graph, then attached libraries in order; otherwise that library
+    // only. Private library members are visible only inside the library.
+    ResolvedFunction resolveFunction(const std::string& name, const std::string& library = "") const;
+    ResolvedMacro resolveMacro(const std::string& name, const std::string& library = "") const;
+    // After library edits: follows renames (redirects) and reconstructs
+    // every call node / macro instance whose library changed since it was
+    // last synced, so wires survive by pin name. Returns nodes refreshed.
+    int syncLibraries();
 
     // Remove a node and all wires touching it.
     void removeNode(int index) {
@@ -818,9 +924,10 @@ public:
 
     // Serialize to JSON. Format 3 adds functions, split pins, component
     // wires and orphaned pins; it is written only when one is used, so
-    // other graphs stay version 2. Versions 1-3 load.
+    // other graphs stay version 2. Format 4 adds macros, macro instances
+    // and library references (written only when used). Versions 1-4 load.
     std::string serialize() const;
-    static constexpr int kSerializeVersion = 3;
+    static constexpr int kSerializeVersion = 4;
 
     // Deserialize from JSON. Returns false on error or if the file was
     // written by a newer format version.
@@ -837,9 +944,22 @@ public:
 private:
     JsonValue functionsJson() const;            // FlowFunctions.h
     void loadFunctionsJson(const JsonValue& j); // FlowFunctions.h
+    JsonValue macrosJson() const;               // FlowMacros.h
+    void loadMacrosJson(const JsonValue& j);    // FlowMacros.h
+    void writeV4Json(std::vector<std::pair<std::string, JsonValue>>& kv) const;  // FlowMacros.h
+    void readV4Json(const JsonValue& root);     // FlowMacros.h
+    bool usesV4Features() const;                // FlowMacros.h
+    friend class FlowLibrary;
     std::vector<std::unique_ptr<FlowNode>> nodes_;
     std::vector<FlowWire> wires_;
     std::vector<std::shared_ptr<FlowFunction>> functions_;
+    std::vector<std::shared_ptr<FlowMacro>> macros_;
+    std::vector<std::shared_ptr<FlowLibrary>> libraries_;
+    std::vector<std::string> missingLibraries_;
+    std::map<std::string, unsigned> librarySeen_;
+    std::map<std::string, std::string> functionRedirects_;  // library renames
+    std::map<std::string, std::string> macroRedirects_;
+    FlowLibrary* libraryOwner_ = nullptr;
     bool reconstructing_ = false;
 
     const FlowPin* pinAt(int index, int pin, bool input) const {
@@ -3307,7 +3427,7 @@ inline JsonValue FlowGraph::toJson() const {
     // Version 3 only when the document needs it, so plain graphs stay
     // readable by version-2 builds.
     std::vector<std::pair<std::string, JsonValue>> rootKv = {
-        {"version", num(usesV3Features() ? 3 : 2)},
+        {"version", num(usesV4Features() ? 4 : usesV3Features() ? 3 : 2)},
         {"nodes", JsonValue::makeArray(std::move(nodeArr))},
         {"wires", JsonValue::makeArray(std::move(wireArr))},
     };
@@ -3323,6 +3443,7 @@ inline JsonValue FlowGraph::toJson() const {
         rootKv.emplace_back("variables", JsonValue::makeArray(std::move(varArr)));
     }
     if (!functions_.empty()) rootKv.emplace_back("functions", functionsJson());
+    writeV4Json(rootKv);
     return JsonValue::makeObject(std::move(rootKv));
 }
 
@@ -3399,6 +3520,12 @@ inline bool FlowGraph::fromJson(const JsonValue& root) {
     wires_.clear();
     variables_.clear();
     functions_.clear();
+    macros_.clear();
+    libraries_.clear();
+    missingLibraries_.clear();
+    librarySeen_.clear();
+    functionRedirects_.clear();
+    macroRedirects_.clear();
     nextId_ = 1;
     ++revision_;
     appendFromJson(root, Vec2{0, 0}, /*keepIds=*/true);
@@ -3415,6 +3542,7 @@ inline bool FlowGraph::fromJson(const JsonValue& root) {
         }
     }
     if (const JsonValue* fns = root.find("functions")) loadFunctionsJson(*fns);
+    readV4Json(root);
     return true;
 }
 
@@ -3780,3 +3908,5 @@ inline bool FlowExecutor::stepNext(FlowGraph& graph, FlowContext& ctx) {
 
 // Function graphs (entry / result / call nodes, FlowFunction, call runtime).
 #include "scripting/FlowFunctions.h"
+// Macros, tunnels, function/macro libraries shared across graphs.
+#include "scripting/FlowMacros.h"
