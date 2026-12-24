@@ -152,7 +152,7 @@ static void testFileAccessMemory() {
 
     // resize
     mem.openCustom(reinterpret_cast<const std::uint8_t*>(testData), len);
-    CHECK(mem.resize(30), "resize to 30");
+    CHECK(mem.resize(30) == fm::FileError::OK, "resize to 30");
     CHECK(mem.getLength() == 30, "length 30 after resize");
     mem.flush();
 }

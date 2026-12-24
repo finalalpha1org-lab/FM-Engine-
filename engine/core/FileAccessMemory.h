@@ -93,7 +93,7 @@ public:
         return static_cast<std::int64_t>(buffer_.size());
     }
 
-    bool eofReached() const {
+    bool eofReached() const override {
         return position_ >= buffer_.size();
     }
 
@@ -112,15 +112,15 @@ public:
         return error_;
     }
 
-    bool resize(std::int64_t pLength) {
-        if (pLength < 0) return false;
-        if (pLength > static_cast<std::int64_t>(buffer_.size())) {
-            buffer_.resize(static_cast<std::size_t>(pLength), 0);
-        }
-        return true;
+    // Godot FileAccess::resize semantics: grows (zero-filled) or truncates.
+    FileError resize(std::int64_t pLength) override {
+        if (pLength < 0) return FileError::INVALID_PARAMETER;
+        buffer_.resize(static_cast<std::size_t>(pLength), 0);
+        if (position_ > buffer_.size()) position_ = buffer_.size();
+        return FileError::OK;
     }
 
-    void flush() {
+    void flush() override {
         // In-memory — nothing to flush.
     }
 
@@ -139,7 +139,7 @@ public:
         return getRegistry().find(pName) != getRegistry().end();
     }
 
-    void close() {
+    void close() override {
         buffer_.clear();
         position_ = 0;
         status_ = FileError::OK;
