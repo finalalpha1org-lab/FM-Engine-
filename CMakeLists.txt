@@ -1623,3 +1623,10 @@ add_executable(flow_macros_test tests/flow_macros_test.cpp)
 target_link_libraries(flow_macros_test PRIVATE FMEngineCore)
 target_compile_options(flow_macros_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g)
 target_link_options(flow_macros_test PRIVATE -fsanitize=address,undefined)
+
+# FM Flow pin-level editor UI: split / orphaned pins, context actions,
+# undoable pin edits, port hot zones, bezier wires (FlowPinUI.h).
+add_executable(flow_pin_ui_test tests/flow_pin_ui_test.cpp)
+target_link_libraries(flow_pin_ui_test PRIVATE FMEngineCore)
+target_compile_options(flow_pin_ui_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g)
+target_link_options(flow_pin_ui_test PRIVATE -fsanitize=address,undefined)

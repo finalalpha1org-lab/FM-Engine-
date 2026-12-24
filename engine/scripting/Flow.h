@@ -546,6 +546,18 @@ public:
         ++revision_;
         return true;
     }
+    // Default value of an unwired, non-exec input (the inline editor's
+    // value). Copies only the value fields from `value` (converted like a
+    // wire would: int <-> float, vecN -> vecM); name/type/split flags stay.
+    bool setInputDefault(int index, int pin, const FlowPin& value) {
+        FlowNode* n = node(index);
+        if (!n || pin < 0 || pin >= static_cast<int>(n->inputs.size())) return false;
+        FlowPin& p = n->inputs[pin];
+        if (p.type == PinType::Exec || p.type == PinType::None || p.orphaned) return false;
+        if (!convertPinValue(value, p)) return false;
+        ++revision_;
+        return true;
+    }
 
     // One visible pin row (Orchestrator get_slot_pins): a whole pin, or one
     // component of a split pin. Editors lay out and hit-test these;
@@ -617,6 +629,41 @@ public:
                 if (nodes_[i]->outputs[p].orphaned) r.push_back({i, p, false});
         }
         return r;
+    }
+
+    // ---- Pin-edit snapshots (editor undo/redo) ---------------------------
+    // Split / recombine, break links, reset defaults and orphan removal only
+    // change ONE node's pin arrays and the wire list, so an undoable pin
+    // edit stores exactly that (Orchestrator records the same data through
+    // its UndoRedo do/undo_method pairs). restoreNodeEdit() refuses a
+    // snapshot whose node moved or was replaced (id check). Restoring does
+    // not fire onPinConnected/onPinDisconnected: it puts back a state that
+    // already existed rather than making a new connection.
+    struct NodeEditState {
+        int index = -1;
+        int id = 0;
+        std::vector<FlowPin> inputs, outputs;
+        std::vector<FlowWire> wires;
+    };
+    NodeEditState captureNodeEdit(int index) const {
+        NodeEditState s;
+        const FlowNode* n = node(index);
+        if (!n) return s;
+        s.index = index; s.id = n->id;
+        s.inputs = n->inputs; s.outputs = n->outputs;
+        s.wires = wires_;
+        return s;
+    }
+    bool restoreNodeEdit(const NodeEditState& s) {
+        FlowNode* n = node(s.index);
+        if (!n || n->id != s.id) return false;
+        const int count = static_cast<int>(nodes_.size());
+        for (const FlowWire& w : s.wires)
+            if (w.sourceNode < 0 || w.sourceNode >= count || w.targetNode < 0 || w.targetNode >= count) return false;
+        n->inputs = s.inputs; n->outputs = s.outputs;
+        wires_ = s.wires;
+        ++revision_;
+        return true;
     }
     bool isReconstructing() const { return reconstructing_; }
 
