@@ -37,9 +37,11 @@
 
 #include <core/Logger.h>
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
+#include <unordered_map>
 #include <unordered_set>
 #include <cctype>
 #include <cctype>
@@ -89,6 +91,7 @@ struct Stmt {
                       Break, Continue, Elif,
                       Class, Switch, For, New };
     Type type;
+    std::size_t line = 0;       // source line (for analyzer diagnostics)
     // Common fields
     std::string identifier;     // node name, object name, property, or var name
     std::vector<std::string> args; // string arguments (node names)
@@ -140,9 +143,12 @@ struct Stmt {
 
 // Expression: a number, a variable reference, or a binary operation.
 struct Expr {
-    enum class Kind { Number, Variable, Binary, Call, String };
+    // Unary: op is "-" or "!", operand in `left` (ported from GDScript's
+    // UnaryOpNode; PREC_SIGN / PREC_LOGIC_NOT). Bool: true/false literal.
+    enum class Kind { Number, Variable, Binary, Call, String, Unary, Bool };
     Kind kind;
     float number = 0.0f;          // for Kind::Number
+    bool boolValue = false;       // for Kind::Bool
     std::string strValue;         // for Kind::String
     std::string variable;         // for Kind::Variable
     std::string op;               // for Kind::Binary: + - * / < > <= >= == != && ||
@@ -159,6 +165,7 @@ struct Expr {
 };
 
 struct FuncDef {
+    std::size_t line = 0;
     std::string name;
     std::vector<std::string> params;
     std::vector<std::unique_ptr<Stmt>> body;
@@ -186,8 +193,13 @@ public:
 
     std::vector<Token> tokenize();
 
+    // Lexical errors (unterminated string, unexpected character, malformed
+    // number). Mirrors GDScriptTokenizer's ERROR tokens.
+    const std::vector<ScriptError>& errors() const { return errors_; }
+
 private:
     std::string src_;
+    std::vector<ScriptError> errors_;
     std::size_t pos_ = 0;
     std::size_t line_ = 1;
     std::size_t col_ = 1;
@@ -252,6 +264,7 @@ private:
     }
 
     std::unique_ptr<Stmt> parseStatement();
+    std::unique_ptr<Stmt> parseStatementImpl();
     std::unique_ptr<Stmt> parseIf();
     std::unique_ptr<Stmt> parseLoop();
     std::unique_ptr<Stmt> parseSwitch();
@@ -265,13 +278,55 @@ private:
     std::vector<float> parseNumbers();
     std::vector<std::string> parseParams();
 
-    // Expression parsing (full precedence: || && comparison + - * /)
+    // Expression parsing. Precedence (lowest -> highest) follows GDScript's
+    // GDScriptParser::Precedence table:
+    //   PREC_LOGIC_OR   (|| or)        parseLogicalOr
+    //   PREC_LOGIC_AND  (&& and)       parseLogicalAnd
+    //   PREC_LOGIC_NOT  (! not)        parseNot
+    //   PREC_COMPARISON (< > <= >= == !=) parseComparison
+    //   PREC_ADDITION_SUBTRACTION (+ -) parseAdditive
+    //   PREC_FACTOR     (* / %)        parseTerm
+    //   PREC_SIGN       (unary -)      parseUnary
+    //   PREC_PRIMARY    literals, names, calls, a[i], ( expr )  parseFactor
     std::unique_ptr<Expr> parseExpression();
     std::unique_ptr<Expr> parseLogicalOr();
     std::unique_ptr<Expr> parseLogicalAnd();
+    std::unique_ptr<Expr> parseNot();
     std::unique_ptr<Expr> parseComparison();
+    std::unique_ptr<Expr> parseAdditive();
     std::unique_ptr<Expr> parseTerm();
+    std::unique_ptr<Expr> parseUnary();
     std::unique_ptr<Expr> parseFactor();
+    // Legacy condition form `if <identifier> <number> then` (meaning
+    // var > number). Also accepts `if x -5 then`, where the '-' is glued to
+    // the number but separated from the identifier by whitespace.
+    bool parseLegacyCondition(std::string& var, float& value) {
+        if (peek().type != TokenType::Identifier) return false;
+        if (peek(1).type == TokenType::Number) {
+            var = advance().text;
+            value = std::stof(advance().text);
+            return true;
+        }
+        const Token& name = peek();
+        const Token& minus = peek(1);
+        const Token& num = peek(2);
+        if (minus.type == TokenType::Operator && minus.text == "-" &&
+            num.type == TokenType::Number && minus.line == num.line &&
+            num.column == minus.column + 1 &&
+            minus.column > name.column + name.text.size()) {
+            var = advance().text;
+            advance();
+            value = -std::stof(advance().text);
+            return true;
+        }
+        return false;
+    }
+    bool checkOp(const char* op) const {
+        return peek().type == TokenType::Operator && peek().text == op;
+    }
+    bool checkPunct(const char* p) const {
+        return peek().type == TokenType::Punctuation && peek().text == p;
+    }
 };
 
 // ============================================================================
@@ -287,11 +342,50 @@ private:
     const Script& script_;
     std::string currentVar_;  // most recently created/got node variable
 
+    std::unordered_set<std::string> stringVars_;  // vars declared std::string
+
     void genStmt(const Stmt& stmt, std::string& out);
     void genFunc(const FuncDef& func, std::string& out);
     void genClass(const Stmt& classStmt, std::string& out);
     std::string genVec3(const std::vector<float>& nums) const;
     std::string genExpr(const Expr& expr) const;
+    bool isStringExpr(const Expr& expr) const;
+    // Declares (once) every variable assigned anywhere inside `stmt`,
+    // recursing into all nested bodies (if/elif/else, loops, switch cases).
+    void collectDecls(const Stmt& stmt, std::unordered_set<std::string>& declared,
+                      std::string& out, const std::string& indent);
+
+public:
+    // Escape a string for a C++ string literal.
+    static std::string cppEscape(const std::string& s) {
+        std::string r;
+        for (char c : s) {
+            switch (c) {
+                case '"':  r += "\\\""; break;
+                case '\\': r += "\\\\"; break;
+                case '\n': r += "\\n"; break;
+                case '\t': r += "\\t"; break;
+                case '\r': r += "\\r"; break;
+                default:   r += c; break;
+            }
+        }
+        return r;
+    }
+    // Turn a node name such as "my box" or "1st" into a valid C++ identifier.
+    static std::string cppIdent(const std::string& s) {
+        std::string r;
+        for (char c : s)
+            r += (std::isalnum(static_cast<unsigned char>(c)) || c == '_') ? c : '_';
+        if (r.empty() || std::isdigit(static_cast<unsigned char>(r[0]))) r = "_" + r;
+        return r;
+    }
+    // FM Script builtin -> generated helper (abs(x) -> fm_abs(x)).
+    static std::string builtinName(const std::string& name) {
+        static const char* builtins[] = {"abs", "min", "max", "clamp", "sqrt",
+                                         "len", "contains", "upper", "lower"};
+        for (const char* b : builtins) if (name == b) return std::string("fm_") + b;
+        return name;
+    }
 };
 
 // ============================================================================
@@ -309,6 +403,10 @@ public:
     // Errors from the last compile attempt.
     const std::vector<ScriptError>& errors() const { return errors_; }
 
+    // Non-fatal diagnostics from the semantic pass (unreachable code,
+    // constant division by zero). Compilation still succeeds.
+    const std::vector<ScriptError>& warnings() const { return warnings_; }
+
     // The parsed AST (owned; valid after compile).
     const Script& ast() const { return ast_; }
 
@@ -321,6 +419,118 @@ private:
     Script ast_;
     std::string cppSource_;
     std::vector<ScriptError> errors_;
+    std::vector<ScriptError> warnings_;
+};
+
+// ============================================================================
+// ScriptSemanticChecker — post-parse analysis, ported from the checks in
+// Godot's GDScriptAnalyzer (modules/gdscript/gdscript_analyzer.cpp):
+//   errors:   "break"/"continue" outside a loop, duplicate function name,
+//             wrong number of arguments to a user function
+//   warnings: UNREACHABLE_CODE (statements after return/break/continue),
+//             constant division / modulo by zero
+// The FM Script generator emits C++, so each of these errors would otherwise
+// surface later as a confusing C++ compiler error (or not at all).
+// ============================================================================
+class ScriptSemanticChecker {
+public:
+    std::vector<ScriptError> errors;
+    std::vector<ScriptError> warnings;
+
+    void check(const Script& script) {
+        errors.clear();
+        warnings.clear();
+        arity_.clear();
+        for (const auto& f : script.functions) {
+            if (arity_.count(f->name))
+                errors.push_back({f->line, "function '" + f->name + "' is already defined"});
+            arity_[f->name] = f->params.size();
+        }
+        for (const auto& f : script.functions) checkBlock(f->body, 0, 0);
+        for (const auto& st : script.statements) {
+            if (st->type == Stmt::Type::Class) {
+                for (const auto& m : st->classMethods) checkBlock(m->body, 0, 0);
+            }
+        }
+        checkBlock(script.statements, 0, 0);
+    }
+
+private:
+    std::unordered_map<std::string, std::size_t> arity_;
+
+    void checkBlock(const std::vector<std::unique_ptr<Stmt>>& block,
+                    int loopDepth, int switchDepth) {
+        bool terminated = false;
+        bool reported = false;
+        for (const auto& st : block) {
+            if (!st) continue;
+            if (terminated && !reported) {
+                warnings.push_back({st->line, "unreachable code (statement after return/break/continue)"});
+                reported = true;
+            }
+            checkStmt(*st, loopDepth, switchDepth);
+            if (st->type == Stmt::Type::Return || st->type == Stmt::Type::Break ||
+                st->type == Stmt::Type::Continue)
+                terminated = true;
+        }
+    }
+
+    void checkStmt(const Stmt& st, int loopDepth, int switchDepth) {
+        switch (st.type) {
+        case Stmt::Type::Break:
+            if (loopDepth == 0 && switchDepth == 0)
+                errors.push_back({st.line, "'break' can only be used inside a loop or switch"});
+            break;
+        case Stmt::Type::Continue:
+            if (loopDepth == 0)
+                errors.push_back({st.line, "'continue' can only be used inside a loop"});
+            break;
+        default: break;
+        }
+        for (const Expr* e : {st.conditionExpr.get(), st.expr.get(), st.whileCond.get(),
+                              st.switchExpr.get(), st.forStart.get(), st.forEnd.get(),
+                              st.returnExpr.get(), st.printExpr.get(),
+                              st.arrayIndex.get(), st.arrayValue.get()})
+            if (e) checkExpr(*e, st.line);
+        if (st.type == Stmt::Type::SetVar && (st.compoundOp == "/=") && st.expr &&
+            st.expr->kind == Expr::Kind::Number && st.expr->number == 0.0f)
+            warnings.push_back({st.line, "division by zero"});
+
+        const bool loop = st.type == Stmt::Type::Repeat || st.type == Stmt::Type::While ||
+                          st.type == Stmt::Type::For;
+        const int ld = loopDepth + (loop ? 1 : 0);
+        const int sd = switchDepth + (st.type == Stmt::Type::Switch ? 1 : 0);
+        checkBlock(st.thenBody, ld, sd);
+        for (const auto& e : st.elseBody) {
+            if (e) {
+                if (e->conditionExpr) checkExpr(*e->conditionExpr, e->line);
+                checkBlock(e->thenBody, ld, sd);
+            }
+        }
+        checkBlock(st.repeatBody, ld, sd);
+        checkBlock(st.whileBody, ld, sd);
+        checkBlock(st.forBody, ld, sd);
+        for (const auto& c : st.switchBody)
+            if (c) checkBlock(c->thenBody, ld, sd);
+    }
+
+    void checkExpr(const Expr& e, std::size_t line) {
+        if (e.kind == Expr::Kind::Call) {
+            auto it = arity_.find(e.callName);
+            if (it != arity_.end() && it->second != e.callArgs.size()) {
+                errors.push_back({line, "function '" + e.callName + "' expects " +
+                                            std::to_string(it->second) + " argument(s), got " +
+                                            std::to_string(e.callArgs.size())});
+            }
+            for (const auto& a : e.callArgs) if (a) checkExpr(*a, line);
+        }
+        if (e.kind == Expr::Kind::Binary && (e.op == "/" || e.op == "%") && e.right &&
+            e.right->kind == Expr::Kind::Number && e.right->number == 0.0f) {
+            warnings.push_back({line, e.op == "/" ? "division by zero" : "modulo by zero"});
+        }
+        if (e.left) checkExpr(*e.left, line);
+        if (e.right) checkExpr(*e.right, line);
+    }
 };
 
 // ============================================================================
@@ -336,7 +546,8 @@ inline std::vector<Token> Lexer::tokenize() {
         "break", "continue", "elif", "delta",
         "class", "extends", "new",
         "switch", "case", "default",
-        "for", "from", "to"
+        "for", "from", "to",
+        "and", "or", "not", "true", "false"
     };
     std::vector<Token> tokens;
 
@@ -359,29 +570,83 @@ inline std::vector<Token> Lexer::tokenize() {
             continue;
         }
 
-        // String literal
+        // String literal. Escapes follow GDScriptTokenizer::string():
+        // \n \t \r \" \\ \'. A newline or EOF before the closing quote is an
+        // "Unterminated string" error (the token is still emitted so the
+        // parser can recover).
         if (c == '"') {
             std::size_t startLine = line_, startCol = col_;
             advance(); // skip opening quote
             std::string value;
-            while (!atEnd() && peek() != '"') {
-                value.push_back(peek());
+            bool closed = false;
+            while (!atEnd()) {
+                char ch = peek();
+                if (ch == '"') { advance(); closed = true; break; }
+                if (ch == '\n') break;
+                if (ch == '\\') {
+                    advance();
+                    if (atEnd()) break;
+                    char esc = peek();
+                    switch (esc) {
+                        case 'n':  value.push_back('\n'); break;
+                        case 't':  value.push_back('\t'); break;
+                        case 'r':  value.push_back('\r'); break;
+                        case '"':  value.push_back('"');  break;
+                        case '\'': value.push_back('\''); break;
+                        case '\\': value.push_back('\\'); break;
+                        default:
+                            errors_.push_back({line_, std::string("invalid escape sequence '\\") + esc + "'"});
+                            value.push_back(esc);
+                            break;
+                    }
+                    advance();
+                    continue;
+                }
+                value.push_back(ch);
                 advance();
             }
-            if (!atEnd()) advance(); // skip closing quote
+            if (!closed)
+                errors_.push_back({startLine, "unterminated string"});
             tokens.push_back(Token(TokenType::String, value, startLine, startCol));
             continue;
         }
 
-        // Number
+        // Number. A leading '-' is part of the literal only when the previous
+        // token cannot end an operand (start of line, after an operator, '(',
+        // ',', '[' or a keyword other than `delta`). So `x-1` and `x - 1` lex
+        // as a subtraction, while `set position 0 -5 0` / `fm_abs(-5)` keep
+        // their negative literals. (GDScript always lexes '-' as an operator
+        // and folds unary minus in the parser; FM keeps literal folding for
+        // the English-style number lists.)
+        auto prevEndsOperand = [&tokens]() {
+            if (tokens.empty()) return false;
+            const Token& t = tokens.back();
+            if (t.type == TokenType::Number || t.type == TokenType::String ||
+                t.type == TokenType::Identifier) return true;
+            if (t.type == TokenType::Keyword)
+                return t.text == "delta" || t.text == "true" || t.text == "false";
+            if (t.type == TokenType::Punctuation)
+                return t.text == ")" || t.text == "]";
+            return false;
+        };
         if (std::isdigit(static_cast<unsigned char>(c)) ||
-            (c == '-' && std::isdigit(static_cast<unsigned char>(peek(1))))) {
+            (c == '-' && std::isdigit(static_cast<unsigned char>(peek(1))) &&
+             !prevEndsOperand())) {
             std::size_t startLine = line_, startCol = col_;
             std::string value;
             if (c == '-') { value.push_back(c); advance(); }
+            bool seenDot = false;
             while (!atEnd() &&
                    (std::isdigit(static_cast<unsigned char>(peek())) ||
                     peek() == '.')) {
+                if (peek() == '.') {
+                    if (seenDot) {
+                        errors_.push_back({line_, "malformed number (multiple decimal points)"});
+                        advance();
+                        continue;
+                    }
+                    seenDot = true;
+                }
                 value.push_back(peek());
                 advance();
             }
@@ -472,16 +737,20 @@ inline std::vector<Token> Lexer::tokenize() {
             continue;
         }
 
-        // Single-char operators: + - * / < >
-        if (c == '+' || c == '-' || c == '*' || c == '/' ||
-            c == '<' || c == '>') {
+        // Single-char operators: + - * / % < > = !
+        // ('=' is an optional separator: `set x = 5`, `array a[0] = 1`;
+        //  '!' is logical not, same as the `not` keyword.)
+        if (c == '+' || c == '-' || c == '*' || c == '/' || c == '%' ||
+            c == '<' || c == '>' || c == '=' || c == '!') {
             tokens.push_back(Token(TokenType::Operator, std::string(1, c),
                                    line_, col_));
             advance();
             continue;
         }
 
-        // Unknown character — skip with a warning
+        // Unknown character: report it (previously skipped silently, which
+        // hid typos such as `set x 5;` or `print x.y`).
+        errors_.push_back({line_, std::string("unexpected character '") + c + "'"});
         advance();
     }
 
@@ -568,6 +837,13 @@ inline Script Parser::parse() {
 }
 
 inline std::unique_ptr<Stmt> Parser::parseStatement() {
+    const std::size_t line = peek().line;
+    auto stmt = parseStatementImpl();
+    if (stmt) stmt->line = line;
+    return stmt;
+}
+
+inline std::unique_ptr<Stmt> Parser::parseStatementImpl() {
     if (checkKeyword("if")) return parseIf();
     if (checkKeyword("repeat") || checkKeyword("while")) return parseLoop();
     if (checkKeyword("switch")) return parseSwitch();
@@ -587,10 +863,7 @@ inline std::unique_ptr<Stmt> Parser::parseIf() {
     acceptKeyword("if");
 
     // Legacy: if <identifier> <number>  →  if (var > value)
-    if (peek().type == TokenType::Identifier &&
-        peek(1).type == TokenType::Number) {
-        stmt->conditionVar = advance().text;
-        stmt->conditionValue = std::stof(advance().text);
+    if (parseLegacyCondition(stmt->conditionVar, stmt->conditionValue)) {
     } else {
         // if <expr> then ...  — expression can be a comparison
         stmt->conditionExpr = parseExpression();
@@ -614,10 +887,7 @@ inline std::unique_ptr<Stmt> Parser::parseIf() {
         auto elifStmt = std::make_unique<Stmt>(Stmt::Type::Elif);
         advance(); // skip "elif"
         // Legacy: elif var value, or expression
-        if (peek().type == TokenType::Identifier &&
-            peek(1).type == TokenType::Number) {
-            elifStmt->conditionVar = advance().text;
-            elifStmt->conditionValue = std::stof(advance().text);
+        if (parseLegacyCondition(elifStmt->conditionVar, elifStmt->conditionValue)) {
         } else {
             elifStmt->conditionExpr = parseExpression();
             if (!elifStmt->conditionExpr) return nullptr;
@@ -705,7 +975,9 @@ inline std::unique_ptr<Stmt> Parser::parseSwitch() {
     if (!stmt->switchExpr) return nullptr;
 
     while (match(TokenType::Newline)) {}
-    if (!acceptKeyword("then")) return nullptr;
+    // `then` is optional when the block starts directly with case/default.
+    if (!acceptKeyword("then") && !checkKeyword("case") && !checkKeyword("default"))
+        return nullptr;
     while (match(TokenType::Newline)) {}
 
     stmt->switchBody = parseSwitchBlock();
@@ -840,8 +1112,10 @@ inline std::vector<std::string> Parser::parseParams() {
 }
 
 inline std::unique_ptr<FuncDef> Parser::parseFuncDef() {
+    const std::size_t funcLine = peek().line;
     acceptKeyword("func");
     auto func = std::make_unique<FuncDef>();
+    func->line = funcLine;
     if (peek().type != TokenType::Identifier) return nullptr;
     func->name = advance().text;
     func->params = parseParams();
@@ -926,10 +1200,11 @@ inline std::unique_ptr<Stmt> Parser::parseSimple() {
     if (acceptKeyword("print")) {
         // print <expr>  or  print "text"
         auto stmt = std::make_unique<Stmt>(Stmt::Type::Print);
-        if (peek().type == TokenType::String) {
+        if (peek().type == TokenType::String &&
+            (peek(1).type == TokenType::Newline || peek(1).type == TokenType::Eof)) {
             // String literal — store as a variable for codegen
             auto e = std::make_unique<Expr>(Expr::Kind::Variable);
-            e->variable = "\"" + advance().text + "\"";
+            e->variable = "\"" + CodeGen::cppEscape(advance().text) + "\"";
             stmt->printExpr = std::move(e);
         } else {
             stmt->printExpr = parseExpression();
@@ -992,6 +1267,7 @@ inline std::unique_ptr<Stmt> Parser::parseSimple() {
         // Compound assignment: set <varname> += <expr>  (or -= *= /=)
         auto stmt = std::make_unique<Stmt>(Stmt::Type::SetVar);
         stmt->varName = id;
+        if (checkOp("=")) advance();  // optional: set x = 5
         if (peek().type == TokenType::Operator &&
             (peek().text == "+=" || peek().text == "-=" ||
              peek().text == "*=" || peek().text == "/=")) {
@@ -1007,8 +1283,18 @@ inline std::unique_ptr<Stmt> Parser::parseSimple() {
 
 inline std::vector<float> Parser::parseNumbers() {
     std::vector<float> nums;
-    while (peek().type == TokenType::Number) {
-        nums.push_back(std::stof(advance().text));
+    while (true) {
+        if (peek().type == TokenType::Number) {
+            nums.push_back(std::stof(advance().text));
+        } else if (peek().type == TokenType::Operator && peek().text == "-" &&
+                   peek(1).type == TokenType::Number) {
+            // `set position 10 -5 0`: after a number the lexer emits '-' as an
+            // operator; in a number list it is a sign.
+            advance();
+            nums.push_back(-std::stof(advance().text));
+        } else {
+            break;
+        }
     }
     return nums;
 }
@@ -1029,11 +1315,25 @@ inline std::unique_ptr<Expr> Parser::parseFactor() {
         e->strValue = advance().text;
         return e;
     }
+    if (peek().type == TokenType::Keyword &&
+        (peek().text == "true" || peek().text == "false")) {
+        auto e = std::make_unique<Expr>(Expr::Kind::Bool);
+        e->boolValue = advance().text == "true";
+        return e;
+    }
     if (peek().type == TokenType::Keyword && peek().text == "delta") {
         auto e = std::make_unique<Expr>(Expr::Kind::Variable);
         e->variable = "delta";
         advance();
         return e;
+    }
+    // Grouping: ( expr )   (GDScriptParser::parse_grouping)
+    if (checkPunct("(")) {
+        advance();
+        auto inner = parseExpression();
+        if (!inner || !checkPunct(")")) return nullptr;
+        advance();
+        return inner;
     }
     if (peek().type == TokenType::Identifier) {
         // Check for function call: name ( ... )
@@ -1041,22 +1341,16 @@ inline std::unique_ptr<Expr> Parser::parseFactor() {
             auto e = std::make_unique<Expr>(Expr::Kind::Call);
             e->callName = advance().text;
             advance(); // skip "("
-            // Parse argument expressions
-            if (peek().type != TokenType::Punctuation || peek().text != ")") {
+            if (!checkPunct(")")) {
                 while (true) {
                     auto arg = parseExpression();
                     if (!arg) return nullptr;
                     e->callArgs.push_back(std::move(arg));
-                    if (peek().type == TokenType::Punctuation && peek().text == ",") {
-                        advance();
-                        continue;
-                    }
+                    if (checkPunct(",")) { advance(); continue; }
                     break;
                 }
             }
-            if (peek().type != TokenType::Punctuation || peek().text != ")") {
-                return nullptr;
-            }
+            if (!checkPunct(")")) return nullptr;
             advance(); // skip ")"
             return e;
         }
@@ -1069,9 +1363,7 @@ inline std::unique_ptr<Expr> Parser::parseFactor() {
             auto idx = parseExpression();
             if (!idx) return nullptr;
             e->left = std::move(idx);
-            if (peek().type != TokenType::Punctuation || peek().text != "]") {
-                return nullptr;
-            }
+            if (!checkPunct("]")) return nullptr;
             advance(); // skip "]"
             return e;
         }
@@ -1082,14 +1374,33 @@ inline std::unique_ptr<Expr> Parser::parseFactor() {
     return nullptr;
 }
 
-inline std::unique_ptr<Expr> Parser::parseTerm() {
-    auto left = parseFactor();
-    if (!left) return nullptr;
+inline std::unique_ptr<Expr> Parser::parseUnary() {
+    if (checkOp("-")) {
+        advance();
+        auto operand = parseUnary();
+        if (!operand) return nullptr;
+        // Fold -<number> into a literal (GDScript reduces constant unary ops).
+        if (operand->kind == Expr::Kind::Number) {
+            operand->number = -operand->number;
+            return operand;
+        }
+        auto e = std::make_unique<Expr>(Expr::Kind::Unary, "-");
+        e->left = std::move(operand);
+        return e;
+    }
+    return parseFactor();
+}
 
-    while (peek().type == TokenType::Operator &&
-           (peek().text == "*" || peek().text == "/")) {
-        std::string op = advance().text;
-        auto right = parseFactor();
+namespace detail {
+template <typename Next>
+inline std::unique_ptr<Expr> parseBinaryLevel(
+    Next next, const std::function<const char*()>& matchOp,
+    const std::function<void()>& consume) {
+    auto left = next();
+    if (!left) return nullptr;
+    while (const char* op = matchOp()) {
+        consume();
+        auto right = next();
         if (!right) return nullptr;
         auto bin = std::make_unique<Expr>(Expr::Kind::Binary, op);
         bin->left = std::move(left);
@@ -1097,74 +1408,75 @@ inline std::unique_ptr<Expr> Parser::parseTerm() {
         left = std::move(bin);
     }
     return left;
+}
+} // namespace detail
+
+inline std::unique_ptr<Expr> Parser::parseTerm() {
+    return detail::parseBinaryLevel(
+        [this] { return parseUnary(); },
+        [this]() -> const char* {
+            if (checkOp("*")) return "*";
+            if (checkOp("/")) return "/";
+            if (checkOp("%")) return "%";
+            return nullptr;
+        },
+        [this] { advance(); });
+}
+
+inline std::unique_ptr<Expr> Parser::parseAdditive() {
+    return detail::parseBinaryLevel(
+        [this] { return parseTerm(); },
+        [this]() -> const char* {
+            if (checkOp("+")) return "+";
+            if (checkOp("-")) return "-";
+            return nullptr;
+        },
+        [this] { advance(); });
 }
 
 inline std::unique_ptr<Expr> Parser::parseComparison() {
-    auto left = parseTerm();
-    if (!left) return nullptr;
+    return detail::parseBinaryLevel(
+        [this] { return parseAdditive(); },
+        [this]() -> const char* {
+            static const char* ops[] = {"<=", ">=", "==", "!=", "<", ">"};
+            for (const char* op : ops) if (checkOp(op)) return op;
+            return nullptr;
+        },
+        [this] { advance(); });
+}
 
-    while (peek().type == TokenType::Operator &&
-           (peek().text == "<" || peek().text == ">" ||
-            peek().text == "<=" || peek().text == ">=" ||
-            peek().text == "==" || peek().text == "!=")) {
-        std::string op = advance().text;
-        auto right = parseTerm();
-        if (!right) return nullptr;
-        auto bin = std::make_unique<Expr>(Expr::Kind::Binary, op);
-        bin->left = std::move(left);
-        bin->right = std::move(right);
-        left = std::move(bin);
+inline std::unique_ptr<Expr> Parser::parseNot() {
+    if (checkOp("!") || checkKeyword("not")) {
+        advance();
+        auto operand = parseNot();
+        if (!operand) return nullptr;
+        auto e = std::make_unique<Expr>(Expr::Kind::Unary, "!");
+        e->left = std::move(operand);
+        return e;
     }
-    return left;
+    return parseComparison();
 }
 
 inline std::unique_ptr<Expr> Parser::parseLogicalAnd() {
-    auto left = parseComparison();
-    if (!left) return nullptr;
-
-    while (peek().type == TokenType::Operator && peek().text == "&&") {
-        std::string op = advance().text;
-        auto right = parseComparison();
-        if (!right) return nullptr;
-        auto bin = std::make_unique<Expr>(Expr::Kind::Binary, op);
-        bin->left = std::move(left);
-        bin->right = std::move(right);
-        left = std::move(bin);
-    }
-    return left;
-}
-
-inline std::unique_ptr<Expr> Parser::parseExpression() {
-    auto left = parseLogicalOr();
-    if (!left) return nullptr;
-
-    while (peek().type == TokenType::Operator &&
-           (peek().text == "+" || peek().text == "-")) {
-        std::string op = advance().text;
-        auto right = parseLogicalOr();
-        if (!right) return nullptr;
-        auto bin = std::make_unique<Expr>(Expr::Kind::Binary, op);
-        bin->left = std::move(left);
-        bin->right = std::move(right);
-        left = std::move(bin);
-    }
-    return left;
+    return detail::parseBinaryLevel(
+        [this] { return parseNot(); },
+        [this]() -> const char* {
+            return (checkOp("&&") || checkKeyword("and")) ? "&&" : nullptr;
+        },
+        [this] { advance(); });
 }
 
 inline std::unique_ptr<Expr> Parser::parseLogicalOr() {
-    auto left = parseLogicalAnd();
-    if (!left) return nullptr;
+    return detail::parseBinaryLevel(
+        [this] { return parseLogicalAnd(); },
+        [this]() -> const char* {
+            return (checkOp("||") || checkKeyword("or")) ? "||" : nullptr;
+        },
+        [this] { advance(); });
+}
 
-    while (peek().type == TokenType::Operator && peek().text == "||") {
-        std::string op = advance().text;
-        auto right = parseLogicalAnd();
-        if (!right) return nullptr;
-        auto bin = std::make_unique<Expr>(Expr::Kind::Binary, op);
-        bin->left = std::move(left);
-        bin->right = std::move(right);
-        left = std::move(bin);
-    }
-    return left;
+inline std::unique_ptr<Expr> Parser::parseExpression() {
+    return parseLogicalOr();
 }
 
 inline std::string CodeGen::genVec3(const std::vector<float>& nums) const {
@@ -1204,7 +1516,11 @@ inline std::string CodeGen::genExpr(const Expr& expr) const {
         return fmt(expr.number);
     }
     case Expr::Kind::String:
-        return "\"" + expr.strValue + "\"";
+        return "\"" + cppEscape(expr.strValue) + "\"";
+    case Expr::Kind::Bool:
+        return expr.boolValue ? "true" : "false";
+    case Expr::Kind::Unary:
+        return "(" + expr.op + genExpr(*expr.left) + ")";
     case Expr::Kind::Variable:
         if (expr.variable == "delta") return "static_cast<float>(deltaTime)";
         return expr.variable;
@@ -1214,7 +1530,15 @@ inline std::string CodeGen::genExpr(const Expr& expr) const {
         }
         // String concatenation: if either side is a string, use +
         if (expr.op == "+") {
-            return "(" + genExpr(*expr.left) + " + " + genExpr(*expr.right) + ")";
+            // "a" + "b" / "a" + x would be pointer arithmetic in C++: promote a
+            // string-literal left operand to std::string.
+            std::string lhs = genExpr(*expr.left);
+            if (expr.left->kind == Expr::Kind::String) lhs = "std::string(" + lhs + ")";
+            return "(" + lhs + " + " + genExpr(*expr.right) + ")";
+        }
+        if (expr.op == "%") {
+            return "std::fmod(" + genExpr(*expr.left) + ", " +
+                   genExpr(*expr.right) + ")";
         }
         return "(" + genExpr(*expr.left) + " " + expr.op + " " +
                genExpr(*expr.right) + ")";
@@ -1224,7 +1548,7 @@ inline std::string CodeGen::genExpr(const Expr& expr) const {
             if (i > 0) args += ", ";
             args += genExpr(*expr.callArgs[i]);
         }
-        return expr.callName + "(" + args + ")";
+        return builtinName(expr.callName) + "(" + args + ")";
     }
     }
     return "0";
@@ -1254,14 +1578,16 @@ inline void CodeGen::genStmt(const Stmt& stmt, std::string& out) {
     }
     case Stmt::Type::Create: {
         std::string name = stmt.args.empty() ? "node" : stmt.args[0];
-        out += "    auto* " + name + " = scene.createGameObject(\"" + name + "\");\n";
-        currentVar_ = name;
+        std::string var = cppIdent(name);
+        out += "    auto* " + var + " = scene.createGameObject(\"" + cppEscape(name) + "\");\n";
+        currentVar_ = var;
         break;
     }
     case Stmt::Type::Get: {
         std::string name = stmt.args.empty() ? "node" : stmt.args[0];
-        out += "    auto* " + name + " = scene.getNode(\"" + name + "\");\n";
-        currentVar_ = name;
+        std::string var = cppIdent(name);
+        out += "    auto* " + var + " = scene.getNode(\"" + cppEscape(name) + "\");\n";
+        currentVar_ = var;
         break;
     }
     case Stmt::Type::Set: {
@@ -1273,7 +1599,11 @@ inline void CodeGen::genStmt(const Stmt& stmt, std::string& out) {
         } else if (prop == "velocity") {
             out += "    " + var + "->setVelocity(" + vec + ");\n";
         } else if (prop == "rotation") {
-            out += "    " + var + "->setRotation(" + vec + ");\n";
+            // GameObject::setRotation takes a Quat; FM Script gives Euler
+            // degrees (Godot rotation_degrees convention, YXZ order).
+            std::string args = vec.substr(vec.find('(') + 1);
+            args.pop_back();
+            out += "    " + var + "->setRotation(fm_euler_deg(" + args + "));\n";
         } else if (prop == "scale") {
             out += "    " + var + "->setScale(" + vec + ");\n";
         } else {
@@ -1295,6 +1625,10 @@ inline void CodeGen::genStmt(const Stmt& stmt, std::string& out) {
         // If it's a string literal (variable contains quoted text), use %s
         if (val.front() == '"') {
             out += "    std::printf(\"%s\\n\", " + val + ");\n";
+        } else if (stmt.printExpr && isStringExpr(*stmt.printExpr)) {
+            out += "    std::printf(\"%s\\n\", std::string(" + val + ").c_str());\n";
+        } else if (stmt.printExpr && stmt.printExpr->kind == Expr::Kind::Bool) {
+            out += "    std::printf(\"%s\\n\", " + val + " ? \"true\" : \"false\");\n";
         } else {
             out += "    std::printf(\"%f\\n\", " + val + ");\n";
         }
@@ -1395,14 +1729,14 @@ inline void CodeGen::genStmt(const Stmt& stmt, std::string& out) {
     }
     case Stmt::Type::Switch: {
         out += "    switch (static_cast<int>(" + genExpr(*stmt.switchExpr) + "))\n";
-        out += "    {\\n";
+        out += "    {\n";
         for (const auto& caseStmt : stmt.switchBody) {
             if (caseStmt->type == Stmt::Type::Elif &&
                 caseStmt->conditionValue < -900000.0f) {
                 // Default case
-                out += "    default:\\n    {\\n";
+                out += "    default:\n    {\n";
                 for (const auto& b : caseStmt->thenBody) genStmt(*b, out);
-                out += "    }\\n";
+                out += "    }\n";
             } else {
                 auto fmtF = [](float v) {
                     std::string s = std::to_string(v);
@@ -1412,47 +1746,94 @@ inline void CodeGen::genStmt(const Stmt& stmt, std::string& out) {
                     }
                     return s;
                 };
-                out += "    case " + fmtF(caseStmt->conditionValue) + ":\\n    {\\n";
+                out += "    case " + fmtF(caseStmt->conditionValue) + ":\n    {\n";
                 for (const auto& b : caseStmt->thenBody) genStmt(*b, out);
-                out += "    }\\n";
-                out += "    break;\\n";
+                out += "    }\n";
+                out += "    break;\n";
             }
         }
-        out += "    }\\n";
+        out += "    }\n";
         break;
     }
     case Stmt::Type::For: {
         out += "    for (float " + stmt.forVar + " = " + genExpr(*stmt.forStart) +
                "; " + stmt.forVar + " <= " + genExpr(*stmt.forEnd) + "; ++" +
-               stmt.forVar + ")\\n    {\\n";
+               stmt.forVar + ")\n    {\n";
         for (const auto& b : stmt.forBody) genStmt(*b, out);
-        out += "    }\\n";
+        out += "    }\n";
         break;
     }
     case Stmt::Type::New: {
         if (!stmt.newVarName.empty()) {
-            out += "    auto* " + stmt.newVarName + " = new " + stmt.newClassName + "();\\n";
+            out += "    auto* " + stmt.newVarName + " = new " + stmt.newClassName + "();\n";
             currentVar_ = stmt.newVarName;
         } else {
             // Anonymous instantiation — just allocate and discard
-            out += "    new " + stmt.newClassName + "();\\n";
+            out += "    new " + stmt.newClassName + "();\n";
         }
         break;
     }
     }
 }
 
+inline bool CodeGen::isStringExpr(const Expr& e) const {
+    switch (e.kind) {
+    case Expr::Kind::String: return true;
+    case Expr::Kind::Variable: return stringVars_.count(e.variable) > 0;
+    case Expr::Kind::Binary:
+        if (e.op != "+") return false;
+        return (e.left && isStringExpr(*e.left)) || (e.right && isStringExpr(*e.right));
+    case Expr::Kind::Call:
+        return e.callName == "upper" || e.callName == "lower" ||
+               e.callName == "fm_upper" || e.callName == "fm_lower";
+    default: return false;
+    }
+}
+
+inline void CodeGen::collectDecls(const Stmt& stmt,
+                                  std::unordered_set<std::string>& declared,
+                                  std::string& out, const std::string& indent) {
+    if (stmt.type == Stmt::Type::SetVar && !stmt.varName.empty() &&
+        stmt.varName != "delta" && declared.insert(stmt.varName).second) {
+        if (stmt.expr && isStringExpr(*stmt.expr)) {
+            stringVars_.insert(stmt.varName);
+            out += indent + "std::string " + stmt.varName + " = \"\";\n";
+        } else {
+            out += indent + "float " + stmt.varName + " = 0.0f;\n";
+        }
+    }
+    if (stmt.type == Stmt::Type::Array && !stmt.arrayName.empty() &&
+        declared.insert(stmt.arrayName).second) {
+        out += indent + "std::vector<float> " + stmt.arrayName + "(10);\n";
+    }
+    if ((stmt.type == Stmt::Type::If || stmt.type == Stmt::Type::Elif) &&
+        !stmt.conditionVar.empty() && declared.insert(stmt.conditionVar).second) {
+        out += indent + "float " + stmt.conditionVar + " = 0.0f;\n";
+    }
+    if (stmt.type == Stmt::Type::Class) return;  // members live in the class
+    for (const auto& b : stmt.thenBody) collectDecls(*b, declared, out, indent);
+    for (const auto& b : stmt.elseBody) collectDecls(*b, declared, out, indent);
+    for (const auto& b : stmt.repeatBody) collectDecls(*b, declared, out, indent);
+    for (const auto& b : stmt.whileBody) collectDecls(*b, declared, out, indent);
+    for (const auto& b : stmt.forBody) collectDecls(*b, declared, out, indent);
+    for (const auto& b : stmt.switchBody) collectDecls(*b, declared, out, indent);
+}
+
 inline void CodeGen::genFunc(const FuncDef& func, std::string& out) {
     out += "float " + func.name + "(";
+    std::unordered_set<std::string> declared;
     for (std::size_t i = 0; i < func.params.size(); ++i) {
         if (i > 0) out += ", ";
         out += "float " + func.params[i];
+        declared.insert(func.params[i]);
     }
     out += ")\n{\n";
+    // Locals assigned in the body (previously undeclared -> C++ error).
+    for (const auto& stmt : func.body) collectDecls(*stmt, declared, out, "    ");
     for (const auto& stmt : func.body) {
         genStmt(*stmt, out);
     }
-    out += "}\n";
+    out += "    return 0;\n}\n";
 }
 
 inline void CodeGen::genClass(const Stmt& classStmt, std::string& out) {
@@ -1469,9 +1850,14 @@ inline void CodeGen::genClass(const Stmt& classStmt, std::string& out) {
         }
         out += ")\n";
         out += "    {\n";
+        std::unordered_set<std::string> declared(method->params.begin(),
+                                                 method->params.end());
+        for (const auto& stmt : method->body)
+            collectDecls(*stmt, declared, out, "        ");
         for (const auto& stmt : method->body) {
             genStmt(*stmt, out);
         }
+        out += "        return 0;\n";
         out += "    }\n";
     }
     out += "};\n";
@@ -1487,6 +1873,8 @@ inline std::string CodeGen::generate() {
     out += "#include <cstdio>\n";
     out += "#include <cmath>\n";
     out += "#include <algorithm>\n";
+    out += "#include <string>\n";
+    out += "#include <vector>\n";
     out += "\n";
     // Math helper functions
     out += "static float fm_abs(float v) { return std::abs(v); }\n";
@@ -1498,6 +1886,7 @@ inline std::string CodeGen::generate() {
     out += "static bool fm_contains(const std::string& s, const std::string& sub) { return s.find(sub) != std::string::npos; }\n";
     out += "static std::string fm_upper(const std::string& s) { std::string r = s; for (auto& c : r) c = std::toupper(c); return r; }\n";
     out += "static std::string fm_lower(const std::string& s) { std::string r = s; for (auto& c : r) c = std::tolower(c); return r; }\n";
+    out += "static fm::Quat fm_euler_deg(float x, float y, float z) { const float k = 3.14159265f / 180.0f; return fm::Quat::fromAxisAngle(fm::Vec3(0, 1, 0), y * k) * fm::Quat::fromAxisAngle(fm::Vec3(1, 0, 0), x * k) * fm::Quat::fromAxisAngle(fm::Vec3(0, 0, 1), z * k); }\n";
     out += "\n";
     // Emit class definitions before main()
     for (const auto& cls : script_.statements) {
@@ -1515,56 +1904,11 @@ inline std::string CodeGen::generate() {
     out += "    fm::GameScene scene;\n";
     out += "    FMEngine engine;\n";
     out += "    double deltaTime = 0.0;\n";
-    // Declare all variables (SetVar + if-condition variables) up front.
-    // Recurse into if-bodies so nested assignments get declarations too.
+    // Declare every variable assigned anywhere in main() up front
+    // (recurses into if/elif/else, loops and switch cases).
     std::unordered_set<std::string> declared;
-    auto collectVars = [&](const Stmt& stmt, auto&& self) -> void {
-        if (stmt.type == Stmt::Type::SetVar && !stmt.varName.empty()) {
-            // Check if the expression is a string — declare as std::string
-            bool isString = stmt.expr && stmt.expr->kind == Expr::Kind::String;
-            if (stmt.expr && stmt.expr->kind == Expr::Kind::Binary &&
-                stmt.expr->op == "+") {
-                // String concatenation — check if either side is a string
-                if (stmt.expr->left && (stmt.expr->left->kind == Expr::Kind::String ||
-                    (stmt.expr->left->kind == Expr::Kind::Binary && stmt.expr->left->op == "+"))) {
-                    isString = true;
-                }
-                if (stmt.expr->right && (stmt.expr->right->kind == Expr::Kind::String ||
-                    (stmt.expr->right->kind == Expr::Kind::Binary && stmt.expr->right->op == "+"))) {
-                    isString = true;
-                }
-            }
-            if (declared.find(stmt.varName) == declared.end()) {
-                declared.insert(stmt.varName);
-                if (isString) {
-                    out += "    std::string " + stmt.varName + " = \"\";\n";
-                } else {
-                    out += "    float " + stmt.varName + " = 0.0f;\n";
-                }
-            }
-        }
-        if (stmt.type == Stmt::Type::Array && !stmt.arrayName.empty()) {
-            if (declared.find(stmt.arrayName) == declared.end()) {
-                declared.insert(stmt.arrayName);
-                out += "    std::vector<float> " + stmt.arrayName + "(10);\n";
-            }
-        }
-        if (stmt.type == Stmt::Type::If) {
-            if (!stmt.conditionVar.empty() &&
-                declared.find(stmt.conditionVar) == declared.end()) {
-                declared.insert(stmt.conditionVar);
-                out += "    float " + stmt.conditionVar + " = 0.0f;\n";
-            }
-            for (const auto& b : stmt.thenBody) self(*b, self);
-            for (const auto& b : stmt.elseBody) self(*b, self);
-        }
-        for (const auto& b : stmt.repeatBody) self(*b, self);
-        for (const auto& b : stmt.whileBody) self(*b, self);
-        for (const auto& b : stmt.forBody) self(*b, self);
-    };
-    for (const auto& stmt : script_.statements) {
-        collectVars(*stmt, collectVars);
-    }
+    for (const auto& stmt : script_.statements)
+        collectDecls(*stmt, declared, out, "    ");
     out += "    engine.setFixedUpdateCallback([&](double dt) {\n";
     out += "        scene.fixedUpdate(static_cast<float>(dt));\n";
     out += "    });\n";
@@ -1590,12 +1934,22 @@ inline bool ScriptCompiler::compile(const std::string& source) {
     cppSource_.clear();
     errors_.clear();
 
+    warnings_.clear();
     Lexer lexer(source);
     std::vector<Token> tokens = lexer.tokenize();
 
     Parser parser(tokens);
     ast_ = parser.parse();
-    errors_ = ast_.errors;
+    errors_ = lexer.errors();
+    errors_.insert(errors_.end(), ast_.errors.begin(), ast_.errors.end());
+
+    if (errors_.empty()) {
+        ScriptSemanticChecker checker;
+        checker.check(ast_);
+        errors_.insert(errors_.end(), checker.errors.begin(), checker.errors.end());
+        warnings_ = checker.warnings;
+    }
+    ast_.errors = errors_;
 
     if (!errors_.empty()) return false;
 

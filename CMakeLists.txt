@@ -1549,3 +1549,12 @@ add_executable(godot_core8_test tests/godot_core8_test.cpp)
 target_link_libraries(godot_core8_test PRIVATE FMEngineCore)
 target_compile_options(godot_core8_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(godot_core8_test PRIVATE -fsanitize=address,undefined)
+
+# ============================================================================
+# FM Script v2 — GDScript-referenced parser/analyzer/codegen fixes + runtime
+# interpreter (engine/scripting/ScriptInterpreter.h)
+# ============================================================================
+add_executable(fm_script_v2_test tests/fm_script_v2_test.cpp)
+target_link_libraries(fm_script_v2_test PRIVATE FMEngineCore)
+target_compile_options(fm_script_v2_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(fm_script_v2_test PRIVATE -fsanitize=address,undefined)
