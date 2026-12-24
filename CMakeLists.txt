@@ -1495,3 +1495,12 @@ add_executable(godot_core2_test tests/godot_core2_test.cpp)
 target_link_libraries(godot_core2_test PRIVATE FMEngineCore)
 target_compile_options(godot_core2_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(godot_core2_test PRIVATE -fsanitize=address,undefined)
+
+# ============================================================================
+# Godot Core Ports — Batch 3 (5 core subsystems)
+# Array, StringBuilder, StringBuffer, IPAddress, Logger
+# ============================================================================
+add_executable(godot_core3_test tests/godot_core3_test.cpp)
+target_link_libraries(godot_core3_test PRIVATE FMEngineCore)
+target_compile_options(godot_core3_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(godot_core3_test PRIVATE -fsanitize=address,undefined)
