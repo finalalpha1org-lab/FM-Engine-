@@ -303,6 +303,8 @@ private:
                 return "(none)";
             case PinType::Exec:
                 return "(exec)";
+            case PinType::Any:
+                return flowPinToString(pin);
         }
         return "(unknown)";
     }

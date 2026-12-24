@@ -1564,3 +1564,10 @@ add_executable(flow_exec_test tests/flow_exec_test.cpp)
 target_link_libraries(flow_exec_test PRIVATE FMEngineCore)
 target_compile_options(flow_exec_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g)
 target_link_options(flow_exec_test PRIVATE -fsanitize=address,undefined)
+
+# FM Flow — features ported from Orchestrator / LiteGraph / Rete / node-blueprint
+# / xyflow (see docs/FM_FLOW_GAP_MATRIX.md)
+add_executable(flow_blueprint_test tests/flow_blueprint_test.cpp)
+target_link_libraries(flow_blueprint_test PRIVATE FMEngineCore)
+target_compile_options(flow_blueprint_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g)
+target_link_options(flow_blueprint_test PRIVATE -fsanitize=address,undefined)

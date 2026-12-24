@@ -40,6 +40,8 @@
 #include <vector>
 #include <unordered_map>
 #include <unordered_set>
+#include <random>
+#include <sstream>
 
 namespace fm {
 
@@ -50,7 +52,11 @@ namespace fm {
 // "sequence port" in Godot VisualScript. Exec wires decide WHICH nodes run
 // and in what order; data wires carry values. Appended last so existing
 // enum values are unchanged.
-enum class PinType { Float, Int, Vec2, Vec3, Vec4, Bool, String, None, Exec };
+//
+// Any = wildcard data pin (LiteGraph "*", Orchestrator Variant pins,
+// node-blueprint NodeParamType.Any): accepts any data type; the type of the
+// value it currently carries is tracked in FlowPin::valueType.
+enum class PinType { Float, Int, Vec2, Vec3, Vec4, Bool, String, None, Exec, Any };
 
 inline const char* pinTypeName(PinType t) {
     switch (t) {
@@ -63,6 +69,7 @@ inline const char* pinTypeName(PinType t) {
     case PinType::String: return "string";
     case PinType::None:   return "none";
     case PinType::Exec:   return "exec";
+    case PinType::Any:    return "any";
     }
     return "none";
 }
@@ -84,8 +91,50 @@ struct FlowPin {
     bool boolValue = false;
     std::string stringValue;
 
+    // For PinType::Any pins: the concrete type of the value currently held
+    // (set when a value is copied in over a wire). None = no value yet.
+    PinType valueType = PinType::None;
+
     bool hasValue() const { return type != PinType::None; }
+    // The concrete type of the held value (resolves Any).
+    PinType effectiveType() const { return type == PinType::Any ? valueType : type; }
 };
+
+inline PinType pinTypeFromName(const std::string& ts) {
+    if (ts == "float") return PinType::Float;
+    if (ts == "int") return PinType::Int;
+    if (ts == "vec2") return PinType::Vec2;
+    if (ts == "vec3") return PinType::Vec3;
+    if (ts == "vec4") return PinType::Vec4;
+    if (ts == "bool") return PinType::Bool;
+    if (ts == "string") return PinType::String;
+    if (ts == "exec") return PinType::Exec;
+    if (ts == "any") return PinType::Any;
+    return PinType::None;
+}
+
+// Human-readable value of a pin (debugger variable view / inspector).
+inline std::string flowPinToString(const FlowPin& pin) {
+    auto num = [](float v) {
+        std::ostringstream os;
+        os << v;
+        return os.str();
+    };
+    switch (pin.effectiveType()) {
+    case PinType::Float:  return num(pin.floatValue);
+    case PinType::Int:    return std::to_string(pin.intValue);
+    case PinType::Bool:   return pin.boolValue ? "true" : "false";
+    case PinType::String: return pin.stringValue;
+    case PinType::Vec2:   return "(" + num(pin.vec2Value.x) + ", " + num(pin.vec2Value.y) + ")";
+    case PinType::Vec3:
+        return "(" + num(pin.vec3Value.x) + ", " + num(pin.vec3Value.y) + ", " + num(pin.vec3Value.z) + ")";
+    case PinType::Vec4:
+        return "(" + num(pin.vec4Value.x) + ", " + num(pin.vec4Value.y) + ", " + num(pin.vec4Value.z) +
+               ", " + num(pin.vec4Value.w) + ")";
+    case PinType::Exec:   return "(exec)";
+    default:              return "(none)";
+    }
+}
 
 // ============================================================================
 // Node — a typed operation
@@ -103,6 +152,32 @@ public:
     std::vector<FlowPin> inputs;
     std::vector<FlowPin> outputs;
 
+    // ---- Editor / debugger state (serialized) -------------------------
+    // Stable id, assigned by FlowGraph::addNode and kept across save/load
+    // and node removal (indices shift, ids do not). LiteGraph node.id,
+    // Orchestrator OScriptNode::get_id, node-blueprint Node.uid.
+    int id = -1;
+    Vec2 position{0, 0};   // graph-space position (LiteGraph pos)
+    Vec2 size{0, 0};       // 0 = let the editor compute it
+    // LiteGraph node modes: Always runs; Disabled ("Never"/muted) is
+    // skipped — an exec chain stops there, data outputs keep their last
+    // values; Bypass passes each data output the first compatible input
+    // and an exec node simply continues out of its first exec output.
+    enum class Mode { Always, Disabled, Bypass };
+    Mode mode = Mode::Always;
+    // Orchestrator BreakpointFlags / node-blueprint node.breakpoint.
+    enum class Breakpoint { None, Enabled, Disabled };
+    Breakpoint breakpoint = Breakpoint::None;
+
+    // ---- Connection hooks (LiteGraph onConnectInput / onConnectOutput,
+    // Orchestrator on_pin_connected / on_pin_disconnected) -------------
+    // Return false to veto a wire into input `pin` from `source`.
+    virtual bool canConnectInput(int /*pin*/, const FlowPin& /*source*/) const { return true; }
+    // Return false to veto a wire from output `pin` to `target`.
+    virtual bool canConnectOutput(int /*pin*/, const FlowPin& /*target*/) const { return true; }
+    virtual void onPinConnected(int /*pin*/, bool /*isInput*/) {}
+    virtual void onPinDisconnected(int /*pin*/, bool /*isInput*/) {}
+
     // Execute: read input values, compute, write output values.
     // The context provides access to the GameScene (for engine operations).
     virtual void execute(class FlowContext& ctx) = 0;
@@ -110,7 +185,9 @@ public:
 
     // ---- Execution-flow protocol (ported from Godot VisualScript's
     // VisualScriptNodeInstance::step / StartMode / STEP_* flags) ----------
-    enum StartMode { kBeginSequence, kContinueSequence };
+    // kResumeYield: re-stepped after a latent wait (VisualScript
+    // START_MODE_RESUME_YIELD).
+    enum StartMode { kBeginSequence, kContinueSequence, kResumeYield };
     static constexpr int kStepShift = 1 << 24;
     static constexpr int kStepMask = kStepShift - 1;
     // Come back to this node (kContinueSequence) once the branch taken
@@ -120,6 +197,12 @@ public:
     static constexpr int kStepGoBack = kStepShift << 1;
     // Stop the whole event (like VisualScript's STEP_EXIT_FUNCTION_BIT).
     static constexpr int kStepExit = kStepShift << 3;
+    // Latent action (VisualScript STEP_YIELD_BIT): the node set
+    // ctx.yieldSeconds; this exec branch ends now and the node is stepped
+    // again with kResumeYield once FlowExecutor::tick() has advanced that
+    // much time. Blueprint semantics: the rest of the event (e.g. the next
+    // Sequence output) carries on immediately.
+    static constexpr int kStepYield = kStepShift << 4;
     // Output index meaning "fire nothing" (e.g. a closed DoOnce).
     static constexpr int kNoOutput = kStepMask;
 
@@ -185,14 +268,42 @@ struct FlowWire {
 // ============================================================================
 // Graph — collection of nodes + wires
 // ============================================================================
+
+// A declared graph variable (Orchestrator OScriptVariable, node-blueprint
+// NodeVariable): name + type + default value, serialized with the graph and
+// loaded into the blackboard by FlowGraph::applyVariableDefaults().
+struct FlowBlackboard;
+
+struct FlowVariable {
+    FlowPin value;            // value.name = variable name, value.type = type
+    std::string description;
+};
+
 class FlowGraph {
 public:
     // Add a node, returns its index.
     int addNode(std::unique_ptr<FlowNode> node) {
+        if (!node) return -1;
         int idx = static_cast<int>(nodes_.size());
+        if (node->id <= 0 || indexOfId(node->id) >= 0) node->id = nextId_++;
+        else if (node->id >= nextId_) nextId_ = node->id + 1;
         nodes_.push_back(std::move(node));
+        ++revision_;
         return idx;
     }
+
+    // ---- Stable ids -----------------------------------------------------
+    int indexOfId(int id) const {
+        for (int i = 0; i < static_cast<int>(nodes_.size()); ++i)
+            if (nodes_[i]->id == id) return i;
+        return -1;
+    }
+    FlowNode* findNodeById(int id) { return node(indexOfId(id)); }
+
+    // Incremented on every structural change (nodes, wires, pins). Editors
+    // use it as a dirty flag; the executor uses it to cancel latent/paused
+    // runs whose node indices may no longer be valid.
+    unsigned revision() const { return revision_; }
 
     // Add a wire between two pins.
     void addWire(int sourceNode, int sourcePin, int targetNode, int targetPin) {
@@ -209,6 +320,9 @@ public:
         // VisualScript converts through Variant).
         PinType st = src.outputs[sourcePin].type, tt = tgt.inputs[targetPin].type;
         if (!pinTypesCompatible(st, tt)) return;
+        if (!tgt.canConnectInput(targetPin, src.outputs[sourcePin]) ||
+            !src.canConnectOutput(sourcePin, tgt.inputs[targetPin]))
+            return;
         if (st == PinType::Exec) {
             // An exec OUTPUT drives exactly one node (exec inputs may have
             // many incoming wires). Rewiring replaces the old wire.
@@ -224,10 +338,17 @@ public:
             });
         }
         wires_.push_back({sourceNode, sourcePin, targetNode, targetPin});
+        ++revision_;
+        src.onPinConnected(sourcePin, false);
+        tgt.onPinConnected(targetPin, true);
     }
 
     static bool pinTypesCompatible(PinType a, PinType b) {
-        if (a == b) return true;
+        if (a == b) return true;  // (None==None kept for placeholder nodes)
+        if (a == PinType::None || b == PinType::None) return false;
+        // Wildcard: any DATA type (never exec).
+        if (a == PinType::Any || b == PinType::Any)
+            return a != PinType::Exec && b != PinType::Exec;
         return (a == PinType::Int && b == PinType::Float) ||
                (a == PinType::Float && b == PinType::Int);
     }
@@ -245,14 +366,12 @@ public:
     // Remove a node and all wires touching it.
     void removeNode(int index) {
         if (index < 0 || index >= static_cast<int>(nodes_.size())) return;
+        // Remove wires touching the node (notifies the other endpoints).
+        removeWiresIf([index](const FlowWire& w) {
+            return w.sourceNode == index || w.targetNode == index;
+        });
         nodes_.erase(nodes_.begin() + index);
-        // Remove wires touching the removed node.
-        wires_.erase(
-            std::remove_if(wires_.begin(), wires_.end(),
-                           [index](const FlowWire& w) {
-                               return w.sourceNode == index || w.targetNode == index;
-                           }),
-            wires_.end());
+        ++revision_;
         // Fix wire indices (nodes after the removed one shift down).
         for (auto& w : wires_) {
             if (w.sourceNode > index) --w.sourceNode;
@@ -271,24 +390,216 @@ public:
     const std::vector<FlowWire>& wires() const { return wires_; }
     const std::vector<std::unique_ptr<FlowNode>>& nodes() const { return nodes_; }
 
-    // Serialize to JSON.
-    std::string serialize() const;
+    // ---- Queries (xyflow getIncomers/getOutgoers/getConnectedEdges,
+    // LiteGraph getAncestors/findNodesByType/findNodeByTitle,
+    // isInputConnected/isOutputConnected) -------------------------------
+    std::vector<int> incomers(int index) const {
+        std::vector<int> r;
+        for (const auto& w : wires_)
+            if (w.targetNode == index && std::find(r.begin(), r.end(), w.sourceNode) == r.end())
+                r.push_back(w.sourceNode);
+        return r;
+    }
+    std::vector<int> outgoers(int index) const {
+        std::vector<int> r;
+        for (const auto& w : wires_)
+            if (w.sourceNode == index && std::find(r.begin(), r.end(), w.targetNode) == r.end())
+                r.push_back(w.targetNode);
+        return r;
+    }
+    // Every node upstream of `index` (data and exec), sorted by index.
+    std::vector<int> ancestors(int index) const {
+        std::vector<char> seen(nodes_.size(), 0);
+        std::vector<int> pending{index}, r;
+        while (!pending.empty()) {
+            int cur = pending.back();
+            pending.pop_back();
+            for (int src : incomers(cur)) {
+                if (src < 0 || src >= static_cast<int>(seen.size()) || seen[src] || src == index) continue;
+                seen[src] = 1;
+                r.push_back(src);
+                pending.push_back(src);
+            }
+        }
+        std::sort(r.begin(), r.end());
+        return r;
+    }
+    std::vector<int> connectedWires(int index) const {
+        std::vector<int> r;
+        for (int i = 0; i < static_cast<int>(wires_.size()); ++i)
+            if (wires_[i].sourceNode == index || wires_[i].targetNode == index) r.push_back(i);
+        return r;
+    }
+    bool isInputConnected(int index, int pin) const {
+        for (const auto& w : wires_)
+            if (w.targetNode == index && w.targetPin == pin) return true;
+        return false;
+    }
+    bool isOutputConnected(int index, int pin) const {
+        for (const auto& w : wires_)
+            if (w.sourceNode == index && w.sourcePin == pin) return true;
+        return false;
+    }
+    std::vector<int> findNodesByType(const std::string& type) const {
+        std::vector<int> r;
+        for (int i = 0; i < static_cast<int>(nodes_.size()); ++i)
+            if (nodes_[i]->type == type) r.push_back(i);
+        return r;
+    }
+    int findNodeByLabel(const std::string& label) const {
+        for (int i = 0; i < static_cast<int>(nodes_.size()); ++i)
+            if (nodes_[i]->label == label) return i;
+        return -1;
+    }
 
-    // Deserialize from JSON. Returns false on error.
+    // ---- Layout queries (xyflow getNodesBounds / getNodesInside) --------
+    // Bounding box of the given nodes (all nodes when empty). False if none.
+    bool nodesBounds(const std::vector<int>& indices, Vec2& outMin, Vec2& outMax) const {
+        bool any = false;
+        auto visit = [&](const FlowNode& n) {
+            Vec2 lo = n.position, hi{n.position.x + n.size.x, n.position.y + n.size.y};
+            if (!any) { outMin = lo; outMax = hi; any = true; return; }
+            outMin.x = std::min(outMin.x, lo.x); outMin.y = std::min(outMin.y, lo.y);
+            outMax.x = std::max(outMax.x, hi.x); outMax.y = std::max(outMax.y, hi.y);
+        };
+        if (indices.empty()) for (const auto& n : nodes_) visit(*n);
+        else for (int i : indices) if (const FlowNode* n = node(i)) visit(*n);
+        return any;
+    }
+    // Nodes whose rect lies inside [min,max] (partially, if `partial`).
+    std::vector<int> nodesInside(Vec2 rmin, Vec2 rmax, bool partial = false) const {
+        std::vector<int> r;
+        for (int i = 0; i < static_cast<int>(nodes_.size()); ++i) {
+            const FlowNode& n = *nodes_[i];
+            float x0 = n.position.x, y0 = n.position.y;
+            float x1 = x0 + n.size.x, y1 = y0 + n.size.y;
+            bool inside = partial ? (x1 >= rmin.x && x0 <= rmax.x && y1 >= rmin.y && y0 <= rmax.y)
+                                  : (x0 >= rmin.x && x1 <= rmax.x && y0 >= rmin.y && y1 <= rmax.y);
+            if (inside) r.push_back(i);
+        }
+        return r;
+    }
+
+    // ---- Dynamic pins with wire fix-ups (Orchestrator editable pin
+    // nodes: add/remove sequence/switch outputs; LiteGraph addInput /
+    // removeInput). `at` < 0 appends. Returns the new pin index or -1. ----
+    int insertInputPin(int index, const FlowPin& pin, int at = -1) {
+        return insertPin(index, pin, at, true);
+    }
+    int insertOutputPin(int index, const FlowPin& pin, int at = -1) {
+        return insertPin(index, pin, at, false);
+    }
+    bool removeInputPin(int index, int pin) { return erasePin(index, pin, true); }
+    bool removeOutputPin(int index, int pin) { return erasePin(index, pin, false); }
+
+    // ---- Clipboard (Orchestrator export_nodes / import_nodes with id
+    // remapping, duplicate_node) -----------------------------------------
+    // Serializes the given nodes and the wires BETWEEN them.
+    std::string exportNodes(const std::vector<int>& indices) const;
+    // Appends nodes from exportNodes() JSON (new ids, positions + offset,
+    // internal wires remapped). Returns the new node indices; empty on error.
+    std::vector<int> importNodes(const std::string& jsonText, Vec2 offset = Vec2{0, 0});
+    std::vector<int> duplicateNodes(const std::vector<int>& indices, Vec2 offset = Vec2{20, 20}) {
+        return importNodes(exportNodes(indices), offset);
+    }
+
+    // ---- Graph variables --------------------------------------------------
+    // Declares (or redeclares) a typed variable with a default value.
+    void declareVariable(const std::string& name, const FlowPin& defaultValue,
+                         const std::string& description = "") {
+        FlowVariable v{defaultValue, description};
+        v.value.name = name;
+        for (auto& e : variables_)
+            if (e.value.name == name) { e = v; ++revision_; return; }
+        variables_.push_back(v);
+        ++revision_;
+    }
+    bool removeVariable(const std::string& name) {
+        for (auto it = variables_.begin(); it != variables_.end(); ++it)
+            if (it->value.name == name) { variables_.erase(it); ++revision_; return true; }
+        return false;
+    }
+    const FlowVariable* findVariable(const std::string& name) const {
+        for (const auto& e : variables_) if (e.value.name == name) return &e;
+        return nullptr;
+    }
+    const std::vector<FlowVariable>& variables() const { return variables_; }
+    // Writes every variable's default into the blackboard (call at start).
+    void applyVariableDefaults(FlowBlackboard& bb) const;
+
+    // Serialize to JSON (format version 2; version 1 files still load).
+    std::string serialize() const;
+    static constexpr int kSerializeVersion = 2;
+
+    // Deserialize from JSON. Returns false on error or if the file was
+    // written by a newer format version.
     bool deserialize(const std::string& jsonText);
 
 private:
     std::vector<std::unique_ptr<FlowNode>> nodes_;
     std::vector<FlowWire> wires_;
 
+    int insertPin(int index, const FlowPin& pin, int at, bool input) {
+        FlowNode* n = node(index);
+        if (!n) return -1;
+        auto& pins = input ? n->inputs : n->outputs;
+        int count = static_cast<int>(pins.size());
+        if (at < 0 || at > count) at = count;
+        pins.insert(pins.begin() + at, pin);
+        for (auto& w : wires_) {
+            if (input && w.targetNode == index && w.targetPin >= at) ++w.targetPin;
+            if (!input && w.sourceNode == index && w.sourcePin >= at) ++w.sourcePin;
+        }
+        ++revision_;
+        return at;
+    }
+    bool erasePin(int index, int pin, bool input) {
+        FlowNode* n = node(index);
+        if (!n) return false;
+        auto& pins = input ? n->inputs : n->outputs;
+        if (pin < 0 || pin >= static_cast<int>(pins.size())) return false;
+        removeWiresIf([&](const FlowWire& w) {
+            return input ? (w.targetNode == index && w.targetPin == pin)
+                         : (w.sourceNode == index && w.sourcePin == pin);
+        });
+        pins.erase(pins.begin() + pin);
+        for (auto& w : wires_) {
+            if (input && w.targetNode == index && w.targetPin > pin) --w.targetPin;
+            if (!input && w.sourceNode == index && w.sourcePin > pin) --w.sourcePin;
+        }
+        ++revision_;
+        return true;
+    }
+
+    int nextId_ = 1;
+    unsigned revision_ = 0;
+    std::vector<FlowVariable> variables_;
+
     template <typename Pred>
     void removeWiresIf(Pred pred) {
-        wires_.erase(std::remove_if(wires_.begin(), wires_.end(), pred), wires_.end());
+        std::vector<FlowWire> keep;
+        keep.reserve(wires_.size());
+        std::vector<FlowWire> removed;
+        for (const auto& w : wires_) (pred(w) ? removed : keep).push_back(w);
+        if (removed.empty()) return;
+        wires_.swap(keep);
+        ++revision_;
+        for (const auto& w : removed) {
+            if (FlowNode* s = node(w.sourceNode)) s->onPinDisconnected(w.sourcePin, false);
+            if (FlowNode* t = node(w.targetNode)) t->onPinDisconnected(w.targetPin, true);
+        }
     }
+
+    static JsonValue nodeToJson(const FlowNode& node);
+    static std::unique_ptr<FlowNode> nodeFromJson(const JsonValue& nj);
+    // Appends nodes/wires from a parsed document; returns new node indices.
+    std::vector<int> appendFromJson(const JsonValue& root, Vec2 offset, bool keepIds);
 };
 
 // Copies a value across a wire, converting int <-> float when needed.
 inline void copyPinValue(const FlowPin& out, FlowPin& in) {
+    const PinType st = out.effectiveType();
+    if (in.type == PinType::Any) in.valueType = st;
     in.floatValue = out.floatValue;
     in.intValue = out.intValue;
     in.vec2Value = out.vec2Value;
@@ -296,10 +607,23 @@ inline void copyPinValue(const FlowPin& out, FlowPin& in) {
     in.vec4Value = out.vec4Value;
     in.boolValue = out.boolValue;
     in.stringValue = out.stringValue;
-    if (out.type == PinType::Int && in.type == PinType::Float)
+    if (st == PinType::Int && in.type == PinType::Float)
         in.floatValue = static_cast<float>(out.intValue);
-    else if (out.type == PinType::Float && in.type == PinType::Int)
+    else if (st == PinType::Float && in.type == PinType::Int)
         in.intValue = static_cast<int>(out.floatValue);
+}
+
+// LiteGraph-style bypass: every data output receives the first data input
+// whose type is compatible with it.
+inline void applyBypass(FlowNode& n) {
+    for (auto& o : n.outputs) {
+        if (o.type == PinType::Exec) continue;
+        for (const auto& i : n.inputs) {
+            if (i.type == PinType::Exec) continue;
+            PinType it = i.effectiveType() == PinType::None ? i.type : i.effectiveType();
+            if (FlowGraph::pinTypesCompatible(it, o.type)) { copyPinValue(i, o); break; }
+        }
+    }
 }
 
 // ============================================================================
@@ -324,7 +648,38 @@ struct FlowBlackboard {
     bool getBool(const std::string& k) const { auto it = bools.find(k); return it != bools.end() ? it->second : false; }
     std::string getString(const std::string& k) const { auto it = strings.find(k); return it != strings.end() ? it->second : ""; }
     Vec3 getVec3(const std::string& k) const { auto it = vec3s.find(k); return it != vec3s.end() ? it->second : Vec3(0,0,0); }
+
+    // Vec2 / Vec4 storage (previously missing; graph variables of these
+    // types had nowhere to live).
+    std::unordered_map<std::string, Vec2> vec2s;
+    std::unordered_map<std::string, Vec4> vec4s;
+    void setVec2(const std::string& k, Vec2 v) { vec2s[k] = v; }
+    void setVec4(const std::string& k, Vec4 v) { vec4s[k] = v; }
+    Vec2 getVec2(const std::string& k) const { auto it = vec2s.find(k); return it != vec2s.end() ? it->second : Vec2{0, 0}; }
+    Vec4 getVec4(const std::string& k) const { auto it = vec4s.find(k); return it != vec4s.end() ? it->second : Vec4{0, 0, 0, 0}; }
+
+    // Stores a pin's value under `k` according to its (effective) type.
+    void setFromPin(const std::string& k, const FlowPin& p) {
+        switch (p.effectiveType()) {
+        case PinType::Float:  setFloat(k, p.floatValue); break;
+        case PinType::Int:    setInt(k, p.intValue); break;
+        case PinType::Bool:   setBool(k, p.boolValue); break;
+        case PinType::String: setString(k, p.stringValue); break;
+        case PinType::Vec2:   setVec2(k, p.vec2Value); break;
+        case PinType::Vec3:   setVec3(k, p.vec3Value); break;
+        case PinType::Vec4:   setVec4(k, p.vec4Value); break;
+        default: break;
+        }
+    }
+    bool has(const std::string& k) const {
+        return floats.count(k) || ints.count(k) || bools.count(k) || strings.count(k) ||
+               vec3s.count(k) || vec2s.count(k) || vec4s.count(k);
+    }
 };
+
+inline void FlowGraph::applyVariableDefaults(FlowBlackboard& bb) const {
+    for (const auto& v : variables_) bb.setFromPin(v.value.name, v.value);
+}
 
 class FlowContext {
 public:
@@ -348,6 +703,23 @@ public:
     // A node may set this during step()/execute() to abort the event with
     // an error (VisualScript's r_error_str).
     std::string error;
+
+    // Ordinal (among the node's Exec INPUTS) of the exec pin the current
+    // node was entered through; -1 when resumed/continued or entered as the
+    // event root. Lets one node have several exec inputs, e.g. ForLoop
+    // "exec" + "break" (Rete ControlFlow execute(input, forward)).
+    int execInput = -1;
+    // Set by a latent node before returning kStepYield.
+    float yieldSeconds = 0.0f;
+    // Payload of the event being run (EmitEvent -> Event "payload").
+    float eventPayload = 0.0f;
+    // Deterministic RNG for Chance / RandomExec (seed for reproducibility).
+    std::mt19937 rng{5489u};
+    void seed(unsigned s) { rng.seed(s); }
+    float random01() { return std::uniform_real_distribution<float>(0.0f, 1.0f)(rng); }
+    // Installed by FlowExecutor while running: fires custom event `name`
+    // synchronously (EmitEvent node). Returns false on error.
+    std::function<bool(const std::string& name, float payload)> emitEvent;
 };
 
 // ============================================================================
@@ -380,20 +752,88 @@ public:
     bool fireEvent(FlowGraph& graph, FlowContext& ctx, const std::string& name,
                    int* fired = nullptr);
 
-    // Limits (VisualScript: flow stack size; plus a runaway-loop budget).
+    // Limits (VisualScript: flow stack size; plus a runaway-loop budget and
+    // a custom-event recursion limit).
     void setMaxFlowStack(int n) { maxFlowStack_ = n; }
     void setMaxSteps(long n) { maxSteps_ = n; }
+    void setMaxEventDepth(int n) { maxEventDepth_ = n; }
 
     const std::string& lastError() const { return lastError_; }
     int lastErrorNode() const { return lastErrorNode_; }
     long lastStepCount() const { return lastSteps_; }
 
+    // ---- Latent actions (Orchestrator Delay/Await, VisualScript yield) --
+    // Advances pending latent nodes by `dt` seconds and resumes those whose
+    // time is up. Call once per frame. Returns false if a resumed chain
+    // failed. Pending actions are cancelled (with an error) if the graph's
+    // structure changed since they were suspended.
+    bool tick(FlowGraph& graph, FlowContext& ctx, float dt);
+    int pendingLatentCount() const { return static_cast<int>(latent_.size()); }
+    // Rete-style cancellation of everything in flight (latent + paused).
+    void cancelPending() { latent_.clear(); paused_ = false; pauseNext_ = false; }
+
+    // ---- Debugger (node-blueprint EditorDebugRunner, Orchestrator
+    // breakpoints) --------------------------------------------------------
+    // Global switch, like node-blueprint's "disable all breakpoints".
+    void setBreakpointsEnabled(bool on) { breakpointsEnabled_ = on; }
+    bool breakpointsEnabled() const { return breakpointsEnabled_; }
+    // Execution pauses BEFORE a node whose breakpoint is Enabled. Breakpoints
+    // are not honoured inside nested custom-event runs.
+    bool isPaused() const { return paused_; }
+    int pausedNode() const { return paused_ ? pausedState_.node : -1; }
+    // Flow stack at the pause (outermost first; last = paused node) —
+    // node-blueprint's dbg.nodeStack.
+    std::vector<int> pausedFlowStack() const;
+    // Input pin values of the paused node, as (pin name, value) — the
+    // debugger's "temps" view. Inputs are as of the pause; data wires are
+    // pulled when execution continues.
+    std::vector<std::pair<std::string, std::string>> pausedPinValues(const FlowGraph& graph) const;
+    // Continue until the next breakpoint or the end.
+    bool resume(FlowGraph& graph, FlowContext& ctx);
+    // Execute the paused node, then pause at the next node to run.
+    bool stepNext(FlowGraph& graph, FlowContext& ctx);
+
+    // ---- Profiling / tracing (LiteGraph onNodeTrace, execution_time;
+    // used by editors to flash executing nodes) ----------------------------
+    void setTraceCallback(std::function<void(int nodeIndex)> cb) { trace_ = std::move(cb); }
+    // Times each node index has been stepped/executed by runFrom/fireEvent.
+    const std::vector<long>& nodeExecutionCounts() const { return execCounts_; }
+    void resetProfile() { execCounts_.clear(); }
+
 private:
+    // One suspended/active exec chain (flow stack + where to continue).
+    struct RunState {
+        std::vector<int> stack;
+        std::vector<char> pushed;
+        int pos = 0;
+        int node = -1;
+        FlowNode::StartMode mode = FlowNode::kBeginSequence;
+        int execInput = -1;
+        float remaining = 0.0f;    // latent wait left
+        float payload = 0.0f;      // event payload to restore
+        unsigned revision = 0;     // graph revision when suspended
+    };
+
     int maxFlowStack_ = 1024;
     long maxSteps_ = 1000000;
+    int maxEventDepth_ = 32;
     std::string lastError_;
     int lastErrorNode_ = -1;
     long lastSteps_ = 0;
+    int eventDepth_ = 0;
+    std::vector<RunState> latent_;
+    bool breakpointsEnabled_ = true;
+    bool paused_ = false;
+    bool pauseNext_ = false;
+    RunState pausedState_;
+    std::function<void(int)> trace_;
+    std::vector<long> execCounts_;
+
+    // Shared run loop for runFrom / tick / resume / stepNext.
+    bool runLoop(FlowGraph& graph, FlowContext& ctx, RunState& st, bool skipBreakOnce);
+    bool fireEventInternal(FlowGraph& graph, FlowContext& ctx, const std::string& name,
+                           float payload, int* fired);
+    void beginTopLevel(FlowGraph& graph, FlowContext& ctx);
 
     bool fail(int node, const std::string& msg) {
         lastError_ = msg;
@@ -633,11 +1073,17 @@ public:
         label = "Gate";
         inputs.push_back({"enable", PinType::Bool});
         outputs.push_back({"execute", PinType::None});
+        // Pass-through pins. The "execute" marker output (type None) could
+        // never be wired to anything, so the executor's gating never fired;
+        // wire data through value -> out and everything downstream of "out"
+        // is skipped while the gate is closed.
+        inputs.push_back({"value", PinType::Any});
+        outputs.push_back({"out", PinType::Any});
     }
     void execute(FlowContext&) override {
-        // The output value is just a marker — the executor checks the
-        // gate's enable input to decide whether to skip downstream nodes.
+        // The marker output mirrors the enable input (kept for old graphs).
         outputs[0].boolValue = inputs[0].boolValue;
+        if (inputs.size() > 1 && outputs.size() > 1) copyPinValue(inputs[1], outputs[1]);
     }
 };
 
@@ -1216,9 +1662,13 @@ public:
         inputs[0].stringValue = eventName;
         outputs.push_back({"then", PinType::Exec});
         outputs.push_back({"delta", PinType::Float});
+        outputs.push_back({"payload", PinType::Float});  // EmitEvent payload
     }
     const std::string& eventName() const { return inputs[0].stringValue; }
-    void execute(FlowContext& ctx) override { outputs[1].floatValue = ctx.delta; }
+    void execute(FlowContext& ctx) override {
+        outputs[1].floatValue = ctx.delta;
+        if (outputs.size() > 2) outputs[2].floatValue = ctx.eventPayload;
+    }
 };
 
 // Branch with exec pins — VisualScriptCondition::step: true/false are
@@ -1279,12 +1729,17 @@ public:
         inputs.push_back({"exec", PinType::Exec});
         inputs.push_back({"first", PinType::Int});
         inputs.push_back({"last", PinType::Int});
+        // Orchestrator for_loop: wiring the body back into "break" stops
+        // the loop and fires "aborted" instead of "completed".
+        inputs.push_back({"break", PinType::Exec});
         outputs.push_back({"body", PinType::Exec});
         outputs.push_back({"completed", PinType::Exec});
         outputs.push_back({"index", PinType::Int});
+        outputs.push_back({"aborted", PinType::Exec});
     }
     void execute(FlowContext&) override {}
-    int step(FlowContext&, StartMode mode) override {
+    int step(FlowContext& ctx, StartMode mode) override {
+        if (ctx.execInput == 1) return 2;  // break -> aborted (exec output #2)
         if (mode == kBeginSequence) current_ = inputs[1].intValue;
         else ++current_;
         if (current_ > inputs[2].intValue) return 1;  // completed
@@ -1411,6 +1866,349 @@ public:
     }
 };
 
+// ============================================================================
+// Nodes ported from Orchestrator (CraterCrash/godot-orchestrator, Apache-2.0,
+// src/orchestration/nodes/*): for_each, switch, select, chance, random,
+// delay, emit_signal, reroute, comment, compose/decompose, variables.
+// ============================================================================
+
+// For Each over a context array (ctx.arrays[name]); "break" -> "aborted".
+class ForEachNode : public FlowNode {
+public:
+    ForEachNode() {
+        type = "ForEach";
+        label = "For Each";
+        inputs.push_back({"exec", PinType::Exec});
+        inputs.push_back({"array", PinType::String});
+        inputs.push_back({"break", PinType::Exec});
+        outputs.push_back({"body", PinType::Exec});
+        outputs.push_back({"completed", PinType::Exec});
+        outputs.push_back({"element", PinType::Float});
+        outputs.push_back({"index", PinType::Int});
+        outputs.push_back({"aborted", PinType::Exec});
+    }
+    void execute(FlowContext&) override {}
+    int step(FlowContext& ctx, StartMode mode) override {
+        if (ctx.execInput == 1) return 2;
+        if (mode == kBeginSequence) index_ = 0;
+        else ++index_;
+        auto it = ctx.arrays.find(inputs[1].stringValue);
+        // Size re-read every iteration: the body may push/pop elements.
+        if (it == ctx.arrays.end() || index_ >= static_cast<int>(it->second.size())) return 1;
+        outputs[2].floatValue = it->second[static_cast<std::size_t>(index_)];
+        outputs[3].intValue = index_;
+        return 0 | kStepPushStack;
+    }
+    void resetState() override { index_ = 0; }
+private:
+    int index_ = 0;
+};
+
+// Switch on an int (Orchestrator switch_integer): exec output 0 = default,
+// output k = case value params["cases"][k-1]. addCase() appends a case.
+class SwitchIntNode : public FlowNode {
+public:
+    explicit SwitchIntNode(const std::vector<int>& cases = {0, 1, 2}) {
+        type = "SwitchInt";
+        label = "Switch on Int";
+        inputs.push_back({"exec", PinType::Exec});
+        inputs.push_back({"value", PinType::Int});
+        outputs.push_back({"default", PinType::Exec});
+        params = JsonValue::makeObject({{"cases", JsonValue::makeArray({})}});
+        for (int c : cases) addCase(c);
+    }
+    void addCase(int v) {
+        std::vector<JsonValue> arr = casesArray();
+        arr.push_back(JsonValue::makeNumber(v));
+        params = JsonValue::makeObject({{"cases", JsonValue::makeArray(std::move(arr))}});
+        outputs.push_back({std::to_string(v), PinType::Exec});
+    }
+    void execute(FlowContext&) override {}
+    int step(FlowContext&, StartMode) override {
+        const auto arr = casesArray();
+        for (std::size_t k = 0; k < arr.size(); ++k)
+            if (static_cast<int>(arr[k].asNumber()) == inputs[1].intValue &&
+                static_cast<int>(k) + 1 < execOutputCount())
+                return static_cast<int>(k) + 1;
+        return 0;
+    }
+private:
+    std::vector<JsonValue> casesArray() const {
+        const JsonValue* c = params.type() == JsonValue::Type::Object ? params.find("cases") : nullptr;
+        return c && c->type() == JsonValue::Type::Array ? c->asArray() : std::vector<JsonValue>{};
+    }
+};
+
+// Switch on a string (Orchestrator switch_string).
+class SwitchStringNode : public FlowNode {
+public:
+    explicit SwitchStringNode(const std::vector<std::string>& cases = {}) {
+        type = "SwitchString";
+        label = "Switch on String";
+        inputs.push_back({"exec", PinType::Exec});
+        inputs.push_back({"value", PinType::String});
+        outputs.push_back({"default", PinType::Exec});
+        params = JsonValue::makeObject({{"cases", JsonValue::makeArray({})}});
+        for (const auto& c : cases) addCase(c);
+    }
+    void addCase(const std::string& v) {
+        std::vector<JsonValue> arr = casesArray();
+        arr.push_back(JsonValue::makeString(v));
+        params = JsonValue::makeObject({{"cases", JsonValue::makeArray(std::move(arr))}});
+        outputs.push_back({v, PinType::Exec});
+    }
+    void execute(FlowContext&) override {}
+    int step(FlowContext&, StartMode) override {
+        const auto arr = casesArray();
+        for (std::size_t k = 0; k < arr.size(); ++k)
+            if (arr[k].asString() == inputs[1].stringValue && static_cast<int>(k) + 1 < execOutputCount())
+                return static_cast<int>(k) + 1;
+        return 0;
+    }
+private:
+    std::vector<JsonValue> casesArray() const {
+        const JsonValue* c = params.type() == JsonValue::Type::Object ? params.find("cases") : nullptr;
+        return c && c->type() == JsonValue::Type::Array ? c->asArray() : std::vector<JsonValue>{};
+    }
+};
+
+// Select (Orchestrator select): pure, wildcard-typed a/b chosen by pick_a.
+class SelectNode : public FlowNode {
+public:
+    SelectNode() {
+        type = "Select";
+        label = "Select";
+        inputs.push_back({"a", PinType::Any});
+        inputs.push_back({"b", PinType::Any});
+        inputs.push_back({"pick_a", PinType::Bool});
+        outputs.push_back({"result", PinType::Any});
+    }
+    void execute(FlowContext&) override {
+        copyPinValue(inputs[2].boolValue ? inputs[0] : inputs[1], outputs[0]);
+    }
+};
+
+// Chance (Orchestrator chance): "within" with probability percent/100.
+class ChanceNode : public FlowNode {
+public:
+    ChanceNode() {
+        type = "Chance";
+        label = "Chance";
+        inputs.push_back({"exec", PinType::Exec});
+        inputs.push_back({"percent", PinType::Float});
+        inputs[1].floatValue = 50.0f;
+        outputs.push_back({"within", PinType::Exec});
+        outputs.push_back({"outside", PinType::Exec});
+    }
+    void execute(FlowContext&) override {}
+    int step(FlowContext& ctx, StartMode) override {
+        return ctx.random01() * 100.0f < inputs[1].floatValue ? 0 : 1;
+    }
+};
+
+// Random (Orchestrator random): fires one of N exec outputs uniformly.
+class RandomExecNode : public FlowNode {
+public:
+    explicit RandomExecNode(int possibilities = 2) {
+        type = "RandomExec";
+        label = "Random";
+        inputs.push_back({"exec", PinType::Exec});
+        for (int i = 0; i < possibilities; ++i)
+            outputs.push_back({"out " + std::to_string(i), PinType::Exec});
+    }
+    void execute(FlowContext&) override {}
+    int step(FlowContext& ctx, StartMode) override {
+        const int n = execOutputCount();
+        if (n == 0) return kNoOutput;
+        int k = static_cast<int>(ctx.random01() * static_cast<float>(n));
+        return k >= n ? n - 1 : k;
+    }
+};
+
+// Latent Delay (Orchestrator delay / Blueprint Delay): "then" fires after
+// `duration` seconds of FlowExecutor::tick(). Retriggering while pending is
+// ignored, as in Blueprints.
+class ExecDelayNode : public FlowNode {
+public:
+    ExecDelayNode() {
+        type = "ExecDelay";
+        label = "Delay";
+        inputs.push_back({"exec", PinType::Exec});
+        inputs.push_back({"duration", PinType::Float});
+        inputs[1].floatValue = 1.0f;
+        outputs.push_back({"then", PinType::Exec});
+    }
+    void execute(FlowContext&) override {}
+    int step(FlowContext& ctx, StartMode mode) override {
+        if (mode == kResumeYield) { pending_ = false; return 0; }
+        if (pending_) return kNoOutput;
+        pending_ = true;
+        ctx.yieldSeconds = inputs[1].floatValue;
+        return kStepYield;
+    }
+    void resetState() override { pending_ = false; }
+    bool pending() const { return pending_; }
+private:
+    bool pending_ = false;
+};
+
+// Emit a custom event (Orchestrator emit_signal / Blueprint custom event
+// call): synchronously runs every Event node with that name, passing
+// `payload`, then continues.
+class EmitEventNode : public FlowNode {
+public:
+    EmitEventNode() {
+        type = "EmitEvent";
+        label = "Emit Event";
+        inputs.push_back({"exec", PinType::Exec});
+        inputs.push_back({"name", PinType::String});
+        inputs.push_back({"payload", PinType::Float});
+        outputs.push_back({"then", PinType::Exec});
+    }
+    void execute(FlowContext& ctx) override {
+        if (!ctx.emitEvent) {
+            ctx.error = "EmitEvent needs FlowExecutor::runFrom/fireEvent";
+            return;
+        }
+        ctx.emitEvent(inputs[1].stringValue, inputs[2].floatValue);
+    }
+};
+
+// Reroute knots (Orchestrator reroute, LiteGraph Reroute).
+class RerouteNode : public FlowNode {
+public:
+    RerouteNode() {
+        type = "Reroute";
+        label = "Reroute";
+        inputs.push_back({"in", PinType::Any});
+        outputs.push_back({"out", PinType::Any});
+    }
+    void execute(FlowContext&) override { copyPinValue(inputs[0], outputs[0]); }
+};
+class ExecRerouteNode : public FlowNode {
+public:
+    ExecRerouteNode() {
+        type = "ExecReroute";
+        label = "Reroute";
+        inputs.push_back({"exec", PinType::Exec});
+        outputs.push_back({"then", PinType::Exec});
+    }
+    void execute(FlowContext&) override {}
+};
+
+// Comment box (Orchestrator comment, LiteGraph group): no pins, never runs;
+// text in params["text"], area = position/size.
+class CommentNode : public FlowNode {
+public:
+    explicit CommentNode(const std::string& text = "") {
+        type = "Comment";
+        label = "Comment";
+        setText(text);
+    }
+    void setText(const std::string& t) { params = JsonValue::makeObject({{"text", JsonValue::makeString(t)}}); }
+    std::string text() const {
+        const JsonValue* t = params.type() == JsonValue::Type::Object ? params.find("text") : nullptr;
+        return t ? t->asString() : std::string();
+    }
+    void execute(FlowContext&) override {}
+};
+
+// Compose / decompose (Orchestrator compose.cpp / decompose.cpp).
+class MakeVec3Node : public FlowNode {
+public:
+    MakeVec3Node() {
+        type = "MakeVec3"; label = "Make Vec3";
+        inputs.push_back({"x", PinType::Float});
+        inputs.push_back({"y", PinType::Float});
+        inputs.push_back({"z", PinType::Float});
+        outputs.push_back({"value", PinType::Vec3});
+    }
+    void execute(FlowContext&) override {
+        outputs[0].vec3Value = Vec3(inputs[0].floatValue, inputs[1].floatValue, inputs[2].floatValue);
+    }
+};
+class BreakVec3Node : public FlowNode {
+public:
+    BreakVec3Node() {
+        type = "BreakVec3"; label = "Break Vec3";
+        inputs.push_back({"value", PinType::Vec3});
+        outputs.push_back({"x", PinType::Float});
+        outputs.push_back({"y", PinType::Float});
+        outputs.push_back({"z", PinType::Float});
+    }
+    void execute(FlowContext&) override {
+        outputs[0].floatValue = inputs[0].vec3Value.x;
+        outputs[1].floatValue = inputs[0].vec3Value.y;
+        outputs[2].floatValue = inputs[0].vec3Value.z;
+    }
+};
+class MakeVec2Node : public FlowNode {
+public:
+    MakeVec2Node() {
+        type = "MakeVec2"; label = "Make Vec2";
+        inputs.push_back({"x", PinType::Float});
+        inputs.push_back({"y", PinType::Float});
+        outputs.push_back({"value", PinType::Vec2});
+    }
+    void execute(FlowContext&) override { outputs[0].vec2Value = Vec2{inputs[0].floatValue, inputs[1].floatValue}; }
+};
+class BreakVec2Node : public FlowNode {
+public:
+    BreakVec2Node() {
+        type = "BreakVec2"; label = "Break Vec2";
+        inputs.push_back({"value", PinType::Vec2});
+        outputs.push_back({"x", PinType::Float});
+        outputs.push_back({"y", PinType::Float});
+    }
+    void execute(FlowContext&) override {
+        outputs[0].floatValue = inputs[0].vec2Value.x;
+        outputs[1].floatValue = inputs[0].vec2Value.y;
+    }
+};
+
+// Typed graph-variable access (Orchestrator variable_get / variable_set):
+// the value pin takes the variable's declared type from params["type"].
+class GetVarNode : public FlowNode {
+public:
+    explicit GetVarNode(const std::string& name = "", PinType t = PinType::Float) {
+        type = "GetVar"; label = "Get " + name;
+        inputs.push_back({"name", PinType::String});
+        inputs[0].stringValue = name;
+        outputs.push_back({"value", t});
+    }
+    void execute(FlowContext& ctx) override {
+        const std::string& k = inputs[0].stringValue;
+        FlowPin& o = outputs[0];
+        const auto& bb = ctx.blackboard;
+        switch (o.type) {
+        case PinType::Float:  o.floatValue = bb.getFloat(k); break;
+        case PinType::Int:    o.intValue = bb.getInt(k); break;
+        case PinType::Bool:   o.boolValue = bb.getBool(k); break;
+        case PinType::String: o.stringValue = bb.getString(k); break;
+        case PinType::Vec2:   o.vec2Value = bb.getVec2(k); break;
+        case PinType::Vec3:   o.vec3Value = bb.getVec3(k); break;
+        case PinType::Vec4:   o.vec4Value = bb.getVec4(k); break;
+        default: break;
+        }
+    }
+};
+class SetVarNode : public FlowNode {
+public:
+    explicit SetVarNode(const std::string& name = "", PinType t = PinType::Float) {
+        type = "SetVar"; label = "Set " + name;
+        inputs.push_back({"exec", PinType::Exec});
+        inputs.push_back({"name", PinType::String});
+        inputs[1].stringValue = name;
+        inputs.push_back({"value", t});
+        outputs.push_back({"then", PinType::Exec});
+        outputs.push_back({"value", t});
+    }
+    void execute(FlowContext& ctx) override {
+        ctx.blackboard.setFromPin(inputs[1].stringValue, inputs[2]);
+        copyPinValue(inputs[2], outputs[1]);
+    }
+};
+
 // Creates a node of the given type: built-in Flow nodes first, then the
 // registry. Returns nullptr for unknown types.
 inline std::unique_ptr<FlowNode> createFlowNode(const std::string& type) {
@@ -1466,6 +2264,23 @@ inline std::unique_ptr<FlowNode> createFlowNode(const std::string& type) {
     if (type == "ExecPrint")        return std::make_unique<ExecPrintNode>();
     if (type == "ExecSetVariable")  return std::make_unique<ExecSetVariableNode>();
     if (type == "FormatNumber")     return std::make_unique<FormatNumberNode>();
+    if (type == "ForEach")          return std::make_unique<ForEachNode>();
+    if (type == "SwitchInt")        return std::make_unique<SwitchIntNode>();
+    if (type == "SwitchString")     return std::make_unique<SwitchStringNode>();
+    if (type == "Select")           return std::make_unique<SelectNode>();
+    if (type == "Chance")           return std::make_unique<ChanceNode>();
+    if (type == "RandomExec")       return std::make_unique<RandomExecNode>();
+    if (type == "ExecDelay")        return std::make_unique<ExecDelayNode>();
+    if (type == "EmitEvent")        return std::make_unique<EmitEventNode>();
+    if (type == "Reroute")          return std::make_unique<RerouteNode>();
+    if (type == "ExecReroute")      return std::make_unique<ExecRerouteNode>();
+    if (type == "Comment")          return std::make_unique<CommentNode>();
+    if (type == "MakeVec3")         return std::make_unique<MakeVec3Node>();
+    if (type == "BreakVec3")        return std::make_unique<BreakVec3Node>();
+    if (type == "MakeVec2")         return std::make_unique<MakeVec2Node>();
+    if (type == "BreakVec2")        return std::make_unique<BreakVec2Node>();
+    if (type == "GetVar")           return std::make_unique<GetVarNode>();
+    if (type == "SetVar")           return std::make_unique<SetVarNode>();
 
     auto it = flowNodeRegistry().find(type);
     if (it != flowNodeRegistry().end())
@@ -1524,6 +2339,9 @@ inline void FlowExecutor::reset(FlowGraph& graph) {
         if (n->type == "Delay")      static_cast<DelayNode*>(n)->reset();
         n->resetState();
     }
+    latent_.clear();
+    paused_ = false;
+    pauseNext_ = false;
 }
 
 inline bool FlowExecutor::execute(FlowGraph& graph, FlowContext& ctx) {
@@ -1531,54 +2349,60 @@ inline bool FlowExecutor::execute(FlowGraph& graph, FlowContext& ctx) {
     if (order.size() != static_cast<std::size_t>(graph.nodeCount()))
         return false; // cycle
 
-    // Track which nodes are "gated" (skipped) by a closed Gate node.
-    // A node is skipped if any of its input wires come from a Gate output
-    // whose enable input is false.
-    std::vector<bool> skipped(graph.nodeCount(), false);
+    // Incoming wires per node, built once: the old loop scanned every wire
+    // for every node twice (O(N*W)); LiteGraph keeps per-slot link lists.
+    const int count = graph.nodeCount();
+    std::vector<std::vector<int>> incoming(static_cast<std::size_t>(count));
+    const auto& wires = graph.wires();
+    for (int wi = 0; wi < static_cast<int>(wires.size()); ++wi) {
+        const FlowWire& w = wires[wi];
+        if (w.targetNode >= 0 && w.targetNode < count && w.sourceNode >= 0 && w.sourceNode < count)
+            incoming[w.targetNode].push_back(wi);
+    }
 
-    // Execute nodes in topological order.
+    // A node is skipped when it is fed by a closed Gate, or by any skipped
+    // node. Previously only DIRECT children of a closed Gate were skipped;
+    // grandchildren still ran on stale inputs.
+    std::vector<bool> skipped(static_cast<std::size_t>(count), false);
+
     for (int idx : order) {
         FlowNode* n = graph.node(idx);
         if (!n) continue;
 
-        // Check if this node is gated by a closed gate.
         bool isGated = false;
-        for (const auto& w : graph.wires()) {
-            if (w.targetNode == idx) {
-                FlowNode* src = graph.node(w.sourceNode);
-                if (!src) continue;
-                // If the source is a Gate node, check its enable input.
-                if (src->type == "Gate") {
-                    if (!src->inputs[0].boolValue) {
-                        isGated = true;
-                        break;
-                    }
-                }
+        for (int wi : incoming[idx]) {
+            const FlowWire& w = wires[wi];
+            if (skipped[w.sourceNode]) { isGated = true; break; }
+            FlowNode* src = graph.node(w.sourceNode);
+            if (src && src->type == "Gate" && !src->inputs.empty() && !src->inputs[0].boolValue) {
+                isGated = true;
+                break;
             }
         }
         if (isGated) {
             skipped[idx] = true;
-            continue; // skip this node
+            continue;
         }
+        // LiteGraph NEVER mode: not executed; downstream nodes still run and
+        // read this node's last outputs.
+        if (n->mode == FlowNode::Mode::Disabled) continue;
 
-        // Propagate wire values: copy source output values to target input
-        // values before executing the target node.
-        for (const auto& w : graph.wires()) {
-            if (w.targetNode == idx) {
-                FlowNode* src = graph.node(w.sourceNode);
-                if (!src) continue;
-                // Skip propagation from gated source nodes.
-                if (skipped[w.sourceNode]) continue;
-                FlowPin* out = (w.sourcePin < static_cast<int>(src->outputs.size()))
-                                   ? &src->outputs[w.sourcePin] : nullptr;
-                FlowPin* in = (w.targetPin < static_cast<int>(n->inputs.size()))
-                                  ? &n->inputs[w.targetPin] : nullptr;
-                if (out && in && FlowGraph::pinTypesCompatible(out->type, in->type)) {
-                    copyPinValue(*out, *in);
-                }
+        // Propagate wire values into this node's inputs.
+        for (int wi : incoming[idx]) {
+            const FlowWire& w = wires[wi];
+            FlowNode* src = graph.node(w.sourceNode);
+            if (!src) continue;
+            FlowPin* out = (w.sourcePin >= 0 && w.sourcePin < static_cast<int>(src->outputs.size()))
+                               ? &src->outputs[w.sourcePin] : nullptr;
+            FlowPin* in = (w.targetPin >= 0 && w.targetPin < static_cast<int>(n->inputs.size()))
+                              ? &n->inputs[w.targetPin] : nullptr;
+            if (out && in && out->type != PinType::Exec &&
+                FlowGraph::pinTypesCompatible(out->type, in->type)) {
+                copyPinValue(*out, *in);
             }
         }
-        n->execute(ctx);
+        if (n->mode == FlowNode::Mode::Bypass) applyBypass(*n);
+        else n->execute(ctx);
     }
     return true;
 }
@@ -1593,173 +2417,269 @@ public:
 // ============================================================================
 // FlowGraph serialization (JSON)
 // ============================================================================
-inline std::string FlowGraph::serialize() const {
-    // Build nodes array
-    std::vector<JsonValue> nodeArr;
-    for (const auto& node : nodes_) {
-        std::vector<JsonValue> inArr;
-        for (const auto& pin : node->inputs) {
-            std::vector<std::pair<std::string, JsonValue>> valuePairs;
-            valuePairs.emplace_back("name", JsonValue::makeString(pin.name));
-            valuePairs.emplace_back("type", JsonValue::makeString(pinTypeName(pin.type)));
-            if (pin.type == PinType::Float)
-                valuePairs.emplace_back("value", JsonValue::makeNumber(pin.floatValue));
-            else if (pin.type == PinType::Int)
-                valuePairs.emplace_back("value", JsonValue::makeNumber(pin.intValue));
-            else if (pin.type == PinType::Vec2)
-                valuePairs.emplace_back("value", JsonValue::makeArray({
-                    JsonValue::makeNumber(pin.vec2Value.x),
-                    JsonValue::makeNumber(pin.vec2Value.y)}));
-            else if (pin.type == PinType::Vec3)
-                valuePairs.emplace_back("value", JsonValue::makeArray({
-                    JsonValue::makeNumber(pin.vec3Value.x),
-                    JsonValue::makeNumber(pin.vec3Value.y),
-                    JsonValue::makeNumber(pin.vec3Value.z)}));
-            else if (pin.type == PinType::Vec4)
-                valuePairs.emplace_back("value", JsonValue::makeArray({
-                    JsonValue::makeNumber(pin.vec4Value.x),
-                    JsonValue::makeNumber(pin.vec4Value.y),
-                    JsonValue::makeNumber(pin.vec4Value.z),
-                    JsonValue::makeNumber(pin.vec4Value.w)}));
-            else if (pin.type == PinType::Bool)
-                valuePairs.emplace_back("value", JsonValue::makeBool(pin.boolValue));
-            else if (pin.type == PinType::String)
-                valuePairs.emplace_back("value", JsonValue::makeString(pin.stringValue));
-            inArr.push_back(JsonValue::makeObject(std::move(valuePairs)));
-        }
-        std::vector<JsonValue> outArr;
-        for (const auto& pin : node->outputs) {
-            outArr.push_back(JsonValue::makeObject({
-                {"name", JsonValue::makeString(pin.name)},
-                {"type", JsonValue::makeString(pinTypeName(pin.type))},
-            }));
-        }
-        std::vector<std::pair<std::string, JsonValue>> nodePairs = {
-            {"type", JsonValue::makeString(node->type)},
-            {"label", JsonValue::makeString(node->label)},
-            {"inputs", JsonValue::makeArray(std::move(inArr))},
-            {"outputs", JsonValue::makeArray(std::move(outArr))},
-        };
-        if (node->params.type() != JsonValue::Type::Null)
-            nodePairs.emplace_back("params", node->params);
-        nodeArr.push_back(JsonValue::makeObject(std::move(nodePairs)));
+namespace flow_json_detail {
+inline JsonValue num(double v) { return JsonValue::makeNumber(v); }
+inline JsonValue vec2(Vec2 v) { return JsonValue::makeArray({num(v.x), num(v.y)}); }
+inline bool readVec2(const JsonValue* j, Vec2& out) {
+    if (!j || j->type() != JsonValue::Type::Array || j->asArray().size() != 2) return false;
+    out.x = static_cast<float>(j->asArray()[0].asNumber());
+    out.y = static_cast<float>(j->asArray()[1].asNumber());
+    return true;
+}
+// Pin value (for the pin's effective type), or Null when it has none.
+inline JsonValue pinValue(const FlowPin& pin) {
+    switch (pin.effectiveType()) {
+    case PinType::Float:  return num(pin.floatValue);
+    case PinType::Int:    return num(pin.intValue);
+    case PinType::Vec2:   return vec2(pin.vec2Value);
+    case PinType::Vec3:   return JsonValue::makeArray({num(pin.vec3Value.x), num(pin.vec3Value.y), num(pin.vec3Value.z)});
+    case PinType::Vec4:
+        return JsonValue::makeArray({num(pin.vec4Value.x), num(pin.vec4Value.y), num(pin.vec4Value.z), num(pin.vec4Value.w)});
+    case PinType::Bool:   return JsonValue::makeBool(pin.boolValue);
+    case PinType::String: return JsonValue::makeString(pin.stringValue);
+    default:              return JsonValue();
     }
+}
+inline void readPinValue(const JsonValue& v, FlowPin& p) {
+    const auto arr = [&](std::size_t n) {
+        return v.type() == JsonValue::Type::Array && v.asArray().size() == n;
+    };
+    const auto at = [&](std::size_t i) { return static_cast<float>(v.asArray()[i].asNumber()); };
+    switch (p.effectiveType()) {
+    case PinType::Float:  p.floatValue = static_cast<float>(v.asNumber()); break;
+    case PinType::Int:    p.intValue = static_cast<int>(v.asNumber()); break;
+    case PinType::Vec2:   if (arr(2)) p.vec2Value = Vec2{at(0), at(1)}; break;
+    case PinType::Vec3:   if (arr(3)) p.vec3Value = Vec3(at(0), at(1), at(2)); break;
+    case PinType::Vec4:   if (arr(4)) p.vec4Value = Vec4{at(0), at(1), at(2), at(3)}; break;
+    case PinType::Bool:   p.boolValue = v.asBool(); break;
+    case PinType::String: p.stringValue = v.asString(); break;
+    default: break;
+    }
+}
+inline JsonValue pinToJson(const FlowPin& pin, bool withValue) {
+    std::vector<std::pair<std::string, JsonValue>> kv;
+    kv.emplace_back("name", JsonValue::makeString(pin.name));
+    kv.emplace_back("type", JsonValue::makeString(pinTypeName(pin.type)));
+    if (withValue) {
+        if (pin.type == PinType::Any && pin.valueType != PinType::None)
+            kv.emplace_back("valueType", JsonValue::makeString(pinTypeName(pin.valueType)));
+        JsonValue v = pinValue(pin);
+        if (v.type() != JsonValue::Type::Null) kv.emplace_back("value", std::move(v));
+    }
+    return JsonValue::makeObject(std::move(kv));
+}
+inline FlowPin pinFromJson(const JsonValue& pj) {
+    FlowPin p;
+    if (auto* n = pj.find("name")) p.name = n->asString();
+    if (auto* t = pj.find("type")) p.type = pinTypeFromName(t->asString());
+    if (auto* vt = pj.find("valueType")) p.valueType = pinTypeFromName(vt->asString());
+    if (auto* v = pj.find("value")) readPinValue(*v, p);
+    return p;
+}
+inline const char* modeName(FlowNode::Mode m) {
+    return m == FlowNode::Mode::Disabled ? "disabled" : m == FlowNode::Mode::Bypass ? "bypass" : "always";
+}
+inline const char* breakpointName(FlowNode::Breakpoint b) {
+    return b == FlowNode::Breakpoint::Enabled ? "enabled" : b == FlowNode::Breakpoint::Disabled ? "disabled" : "none";
+}
+} // namespace flow_json_detail
 
-    // Build wires array
+inline JsonValue FlowGraph::nodeToJson(const FlowNode& node) {
+    using namespace flow_json_detail;
+    std::vector<JsonValue> inArr, outArr;
+    for (const auto& pin : node.inputs) inArr.push_back(pinToJson(pin, true));
+    for (const auto& pin : node.outputs) outArr.push_back(pinToJson(pin, false));
+    std::vector<std::pair<std::string, JsonValue>> kv = {
+        {"id", num(node.id)},
+        {"type", JsonValue::makeString(node.type)},
+        {"label", JsonValue::makeString(node.label)},
+        {"inputs", JsonValue::makeArray(std::move(inArr))},
+        {"outputs", JsonValue::makeArray(std::move(outArr))},
+    };
+    if (node.position.x != 0 || node.position.y != 0) kv.emplace_back("pos", vec2(node.position));
+    if (node.size.x != 0 || node.size.y != 0) kv.emplace_back("size", vec2(node.size));
+    if (node.mode != FlowNode::Mode::Always) kv.emplace_back("mode", JsonValue::makeString(modeName(node.mode)));
+    if (node.breakpoint != FlowNode::Breakpoint::None)
+        kv.emplace_back("breakpoint", JsonValue::makeString(breakpointName(node.breakpoint)));
+    if (node.params.type() != JsonValue::Type::Null) kv.emplace_back("params", node.params);
+    return JsonValue::makeObject(std::move(kv));
+}
+
+inline std::unique_ptr<FlowNode> FlowGraph::nodeFromJson(const JsonValue& nj) {
+    using namespace flow_json_detail;
+    if (nj.type() != JsonValue::Type::Object) return nullptr;
+    const JsonValue* type = nj.find("type");
+    if (!type) return nullptr;
+    std::string t = type->asString();
+    std::unique_ptr<FlowNode> node = createFlowNode(t);
+    if (!node) {
+        // Unknown type (missing plugin...): keep it as a no-op placeholder
+        // so its pins, wires and params survive a load/save round trip
+        // (Orchestrator marks such pins ORPHANED instead of dropping them).
+        auto fallback = std::make_unique<NullNode>();
+        fallback->type = t;
+        fallback->label = t;
+        node = std::move(fallback);
+    }
+    if (auto* l = nj.find("label")) node->label = l->asString();
+    auto restorePins = [](const JsonValue* arr, std::vector<FlowPin>& pins) {
+        if (!arr || arr->type() != JsonValue::Type::Array) return;
+        pins.clear();
+        for (const auto& pj : arr->asArray()) pins.push_back(pinFromJson(pj));
+    };
+    restorePins(nj.find("inputs"), node->inputs);
+    restorePins(nj.find("outputs"), node->outputs);
+    if (auto* p = nj.find("params")) node->params = *p;
+    if (auto* id = nj.find("id")) node->id = static_cast<int>(id->asNumber());
+    readVec2(nj.find("pos"), node->position);
+    readVec2(nj.find("size"), node->size);
+    if (auto* m = nj.find("mode")) {
+        std::string ms = m->asString();
+        node->mode = ms == "disabled" ? FlowNode::Mode::Disabled
+                   : ms == "bypass"   ? FlowNode::Mode::Bypass
+                                      : FlowNode::Mode::Always;
+    }
+    if (auto* b = nj.find("breakpoint")) {
+        std::string bs = b->asString();
+        node->breakpoint = bs == "enabled"  ? FlowNode::Breakpoint::Enabled
+                         : bs == "disabled" ? FlowNode::Breakpoint::Disabled
+                                            : FlowNode::Breakpoint::None;
+    }
+    return node;
+}
+
+inline std::string FlowGraph::serialize() const {
+    using namespace flow_json_detail;
+    std::vector<JsonValue> nodeArr;
+    for (const auto& node : nodes_) nodeArr.push_back(nodeToJson(*node));
     std::vector<JsonValue> wireArr;
     for (const auto& w : wires_) {
         wireArr.push_back(JsonValue::makeObject({
-            {"sourceNode", JsonValue::makeNumber(w.sourceNode)},
-            {"sourcePin", JsonValue::makeNumber(w.sourcePin)},
-            {"targetNode", JsonValue::makeNumber(w.targetNode)},
-            {"targetPin", JsonValue::makeNumber(w.targetPin)},
+            {"sourceNode", num(w.sourceNode)},
+            {"sourcePin", num(w.sourcePin)},
+            {"targetNode", num(w.targetNode)},
+            {"targetPin", num(w.targetPin)},
         }));
     }
-
-    JsonValue root = JsonValue::makeObject({
-        {"version", JsonValue::makeNumber(1)},
+    std::vector<std::pair<std::string, JsonValue>> rootKv = {
+        {"version", num(kSerializeVersion)},
         {"nodes", JsonValue::makeArray(std::move(nodeArr))},
         {"wires", JsonValue::makeArray(std::move(wireArr))},
-    });
-    return serializeJson(root);
+    };
+    if (!variables_.empty()) {
+        std::vector<JsonValue> varArr;
+        for (const auto& v : variables_) {
+            JsonValue pj = pinToJson(v.value, true);
+            std::vector<std::pair<std::string, JsonValue>> kv;
+            for (const auto& e : pj.asObject()) kv.push_back(e);
+            if (!v.description.empty()) kv.emplace_back("description", JsonValue::makeString(v.description));
+            varArr.push_back(JsonValue::makeObject(std::move(kv)));
+        }
+        rootKv.emplace_back("variables", JsonValue::makeArray(std::move(varArr)));
+    }
+    return serializeJson(JsonValue::makeObject(std::move(rootKv)));
 }
 
-inline bool FlowGraph::deserialize(const std::string& jsonText) {
-    JsonValue root;
-    if (!parseJson(jsonText, root)) return false;
-
+inline std::vector<int> FlowGraph::appendFromJson(const JsonValue& root, Vec2 offset, bool keepIds) {
+    std::vector<int> added;
     const JsonValue* nodes = root.find("nodes");
-    const JsonValue* wires = root.find("wires");
-    if (!nodes || !wires || nodes->type() != JsonValue::Type::Array) return false;
-
-    nodes_.clear();
-    wires_.clear();
-
+    if (!nodes || nodes->type() != JsonValue::Type::Array) return added;
+    // Document-local node index -> graph index (-1 = skipped).
+    std::vector<int> remap;
     for (const auto& nj : nodes->asArray()) {
-        if (nj.type() != JsonValue::Type::Object) continue;
-        const JsonValue* type = nj.find("type");
-        if (!type) continue;
-
-        std::unique_ptr<FlowNode> node;
-        std::string t = type->asString();
-        node = createFlowNode(t);
-        if (!node) {
-            auto fallback = std::make_unique<NullNode>();
-            fallback->type = t;
-            fallback->label = t;
-            node = std::move(fallback);
-        }
-
-        auto restorePins = [](const JsonValue* arr, std::vector<FlowPin>& pins) {
-            if (!arr || arr->type() != JsonValue::Type::Array) return;
-            pins.clear();
-            for (const auto& pj : arr->asArray()) {
-                FlowPin p;
-                if (auto* n = pj.find("name")) p.name = n->asString();
-                p.type = PinType::None;
-                if (auto* pt = pj.find("type")) {
-                    std::string ts = pt->asString();
-                    if (ts == "float") p.type = PinType::Float;
-                    else if (ts == "int") p.type = PinType::Int;
-                    else if (ts == "vec3") p.type = PinType::Vec3;
-                    else if (ts == "bool") p.type = PinType::Bool;
-                    else if (ts == "string") p.type = PinType::String;
-                    else if (ts == "vec2") p.type = PinType::Vec2;
-                    else if (ts == "vec4") p.type = PinType::Vec4;
-                    else if (ts == "exec") p.type = PinType::Exec;
-                }
-                // Restore the default value (if serialized).
-                if (auto* v = pj.find("value")) {
-                    if (p.type == PinType::Float)
-                        p.floatValue = static_cast<float>(v->asNumber());
-                    else if (p.type == PinType::Int)
-                        p.intValue = static_cast<int>(v->asNumber());
-                    else if (p.type == PinType::Vec2 &&
-                             v->asArray().size() == 2) {
-                        p.vec2Value.x = static_cast<float>(v->asArray()[0].asNumber());
-                        p.vec2Value.y = static_cast<float>(v->asArray()[1].asNumber());
-                    } else if (p.type == PinType::Vec3 &&
-                               v->asArray().size() == 3) {
-                        p.vec3Value.x = static_cast<float>(v->asArray()[0].asNumber());
-                        p.vec3Value.y = static_cast<float>(v->asArray()[1].asNumber());
-                        p.vec3Value.z = static_cast<float>(v->asArray()[2].asNumber());
-                    } else if (p.type == PinType::Vec4 &&
-                               v->asArray().size() == 4) {
-                        p.vec4Value.x = static_cast<float>(v->asArray()[0].asNumber());
-                        p.vec4Value.y = static_cast<float>(v->asArray()[1].asNumber());
-                        p.vec4Value.z = static_cast<float>(v->asArray()[2].asNumber());
-                        p.vec4Value.w = static_cast<float>(v->asArray()[3].asNumber());
-                    } else if (p.type == PinType::Bool)
-                        p.boolValue = v->asBool();
-                    else if (p.type == PinType::String)
-                        p.stringValue = v->asString();
-                }
-                pins.push_back(p);
-            }
-        };
-        restorePins(nj.find("inputs"), node->inputs);
-        restorePins(nj.find("outputs"), node->outputs);
-        if (auto* p = nj.find("params")) node->params = *p;
-        addNode(std::move(node));
+        auto node = nodeFromJson(nj);
+        if (!node) { remap.push_back(-1); continue; }
+        if (!keepIds) node->id = -1;  // fresh id (paste / duplicate)
+        node->position.x += offset.x;
+        node->position.y += offset.y;
+        int idx = addNode(std::move(node));
+        remap.push_back(idx);
+        added.push_back(idx);
     }
-
-    if (wires->type() == JsonValue::Type::Array) {
+    const JsonValue* wires = root.find("wires");
+    if (wires && wires->type() == JsonValue::Type::Array) {
         for (const auto& wj : wires->asArray()) {
-            // Previously: wj.find(...)->asNumber() with no null check (crash
-            // on a missing field) and no index/type validation (out-of-range
-            // indices later crashed topologicalSort). Now every wire goes
-            // through addWire()'s checks; invalid wires are dropped.
+            // Null-safe and validated: missing fields, out-of-range indices
+            // and incompatible pin types are dropped (addWire checks).
             if (wj.type() != JsonValue::Type::Object) continue;
             const JsonValue* sn = wj.find("sourceNode");
             const JsonValue* sp = wj.find("sourcePin");
             const JsonValue* tn = wj.find("targetNode");
             const JsonValue* tp = wj.find("targetPin");
             if (!sn || !sp || !tn || !tp) continue;
-            addWire(static_cast<int>(sn->asNumber()), static_cast<int>(sp->asNumber()),
-                    static_cast<int>(tn->asNumber()), static_cast<int>(tp->asNumber()));
+            int s = static_cast<int>(sn->asNumber()), t = static_cast<int>(tn->asNumber());
+            if (s < 0 || t < 0 || s >= static_cast<int>(remap.size()) || t >= static_cast<int>(remap.size()))
+                continue;
+            if (remap[s] < 0 || remap[t] < 0) continue;
+            addWire(remap[s], static_cast<int>(sp->asNumber()), remap[t], static_cast<int>(tp->asNumber()));
+        }
+    }
+    return added;
+}
+
+inline bool FlowGraph::deserialize(const std::string& jsonText) {
+    JsonValue root;
+    if (!parseJson(jsonText, root)) return false;
+    const JsonValue* nodes = root.find("nodes");
+    const JsonValue* wires = root.find("wires");
+    if (!nodes || !wires || nodes->type() != JsonValue::Type::Array) return false;
+    // Refuse files from a newer format instead of silently misreading them.
+    if (const JsonValue* ver = root.find("version")) {
+        if (ver->type() == JsonValue::Type::Number && ver->asNumber() > kSerializeVersion) return false;
+    }
+    nodes_.clear();
+    wires_.clear();
+    variables_.clear();
+    nextId_ = 1;
+    ++revision_;
+    appendFromJson(root, Vec2{0, 0}, /*keepIds=*/true);
+    if (const JsonValue* vars = root.find("variables")) {
+        if (vars->type() == JsonValue::Type::Array) {
+            for (const auto& vj : vars->asArray()) {
+                if (vj.type() != JsonValue::Type::Object) continue;
+                FlowPin p = flow_json_detail::pinFromJson(vj);
+                if (p.name.empty()) continue;
+                std::string desc;
+                if (auto* d = vj.find("description")) desc = d->asString();
+                declareVariable(p.name, p, desc);
+            }
         }
     }
     return true;
+}
+
+inline std::string FlowGraph::exportNodes(const std::vector<int>& indices) const {
+    using namespace flow_json_detail;
+    std::vector<int> sel;
+    for (int i : indices)
+        if (node(i) && std::find(sel.begin(), sel.end(), i) == sel.end()) sel.push_back(i);
+    auto local = [&](int graphIdx) {
+        auto it = std::find(sel.begin(), sel.end(), graphIdx);
+        return it == sel.end() ? -1 : static_cast<int>(it - sel.begin());
+    };
+    std::vector<JsonValue> nodeArr, wireArr;
+    for (int i : sel) nodeArr.push_back(nodeToJson(*nodes_[i]));
+    for (const auto& w : wires_) {
+        int s = local(w.sourceNode), t = local(w.targetNode);
+        if (s < 0 || t < 0) continue;  // only wires inside the selection
+        wireArr.push_back(JsonValue::makeObject({
+            {"sourceNode", num(s)}, {"sourcePin", num(w.sourcePin)},
+            {"targetNode", num(t)}, {"targetPin", num(w.targetPin)},
+        }));
+    }
+    return serializeJson(JsonValue::makeObject({
+        {"version", num(kSerializeVersion)},
+        {"nodes", JsonValue::makeArray(std::move(nodeArr))},
+        {"wires", JsonValue::makeArray(std::move(wireArr))},
+    }));
+}
+
+inline std::vector<int> FlowGraph::importNodes(const std::string& jsonText, Vec2 offset) {
+    JsonValue root;
+    if (!parseJson(jsonText, root)) return {};
+    if (const JsonValue* ver = root.find("version"))
+        if (ver->type() == JsonValue::Type::Number && ver->asNumber() > kSerializeVersion) return {};
+    return appendFromJson(root, offset, /*keepIds=*/false);
 }
 
 // ============================================================================
@@ -1786,9 +2706,13 @@ inline bool FlowExecutor::pullInputs(FlowGraph& graph, FlowContext& ctx, int idx
                 return fail(w.sourceNode, "data cycle through node " + std::to_string(w.sourceNode) +
                                               " (" + src->label + ")");
             inProgress[w.sourceNode] = 1;
-            if (!pullInputs(graph, ctx, w.sourceNode, pass, incoming, passStamp, inProgress))
-                return false;
-            src->execute(ctx);
+            if (src->mode != FlowNode::Mode::Disabled) {  // muted: keep last outputs
+                if (!pullInputs(graph, ctx, w.sourceNode, pass, incoming, passStamp, inProgress))
+                    return false;
+                if (src->mode == FlowNode::Mode::Bypass) applyBypass(*src);
+                else src->execute(ctx);
+                if (static_cast<int>(execCounts_.size()) > w.sourceNode) ++execCounts_[w.sourceNode];
+            }
             inProgress[w.sourceNode] = 0;
             passStamp[w.sourceNode] = pass;
             if (!ctx.error.empty()) return fail(w.sourceNode, ctx.error);
@@ -1798,128 +2722,281 @@ inline bool FlowExecutor::pullInputs(FlowGraph& graph, FlowContext& ctx, int idx
     return true;
 }
 
-inline bool FlowExecutor::runFrom(FlowGraph& graph, FlowContext& ctx, int entryNode) {
+// Installs the EmitEvent hook and clears error state for a top-level call.
+inline void FlowExecutor::beginTopLevel(FlowGraph& graph, FlowContext& ctx) {
+    if (eventDepth_ > 0) return;
     lastError_.clear();
     lastErrorNode_ = -1;
     lastSteps_ = 0;
     ctx.error.clear();
-    const int count = graph.nodeCount();
-    if (!graph.node(entryNode)) return fail(entryNode, "invalid entry node");
+    ctx.emitEvent = [this, &graph, &ctx](const std::string& name, float payload) {
+        if (eventDepth_ >= maxEventDepth_) {
+            ctx.error = "custom event recursion deeper than " + std::to_string(maxEventDepth_) +
+                        " (event '" + name + "')";
+            return false;
+        }
+        ++eventDepth_;
+        const float savedPayload = ctx.eventPayload;
+        const int savedInput = ctx.execInput;
+        bool ok = fireEventInternal(graph, ctx, name, payload, nullptr);
+        ctx.eventPayload = savedPayload;
+        ctx.execInput = savedInput;
+        --eventDepth_;
+        if (!ok && ctx.error.empty()) ctx.error = "event '" + name + "' failed: " + lastError_;
+        return ok;
+    };
+}
 
-    // Incoming wires per node, and exec successor per (node, exec output).
-    std::vector<std::vector<int>> incoming(count);
-    std::vector<std::vector<int>> execNext(count);
+inline bool FlowExecutor::runFrom(FlowGraph& graph, FlowContext& ctx, int entryNode) {
+    if (eventDepth_ == 0 && paused_) return fail(entryNode, "executor is paused at a breakpoint (resume() or cancelPending())");
+    beginTopLevel(graph, ctx);
+    if (!graph.node(entryNode)) return fail(entryNode, "invalid entry node");
+    RunState st;
+    st.stack = {entryNode};
+    st.pushed = {0};
+    st.node = entryNode;
+    st.payload = ctx.eventPayload;
+    return runLoop(graph, ctx, st, false);
+}
+
+inline bool FlowExecutor::runLoop(FlowGraph& graph, FlowContext& ctx, RunState& st, bool skipBreakOnce) {
+    const int count = graph.nodeCount();
+    if (static_cast<int>(execCounts_.size()) < count) execCounts_.resize(static_cast<std::size_t>(count), 0);
+
+    // Incoming wires per node; per (node, exec output ordinal) the target
+    // node and the target's exec-INPUT ordinal (for ctx.execInput).
+    std::vector<std::vector<int>> incoming(static_cast<std::size_t>(count));
+    std::vector<std::vector<std::pair<int, int>>> execNext(static_cast<std::size_t>(count));
     for (int i = 0; i < count; ++i)
-        execNext[i].assign(static_cast<std::size_t>(graph.node(i)->execOutputCount()), -1);
+        execNext[i].assign(static_cast<std::size_t>(graph.node(i)->execOutputCount()), {-1, -1});
     const auto& wires = graph.wires();
     for (int wi = 0; wi < static_cast<int>(wires.size()); ++wi) {
         const FlowWire& w = wires[wi];
-        if (w.sourceNode < 0 || w.sourceNode >= count || w.targetNode < 0 || w.targetNode >= count)
-            continue;
+        if (w.sourceNode < 0 || w.sourceNode >= count || w.targetNode < 0 || w.targetNode >= count) continue;
         incoming[w.targetNode].push_back(wi);
         FlowNode* src = graph.node(w.sourceNode);
-        if (w.sourcePin >= 0 && w.sourcePin < static_cast<int>(src->outputs.size()) &&
-            src->outputs[w.sourcePin].type == PinType::Exec) {
-            int k = 0;  // exec-output ordinal of this pin
-            for (int p = 0; p < w.sourcePin; ++p)
-                if (src->outputs[p].type == PinType::Exec) ++k;
-            if (execNext[w.sourceNode][k] < 0) execNext[w.sourceNode][k] = w.targetNode;
-        }
+        FlowNode* tgt = graph.node(w.targetNode);
+        if (w.sourcePin < 0 || w.sourcePin >= static_cast<int>(src->outputs.size()) ||
+            src->outputs[w.sourcePin].type != PinType::Exec)
+            continue;
+        int k = 0;
+        for (int p = 0; p < w.sourcePin; ++p) if (src->outputs[p].type == PinType::Exec) ++k;
+        int in = 0;
+        for (int p = 0; p < w.targetPin && p < static_cast<int>(tgt->inputs.size()); ++p)
+            if (tgt->inputs[p].type == PinType::Exec) ++in;
+        if (execNext[w.sourceNode][k].first < 0) execNext[w.sourceNode][k] = {w.targetNode, in};
     }
 
-    std::vector<int> passStamp(count, -1);
-    std::vector<char> inProgress(count, 0);
-    std::vector<char> sequenceBit(count, 0);  // node is mid-sequence (pushed)
-    std::vector<int> flowStack{entryNode};
-    std::vector<char> pushed{0};
-    int pos = 0;
-    int node = entryNode;
+    std::vector<int> passStamp(static_cast<std::size_t>(count), -1);
+    std::vector<char> inProgress(static_cast<std::size_t>(count), 0);
     int pass = 0;
+    bool skipBreak = skipBreakOnce;
+    ctx.eventPayload = st.payload;
+
+    // A node is "mid-sequence" when a stack entry for it has its push bit.
+    auto inSequence = [&](int n) {
+        for (int i = st.pos; i >= 0; --i)
+            if (st.stack[i] == n && st.pushed[i]) return i;
+        return -1;
+    };
 
     while (true) {
-        if (++lastSteps_ > maxSteps_)
-            return fail(node, "step limit (" + std::to_string(maxSteps_) +
-                                  ") exceeded - possible infinite loop");
-        ++pass;
-        FlowNode* n = graph.node(node);
-        if (!pullInputs(graph, ctx, node, pass, incoming, passStamp, inProgress)) return false;
+        FlowNode* n = graph.node(st.node);
+        if (!n) return fail(st.node, "flow reached an invalid node index");
 
-        const auto mode = pushed[pos] ? FlowNode::kContinueSequence : FlowNode::kBeginSequence;
-        const int ret = n->step(ctx, mode);
-        passStamp[node] = pass;
-        if (!ctx.error.empty()) return fail(node, ctx.error);
-        if (ret & FlowNode::kStepExit) break;
-
-        const int output = ret & FlowNode::kStepMask;
-        const bool push = (ret & FlowNode::kStepPushStack) != 0;
-        int next = -1;
-        if (output != FlowNode::kNoOutput && n->execOutputCount() > 0) {
-            if (output >= n->execOutputCount())
-                return fail(node, "node returned invalid exec output " + std::to_string(output));
-            next = execNext[node][output];
+        // ---- breakpoint / single-step pause (before executing) ----
+        if (!skipBreak && eventDepth_ == 0 &&
+            (pauseNext_ || (breakpointsEnabled_ && n->breakpoint == FlowNode::Breakpoint::Enabled))) {
+            pauseNext_ = false;
+            paused_ = true;
+            st.revision = graph.revision();
+            pausedState_ = st;
+            return true;
         }
+        skipBreak = false;
 
-        pushed[pos] = push ? 1 : 0;
-        sequenceBit[node] = push ? 1 : 0;
+        if (++lastSteps_ > maxSteps_)
+            return fail(st.node, "step limit (" + std::to_string(maxSteps_) + ") exceeded - possible infinite loop");
+        ++pass;
+
+        int ret;
+        if (n->mode == FlowNode::Mode::Disabled) {
+            ret = FlowNode::kNoOutput;  // muted: this branch ends here
+        } else {
+            if (!pullInputs(graph, ctx, st.node, pass, incoming, passStamp, inProgress)) return false;
+            if (n->mode == FlowNode::Mode::Bypass) {
+                applyBypass(*n);
+                ret = 0;
+            } else {
+                ctx.execInput = st.execInput;
+                ctx.yieldSeconds = 0.0f;
+                ret = n->step(ctx, st.mode);
+            }
+        }
+        ++execCounts_[st.node];
+        if (trace_) trace_(st.node);
+        passStamp[st.node] = pass;
+        if (!ctx.error.empty()) return fail(st.node, ctx.error);
+        if (ret & FlowNode::kStepExit) return true;
+
+        int next = -1, nextInput = -1;
+        bool push = false;
+        if (ret & FlowNode::kStepYield) {
+            // Latent: resume this node later on a fresh stack; this branch
+            // ends now (Blueprint semantics).
+            RunState c;
+            c.stack = {st.node};
+            c.pushed = {0};
+            c.node = st.node;
+            c.mode = FlowNode::kResumeYield;
+            c.remaining = ctx.yieldSeconds > 0.0f ? ctx.yieldSeconds : 0.0f;
+            c.payload = ctx.eventPayload;
+            c.revision = graph.revision();
+            latent_.push_back(std::move(c));
+            ctx.yieldSeconds = 0.0f;
+        } else {
+            const int output = ret & FlowNode::kStepMask;
+            push = (ret & FlowNode::kStepPushStack) != 0;
+            if (output != FlowNode::kNoOutput && n->execOutputCount() > 0) {
+                if (output >= n->execOutputCount())
+                    return fail(st.node, "node returned invalid exec output " + std::to_string(output));
+                next = execNext[st.node][output].first;
+                nextInput = execNext[st.node][output].second;
+            }
+        }
+        st.pushed[st.pos] = push ? 1 : 0;
 
         if (ret & FlowNode::kStepGoBack) {
-            if (pos > 0) { --pos; node = flowStack[pos]; continue; }
-            break;
+            if (st.pos == 0) return true;
+            --st.pos;
+            st.stack.resize(static_cast<std::size_t>(st.pos) + 1);
+            st.pushed.resize(static_cast<std::size_t>(st.pos) + 1);
+            st.node = st.stack[st.pos];
+            st.mode = st.pushed[st.pos] ? FlowNode::kContinueSequence : FlowNode::kBeginSequence;
+            st.execInput = -1;
+            continue;
         }
         if (next >= 0) {
-            if (sequenceBit[next]) {
-                // Re-entering a node that is mid-sequence (e.g. a loop body
-                // wired back to the loop): roll the stack back to it and
-                // restart its sequence (VisualScript does the same, since a
-                // node has a single working memory).
-                bool found = false;
-                for (int i = pos; i >= 0; --i) {
-                    if (flowStack[i] == next) { pos = i; found = true; break; }
-                }
-                if (!found) return fail(next, "sequence bit set but node not on flow stack");
-                pushed[pos] = 0;
-                sequenceBit[next] = 0;
-                flowStack.resize(static_cast<std::size_t>(pos) + 1);
-                pushed.resize(static_cast<std::size_t>(pos) + 1);
-                node = next;
+            int at = inSequence(next);
+            if (at >= 0) {
+                // Re-entering a node that is mid-sequence (loop body wired
+                // back into the loop, e.g. ForLoop "break"): roll the stack
+                // back to it and restart it (VisualScript does the same).
+                st.pos = at;
+                st.pushed[st.pos] = 0;
             } else {
-                if (pos + 1 >= maxFlowStack_)
-                    return fail(node, "flow stack overflow (size " + std::to_string(maxFlowStack_) +
-                                          ") - check for an exec cycle");
-                ++pos;
-                flowStack.resize(static_cast<std::size_t>(pos) + 1);
-                pushed.resize(static_cast<std::size_t>(pos) + 1);
-                flowStack[pos] = next;
-                pushed[pos] = 0;
-                node = next;
+                if (st.pos + 1 >= maxFlowStack_)
+                    return fail(st.node, "flow stack overflow (size " + std::to_string(maxFlowStack_) +
+                                             ") - check for an exec cycle");
+                ++st.pos;
             }
+            st.stack.resize(static_cast<std::size_t>(st.pos) + 1);
+            st.pushed.resize(static_cast<std::size_t>(st.pos) + 1);
+            st.stack[st.pos] = next;
+            st.pushed[st.pos] = 0;
+            st.node = next;
+            st.mode = FlowNode::kBeginSequence;
+            st.execInput = nextInput;
         } else {
             // Branch finished: resume the nearest pushed node (loop/sequence).
-            bool found = false;
-            for (int i = pos; i >= 0; --i) {
-                if (pushed[i]) { pos = i; node = flowStack[i]; found = true; break; }
-            }
-            if (!found) break;  // event complete
-            flowStack.resize(static_cast<std::size_t>(pos) + 1);
-            pushed.resize(static_cast<std::size_t>(pos) + 1);
+            int found = -1;
+            for (int i = st.pos; i >= 0; --i)
+                if (st.pushed[i]) { found = i; break; }
+            if (found < 0) return true;  // chain complete
+            st.pos = found;
+            st.stack.resize(static_cast<std::size_t>(st.pos) + 1);
+            st.pushed.resize(static_cast<std::size_t>(st.pos) + 1);
+            st.node = st.stack[st.pos];
+            st.mode = FlowNode::kContinueSequence;
+            st.execInput = -1;
         }
     }
-    return true;
+}
+
+inline bool FlowExecutor::fireEventInternal(FlowGraph& graph, FlowContext& ctx, const std::string& name,
+                                            float payload, int* fired) {
+    int runs = 0;
+    bool ok = true;
+    // Collect first: a handler may add nodes (indices stay valid, ids too).
+    std::vector<int> handlers;
+    for (int i = 0; i < graph.nodeCount(); ++i) {
+        FlowNode* n = graph.node(i);
+        if (!n || n->type != "Event" || n->mode == FlowNode::Mode::Disabled) continue;
+        const FlowPin* nm = n->getInput("name");
+        if (nm && nm->stringValue == name) handlers.push_back(i);
+    }
+    for (int i : handlers) {
+        ++runs;
+        ctx.eventPayload = payload;
+        RunState st;
+        st.stack = {i};
+        st.pushed = {0};
+        st.node = i;
+        st.payload = payload;
+        if (!runLoop(graph, ctx, st, false)) { ok = false; break; }
+        if (paused_) break;  // a breakpoint stopped this event
+    }
+    if (fired) *fired = runs;
+    return ok;
 }
 
 inline bool FlowExecutor::fireEvent(FlowGraph& graph, FlowContext& ctx, const std::string& name,
                                     int* fired) {
-    int runs = 0;
+    if (paused_) { if (fired) *fired = 0; return fail(-1, "executor is paused at a breakpoint"); }
+    beginTopLevel(graph, ctx);
+    return fireEventInternal(graph, ctx, name, ctx.eventPayload, fired);
+}
+
+inline bool FlowExecutor::tick(FlowGraph& graph, FlowContext& ctx, float dt) {
+    if (latent_.empty()) return true;
+    beginTopLevel(graph, ctx);
+    std::vector<RunState> pending;
+    pending.swap(latent_);
     bool ok = true;
-    for (int i = 0; i < graph.nodeCount(); ++i) {
-        FlowNode* n = graph.node(i);
-        if (!n || n->type != "Event") continue;
-        const FlowPin* nm = n->getInput("name");
-        if (!nm || nm->stringValue != name) continue;
-        ++runs;
-        if (!runFrom(graph, ctx, i)) { ok = false; break; }
+    for (auto& c : pending) {
+        if (!ok || paused_) { latent_.push_back(std::move(c)); continue; }
+        if (c.revision != graph.revision()) {
+            ok = fail(c.node, "graph changed while a latent action was pending; action cancelled");
+            continue;
+        }
+        c.remaining -= dt;
+        if (c.remaining > 0.0f) { latent_.push_back(std::move(c)); continue; }
+        if (!runLoop(graph, ctx, c, true)) ok = false;
     }
-    if (fired) *fired = runs;
+    return ok;
+}
+
+inline std::vector<int> FlowExecutor::pausedFlowStack() const {
+    if (!paused_) return {};
+    return std::vector<int>(pausedState_.stack.begin(),
+                            pausedState_.stack.begin() + pausedState_.pos + 1);
+}
+
+inline std::vector<std::pair<std::string, std::string>>
+FlowExecutor::pausedPinValues(const FlowGraph& graph) const {
+    std::vector<std::pair<std::string, std::string>> r;
+    const FlowNode* n = paused_ ? graph.node(pausedState_.node) : nullptr;
+    if (!n) return r;
+    for (const auto& p : n->inputs)
+        if (p.type != PinType::Exec) r.emplace_back(p.name, flowPinToString(p));
+    return r;
+}
+
+inline bool FlowExecutor::resume(FlowGraph& graph, FlowContext& ctx) {
+    if (!paused_) return true;
+    paused_ = false;
+    beginTopLevel(graph, ctx);
+    if (pausedState_.revision != graph.revision())
+        return fail(pausedState_.node, "graph changed while paused; run cancelled");
+    RunState st = pausedState_;
+    return runLoop(graph, ctx, st, /*skipBreakOnce=*/true);
+}
+
+inline bool FlowExecutor::stepNext(FlowGraph& graph, FlowContext& ctx) {
+    if (!paused_) return true;
+    pauseNext_ = true;
+    bool ok = resume(graph, ctx);
+    pauseNext_ = false;
     return ok;
 }
 
