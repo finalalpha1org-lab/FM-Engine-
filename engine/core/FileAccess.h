@@ -1345,7 +1345,16 @@ inline std::vector<std::uint8_t> FileAccess::getFileAsBytes(const std::string& p
     Ref<FileAccess> f = open(pPath, READ, &e);
     if (rError) *rError = e;
     if (f.isNull()) return {};
-    return f->getBufferVector(f->getLength());
+    std::vector<std::uint8_t> out = f->getBufferVector(f->getLength());
+    // FM: pseudo-files (/proc, /sys, pipes) report length 0 or a stale size;
+    // keep reading until EOF so they are not silently truncated/empty.
+    std::vector<std::uint8_t> chunk(4096);
+    for (;;) {
+        std::int64_t got = f->readBuffer(chunk.data(), static_cast<std::int64_t>(chunk.size()));
+        if (got <= 0) break;
+        out.insert(out.end(), chunk.begin(), chunk.begin() + got);
+    }
+    return out;
 }
 
 inline std::string FileAccess::getFileAsString(const std::string& pPath, FileError* rError) {

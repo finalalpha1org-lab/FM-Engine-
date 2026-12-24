@@ -1596,6 +1596,18 @@ target_link_libraries(drivers_test PRIVATE Threads::Threads)
 target_compile_options(drivers_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g)
 target_link_options(drivers_test PRIVATE -fsanitize=address,undefined)
 
+# Godot drivers/unix + drivers/windows (part 2): Hashing, PlatformPath,
+# FileAccess(+Pipe/Pack/Memory), DirAccess, OS (processes, env, locale, time,
+# system info) and Thread. One header-only implementation per file, both
+# POSIX and Win32 paths.
+add_executable(drivers_os_test tests/drivers_os_test.cpp)
+target_link_libraries(drivers_os_test PRIVATE FMEngineCore Threads::Threads)
+if(WIN32)
+    target_link_libraries(drivers_os_test PRIVATE ws2_32 advapi32)
+endif()
+target_compile_options(drivers_os_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g)
+target_link_options(drivers_os_test PRIVATE -fsanitize=address,undefined)
+
 # FM Flow — the last three open Blueprint features (docs/FM_FLOW_GAP_MATRIX.md
 # rows 19-21): function graphs (FlowFunctions.h), split struct pins and node
 # reconstruction with orphaned pins.
