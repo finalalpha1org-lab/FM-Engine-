@@ -1558,3 +1558,9 @@ add_executable(fm_script_v2_test tests/fm_script_v2_test.cpp)
 target_link_libraries(fm_script_v2_test PRIVATE FMEngineCore)
 target_compile_options(fm_script_v2_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(fm_script_v2_test PRIVATE -fsanitize=address,undefined)
+
+# FM Flow execution pins — flow-stack executor ported from Godot VisualScript
+add_executable(flow_exec_test tests/flow_exec_test.cpp)
+target_link_libraries(flow_exec_test PRIVATE FMEngineCore)
+target_compile_options(flow_exec_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g)
+target_link_options(flow_exec_test PRIVATE -fsanitize=address,undefined)

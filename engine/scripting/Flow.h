@@ -31,6 +31,8 @@
 #include <shared/Json.h>
 #include <scripting/Native.h>
 
+#include <algorithm>   // std::remove_if (was relied on transitively)
+#include <cstdio>      // std::printf
 #include <functional>
 #include <map>
 #include <memory>
@@ -44,7 +46,11 @@ namespace fm {
 // ============================================================================
 // Pin types
 // ============================================================================
-enum class PinType { Float, Int, Vec2, Vec3, Vec4, Bool, String, None };
+// Exec = execution (sequence) pin, the white wire in Blueprints / the
+// "sequence port" in Godot VisualScript. Exec wires decide WHICH nodes run
+// and in what order; data wires carry values. Appended last so existing
+// enum values are unchanged.
+enum class PinType { Float, Int, Vec2, Vec3, Vec4, Bool, String, None, Exec };
 
 inline const char* pinTypeName(PinType t) {
     switch (t) {
@@ -56,6 +62,7 @@ inline const char* pinTypeName(PinType t) {
     case PinType::Bool:   return "bool";
     case PinType::String: return "string";
     case PinType::None:   return "none";
+    case PinType::Exec:   return "exec";
     }
     return "none";
 }
@@ -100,6 +107,51 @@ public:
     // The context provides access to the GameScene (for engine operations).
     virtual void execute(class FlowContext& ctx) = 0;
     virtual ~FlowNode() = default;
+
+    // ---- Execution-flow protocol (ported from Godot VisualScript's
+    // VisualScriptNodeInstance::step / StartMode / STEP_* flags) ----------
+    enum StartMode { kBeginSequence, kContinueSequence };
+    static constexpr int kStepShift = 1 << 24;
+    static constexpr int kStepMask = kStepShift - 1;
+    // Come back to this node (kContinueSequence) once the branch taken
+    // from the returned output finishes. Used by loops / sequence / branch.
+    static constexpr int kStepPushStack = kStepShift;
+    // Return to the previous node on the flow stack.
+    static constexpr int kStepGoBack = kStepShift << 1;
+    // Stop the whole event (like VisualScript's STEP_EXIT_FUNCTION_BIT).
+    static constexpr int kStepExit = kStepShift << 3;
+    // Output index meaning "fire nothing" (e.g. a closed DoOnce).
+    static constexpr int kNoOutput = kStepMask;
+
+    // Runs one step of an exec node and returns the index of the exec
+    // OUTPUT to follow (counting only Exec-typed outputs), optionally OR'ed
+    // with kStep* flags. Default: execute() and fire the first exec output.
+    // Pure (data-only) nodes never get step() called; they are evaluated
+    // lazily when an exec node needs their outputs.
+    virtual int step(class FlowContext& ctx, StartMode /*mode*/) {
+        execute(ctx);
+        return 0;
+    }
+    // Clears per-instance state (loop counters, DoOnce flags...).
+    virtual void resetState() {}
+
+    // A node with any exec pin takes part in execution flow.
+    bool isExecNode() const {
+        for (const auto& p : inputs) if (p.type == PinType::Exec) return true;
+        for (const auto& p : outputs) if (p.type == PinType::Exec) return true;
+        return false;
+    }
+    int execOutputCount() const {
+        int n = 0;
+        for (const auto& p : outputs) if (p.type == PinType::Exec) ++n;
+        return n;
+    }
+    // Raw output-pin index of the k-th exec output, or -1.
+    int execOutputPin(int k) const {
+        for (int i = 0; i < static_cast<int>(outputs.size()); ++i)
+            if (outputs[i].type == PinType::Exec && k-- == 0) return i;
+        return -1;
+    }
 
     // Convenience: get input pin by name.
     FlowPin* getInput(const std::string& name) {
@@ -150,9 +202,44 @@ public:
         FlowNode& tgt = *nodes_[targetNode];
         if (sourcePin < 0 || sourcePin >= static_cast<int>(src.outputs.size())) return;
         if (targetPin < 0 || targetPin >= static_cast<int>(tgt.inputs.size())) return;
-        // Type check: source output type must match target input type.
-        if (src.outputs[sourcePin].type != tgt.inputs[targetPin].type) return;
+        // A node cannot feed itself.
+        if (sourceNode == targetNode) return;
+        // Type check: types must match, except int <-> float, which is
+        // converted on the wire (Blueprints auto-inserts this conversion;
+        // VisualScript converts through Variant).
+        PinType st = src.outputs[sourcePin].type, tt = tgt.inputs[targetPin].type;
+        if (!pinTypesCompatible(st, tt)) return;
+        if (st == PinType::Exec) {
+            // An exec OUTPUT drives exactly one node (exec inputs may have
+            // many incoming wires). Rewiring replaces the old wire.
+            removeWiresIf([&](const FlowWire& w) {
+                return w.sourceNode == sourceNode && w.sourcePin == sourcePin;
+            });
+        } else {
+            // A data INPUT has exactly one source. Rewiring replaces it
+            // (previously a second wire was silently added and the value
+            // depended on wire order).
+            removeWiresIf([&](const FlowWire& w) {
+                return w.targetNode == targetNode && w.targetPin == targetPin;
+            });
+        }
         wires_.push_back({sourceNode, sourcePin, targetNode, targetPin});
+    }
+
+    static bool pinTypesCompatible(PinType a, PinType b) {
+        if (a == b) return true;
+        return (a == PinType::Int && b == PinType::Float) ||
+               (a == PinType::Float && b == PinType::Int);
+    }
+
+    // Removes one specific wire. Returns true if it existed.
+    bool removeWire(int sourceNode, int sourcePin, int targetNode, int targetPin) {
+        std::size_t before = wires_.size();
+        removeWiresIf([&](const FlowWire& w) {
+            return w.sourceNode == sourceNode && w.sourcePin == sourcePin &&
+                   w.targetNode == targetNode && w.targetPin == targetPin;
+        });
+        return wires_.size() != before;
     }
 
     // Remove a node and all wires touching it.
@@ -193,7 +280,27 @@ public:
 private:
     std::vector<std::unique_ptr<FlowNode>> nodes_;
     std::vector<FlowWire> wires_;
+
+    template <typename Pred>
+    void removeWiresIf(Pred pred) {
+        wires_.erase(std::remove_if(wires_.begin(), wires_.end(), pred), wires_.end());
+    }
 };
+
+// Copies a value across a wire, converting int <-> float when needed.
+inline void copyPinValue(const FlowPin& out, FlowPin& in) {
+    in.floatValue = out.floatValue;
+    in.intValue = out.intValue;
+    in.vec2Value = out.vec2Value;
+    in.vec3Value = out.vec3Value;
+    in.vec4Value = out.vec4Value;
+    in.boolValue = out.boolValue;
+    in.stringValue = out.stringValue;
+    if (out.type == PinType::Int && in.type == PinType::Float)
+        in.floatValue = static_cast<float>(out.intValue);
+    else if (out.type == PinType::Float && in.type == PinType::Int)
+        in.intValue = static_cast<int>(out.floatValue);
+}
 
 // ============================================================================
 // FlowContext — execution context (provides access to the GameScene)
@@ -233,6 +340,14 @@ public:
     // Material graph output: written by PBRMaterialOutputNode during
     // execution. Reset by the caller before each evaluation.
     PBRMaterial material;
+
+    // ---- Execution-flow runtime (FlowExecutor::runFrom / fireEvent) ----
+    float delta = 0.0f;                 // frame delta for "Event" nodes
+    std::vector<std::string> log;       // ExecPrint output
+    bool echoLog = true;                // also write ExecPrint to stdout
+    // A node may set this during step()/execute() to abort the event with
+    // an error (VisualScript's r_error_str).
+    std::string error;
 };
 
 // ============================================================================
@@ -247,10 +362,50 @@ public:
     // Detect cycles in the graph (without executing).
     bool hasCycle(const FlowGraph& graph);
 
-    // Reset stateful nodes (Sequence, DoOnce, FlipFlop, Loop, Delay).
+    // Reset stateful nodes (Sequence, DoOnce, FlipFlop, Loop, Delay, and
+    // every node's resetState()).
     void reset(FlowGraph& graph);
 
+    // ---- Execution flow (port of VisualScriptInstance::_call_internal) ----
+    // Runs the exec chain starting at `entryNode`, following exec wires with
+    // a flow stack (loops/sequence/branch come back via kStepPushStack).
+    // Data inputs are pulled on demand: pure nodes upstream are re-evaluated
+    // once per step (VisualScript's dependency pass), exec nodes upstream
+    // provide the outputs of their most recent step.
+    // Returns false on error (see lastError()/lastErrorNode()).
+    bool runFrom(FlowGraph& graph, FlowContext& ctx, int entryNode);
+
+    // Runs every "Event" node whose name matches (e.g. "Start", "Tick").
+    // Returns false if any run failed. `fired` (optional) = events run.
+    bool fireEvent(FlowGraph& graph, FlowContext& ctx, const std::string& name,
+                   int* fired = nullptr);
+
+    // Limits (VisualScript: flow stack size; plus a runaway-loop budget).
+    void setMaxFlowStack(int n) { maxFlowStack_ = n; }
+    void setMaxSteps(long n) { maxSteps_ = n; }
+
+    const std::string& lastError() const { return lastError_; }
+    int lastErrorNode() const { return lastErrorNode_; }
+    long lastStepCount() const { return lastSteps_; }
+
 private:
+    int maxFlowStack_ = 1024;
+    long maxSteps_ = 1000000;
+    std::string lastError_;
+    int lastErrorNode_ = -1;
+    long lastSteps_ = 0;
+
+    bool fail(int node, const std::string& msg) {
+        lastError_ = msg;
+        lastErrorNode_ = node;
+        return false;
+    }
+    // Evaluates node `idx`'s data inputs (recursively evaluating pure
+    // upstream nodes once per pass). Returns false on a data cycle.
+    bool pullInputs(FlowGraph& graph, FlowContext& ctx, int idx, int pass,
+                    const std::vector<std::vector<int>>& incoming,
+                    std::vector<int>& passStamp, std::vector<char>& inProgress);
+
     // Kahn's algorithm for topological sort. Returns ordered node indices,
     // or empty if a cycle exists.
     std::vector<int> topologicalSort(const FlowGraph& graph);
@@ -1042,6 +1197,220 @@ public:
     }
 };
 
+// ============================================================================
+// Execution-flow nodes (exec pins). Ported from Godot VisualScript
+// (godot-visual-script, MIT): visual_script_flow_control.cpp —
+// VisualScriptCondition, VisualScriptSequence, VisualScriptIterator,
+// VisualScriptWhile — plus Blueprint-style Event / DoOnce / FlipFlop /
+// Print / SetVariable nodes. Pin layout: exec input first, then data.
+// ============================================================================
+
+// Event: entry point of an exec chain. Fired by FlowExecutor::fireEvent
+// when its "name" input (unconnected default) matches, e.g. "Start"/"Tick".
+class EventNode : public FlowNode {
+public:
+    explicit EventNode(const std::string& eventName = "Start") {
+        type = "Event";
+        label = "Event";
+        inputs.push_back({"name", PinType::String});
+        inputs[0].stringValue = eventName;
+        outputs.push_back({"then", PinType::Exec});
+        outputs.push_back({"delta", PinType::Float});
+    }
+    const std::string& eventName() const { return inputs[0].stringValue; }
+    void execute(FlowContext& ctx) override { outputs[1].floatValue = ctx.delta; }
+};
+
+// Branch with exec pins — VisualScriptCondition::step: true/false are
+// pushed so "done" fires after the taken branch completes.
+class ExecBranchNode : public FlowNode {
+public:
+    ExecBranchNode() {
+        type = "ExecBranch";
+        label = "Branch";
+        inputs.push_back({"exec", PinType::Exec});
+        inputs.push_back({"condition", PinType::Bool});
+        outputs.push_back({"true", PinType::Exec});
+        outputs.push_back({"false", PinType::Exec});
+        outputs.push_back({"done", PinType::Exec});
+    }
+    void execute(FlowContext&) override {}
+    int step(FlowContext&, StartMode mode) override {
+        if (mode == kContinueSequence) return 2;
+        return (inputs[1].boolValue ? 0 : 1) | kStepPushStack;
+    }
+};
+
+// Sequence — VisualScriptSequence::step: fires then 0..N-1 in order, each
+// after the previous branch has fully finished.
+class ExecSequenceNode : public FlowNode {
+public:
+    explicit ExecSequenceNode(int steps = 3) {
+        type = "ExecSequence";
+        label = "Sequence";
+        inputs.push_back({"exec", PinType::Exec});
+        for (int i = 0; i < steps; ++i)
+            outputs.push_back({"then " + std::to_string(i), PinType::Exec});
+        outputs.push_back({"index", PinType::Int});
+    }
+    void execute(FlowContext&) override {}
+    int step(FlowContext&, StartMode mode) override {
+        const int steps = execOutputCount();
+        if (steps == 0) return kNoOutput;
+        if (mode == kBeginSequence) current_ = 0;
+        const int s = current_;
+        outputs.back().intValue = s;
+        if (s + 1 >= steps) return s;          // last one: no push
+        current_ = s + 1;
+        return s | kStepPushStack;
+    }
+    void resetState() override { current_ = 0; }
+private:
+    int current_ = 0;  // VisualScript working memory [0]
+};
+
+// For loop over [first, last] inclusive (Blueprint ForLoop) — iteration
+// protocol of VisualScriptIterator: body is pushed, completed is not.
+class ForLoopNode : public FlowNode {
+public:
+    ForLoopNode() {
+        type = "ForLoop";
+        label = "For Loop";
+        inputs.push_back({"exec", PinType::Exec});
+        inputs.push_back({"first", PinType::Int});
+        inputs.push_back({"last", PinType::Int});
+        outputs.push_back({"body", PinType::Exec});
+        outputs.push_back({"completed", PinType::Exec});
+        outputs.push_back({"index", PinType::Int});
+    }
+    void execute(FlowContext&) override {}
+    int step(FlowContext&, StartMode mode) override {
+        if (mode == kBeginSequence) current_ = inputs[1].intValue;
+        else ++current_;
+        if (current_ > inputs[2].intValue) return 1;  // completed
+        outputs[2].intValue = current_;
+        return 0 | kStepPushStack;                    // body, come back
+    }
+    void resetState() override { current_ = 0; }
+private:
+    int current_ = 0;
+};
+
+// While loop — VisualScriptWhile::step. The condition is re-pulled every
+// time the node is stepped, so it observes changes made by the body.
+class WhileLoopNode : public FlowNode {
+public:
+    WhileLoopNode() {
+        type = "WhileLoop";
+        label = "While Loop";
+        inputs.push_back({"exec", PinType::Exec});
+        inputs.push_back({"condition", PinType::Bool});
+        outputs.push_back({"body", PinType::Exec});
+        outputs.push_back({"completed", PinType::Exec});
+    }
+    void execute(FlowContext&) override {}
+    int step(FlowContext&, StartMode) override {
+        return inputs[1].boolValue ? (0 | kStepPushStack) : 1;
+    }
+};
+
+// DoOnce: fires "then" the first time only, until "reset" is true.
+class ExecDoOnceNode : public FlowNode {
+public:
+    ExecDoOnceNode() {
+        type = "ExecDoOnce";
+        label = "Do Once";
+        inputs.push_back({"exec", PinType::Exec});
+        inputs.push_back({"reset", PinType::Bool});
+        outputs.push_back({"then", PinType::Exec});
+    }
+    void execute(FlowContext&) override {}
+    int step(FlowContext&, StartMode) override {
+        if (inputs[1].boolValue) done_ = false;
+        if (done_) return kNoOutput;
+        done_ = true;
+        return 0;
+    }
+    void resetState() override { done_ = false; }
+private:
+    bool done_ = false;
+};
+
+// FlipFlop: alternates between A and B on each execution.
+class ExecFlipFlopNode : public FlowNode {
+public:
+    ExecFlipFlopNode() {
+        type = "ExecFlipFlop";
+        label = "Flip Flop";
+        inputs.push_back({"exec", PinType::Exec});
+        outputs.push_back({"A", PinType::Exec});
+        outputs.push_back({"B", PinType::Exec});
+        outputs.push_back({"isA", PinType::Bool});
+    }
+    void execute(FlowContext&) override {}
+    int step(FlowContext&, StartMode) override {
+        isA_ = !isA_;
+        outputs[2].boolValue = isA_;
+        return isA_ ? 0 : 1;
+    }
+    void resetState() override { isA_ = false; }
+private:
+    bool isA_ = false;
+};
+
+// Print with exec pins: appends to ctx.log (and stdout when ctx.echoLog).
+class ExecPrintNode : public FlowNode {
+public:
+    ExecPrintNode() {
+        type = "ExecPrint";
+        label = "Print";
+        inputs.push_back({"exec", PinType::Exec});
+        inputs.push_back({"message", PinType::String});
+        outputs.push_back({"then", PinType::Exec});
+    }
+    void execute(FlowContext& ctx) override {
+        ctx.log.push_back(inputs[1].stringValue);
+        if (ctx.echoLog) std::printf("[FM Flow] %s\n", inputs[1].stringValue.c_str());
+    }
+};
+
+// Set a float blackboard variable, in exec order.
+class ExecSetVariableNode : public FlowNode {
+public:
+    ExecSetVariableNode() {
+        type = "ExecSetVariable";
+        label = "Set Variable";
+        inputs.push_back({"exec", PinType::Exec});
+        inputs.push_back({"name", PinType::String});
+        inputs.push_back({"value", PinType::Float});
+        outputs.push_back({"then", PinType::Exec});
+        outputs.push_back({"value", PinType::Float});
+    }
+    void execute(FlowContext& ctx) override {
+        ctx.blackboard.setFloat(inputs[1].stringValue, inputs[2].floatValue);
+        outputs[1].floatValue = inputs[2].floatValue;
+    }
+};
+
+// Pure helper: int/float to string (for Print messages).
+class FormatNumberNode : public FlowNode {
+public:
+    FormatNumberNode() {
+        type = "FormatNumber";
+        label = "Format Number";
+        inputs.push_back({"prefix", PinType::String});
+        inputs.push_back({"value", PinType::Float});
+        outputs.push_back({"text", PinType::String});
+    }
+    void execute(FlowContext&) override {
+        float v = inputs[1].floatValue;
+        std::string num = (v == static_cast<float>(static_cast<long long>(v)))
+                              ? std::to_string(static_cast<long long>(v))
+                              : std::to_string(v);
+        outputs[0].stringValue = inputs[0].stringValue + num;
+    }
+};
+
 // Creates a node of the given type: built-in Flow nodes first, then the
 // registry. Returns nullptr for unknown types.
 inline std::unique_ptr<FlowNode> createFlowNode(const std::string& type) {
@@ -1087,6 +1456,16 @@ inline std::unique_ptr<FlowNode> createFlowNode(const std::string& type) {
     if (type == "ToString")         return std::make_unique<ToStringNode>();
     if (type == "ToIntBool")       return std::make_unique<ToIntBoolNode>();
     if (type == "ToFloatBool")     return std::make_unique<ToFloatBoolNode>();
+    if (type == "Event")            return std::make_unique<EventNode>();
+    if (type == "ExecBranch")       return std::make_unique<ExecBranchNode>();
+    if (type == "ExecSequence")     return std::make_unique<ExecSequenceNode>();
+    if (type == "ForLoop")          return std::make_unique<ForLoopNode>();
+    if (type == "WhileLoop")        return std::make_unique<WhileLoopNode>();
+    if (type == "ExecDoOnce")       return std::make_unique<ExecDoOnceNode>();
+    if (type == "ExecFlipFlop")     return std::make_unique<ExecFlipFlopNode>();
+    if (type == "ExecPrint")        return std::make_unique<ExecPrintNode>();
+    if (type == "ExecSetVariable")  return std::make_unique<ExecSetVariableNode>();
+    if (type == "FormatNumber")     return std::make_unique<FormatNumberNode>();
 
     auto it = flowNodeRegistry().find(type);
     if (it != flowNodeRegistry().end())
@@ -1143,6 +1522,7 @@ inline void FlowExecutor::reset(FlowGraph& graph) {
         if (n->type == "FlipFlop")   static_cast<FlipFlopNode*>(n)->reset();
         if (n->type == "Loop")       static_cast<LoopNode*>(n)->reset();
         if (n->type == "Delay")      static_cast<DelayNode*>(n)->reset();
+        n->resetState();
     }
 }
 
@@ -1193,14 +1573,8 @@ inline bool FlowExecutor::execute(FlowGraph& graph, FlowContext& ctx) {
                                    ? &src->outputs[w.sourcePin] : nullptr;
                 FlowPin* in = (w.targetPin < static_cast<int>(n->inputs.size()))
                                   ? &n->inputs[w.targetPin] : nullptr;
-                if (out && in && out->type == in->type) {
-                    in->floatValue = out->floatValue;
-                    in->intValue = out->intValue;
-                    in->vec2Value = out->vec2Value;
-                    in->vec3Value = out->vec3Value;
-                    in->vec4Value = out->vec4Value;
-                    in->boolValue = out->boolValue;
-                    in->stringValue = out->stringValue;
+                if (out && in && FlowGraph::pinTypesCompatible(out->type, in->type)) {
+                    copyPinValue(*out, *in);
                 }
             }
         }
@@ -1332,6 +1706,7 @@ inline bool FlowGraph::deserialize(const std::string& jsonText) {
                     else if (ts == "string") p.type = PinType::String;
                     else if (ts == "vec2") p.type = PinType::Vec2;
                     else if (ts == "vec4") p.type = PinType::Vec4;
+                    else if (ts == "exec") p.type = PinType::Exec;
                 }
                 // Restore the default value (if serialized).
                 if (auto* v = pj.find("value")) {
@@ -1370,15 +1745,182 @@ inline bool FlowGraph::deserialize(const std::string& jsonText) {
 
     if (wires->type() == JsonValue::Type::Array) {
         for (const auto& wj : wires->asArray()) {
-            FlowWire w;
-            w.sourceNode = static_cast<int>(wj.find("sourceNode")->asNumber());
-            w.sourcePin  = static_cast<int>(wj.find("sourcePin")->asNumber());
-            w.targetNode = static_cast<int>(wj.find("targetNode")->asNumber());
-            w.targetPin  = static_cast<int>(wj.find("targetPin")->asNumber());
-            wires_.push_back(w);
+            // Previously: wj.find(...)->asNumber() with no null check (crash
+            // on a missing field) and no index/type validation (out-of-range
+            // indices later crashed topologicalSort). Now every wire goes
+            // through addWire()'s checks; invalid wires are dropped.
+            if (wj.type() != JsonValue::Type::Object) continue;
+            const JsonValue* sn = wj.find("sourceNode");
+            const JsonValue* sp = wj.find("sourcePin");
+            const JsonValue* tn = wj.find("targetNode");
+            const JsonValue* tp = wj.find("targetPin");
+            if (!sn || !sp || !tn || !tp) continue;
+            addWire(static_cast<int>(sn->asNumber()), static_cast<int>(sp->asNumber()),
+                    static_cast<int>(tn->asNumber()), static_cast<int>(tp->asNumber()));
         }
     }
     return true;
+}
+
+// ============================================================================
+// Execution flow implementation — port of VisualScriptInstance::_call_internal
+// (flow stack with push bits, sequence bits, go-back) and _dependency_step
+// (lazy, once-per-pass evaluation of pure data nodes).
+// ============================================================================
+inline bool FlowExecutor::pullInputs(FlowGraph& graph, FlowContext& ctx, int idx, int pass,
+                                     const std::vector<std::vector<int>>& incoming,
+                                     std::vector<int>& passStamp,
+                                     std::vector<char>& inProgress) {
+    FlowNode* n = graph.node(idx);
+    const auto& wires = graph.wires();
+    for (int wi : incoming[idx]) {
+        const FlowWire& w = wires[wi];
+        FlowNode* src = graph.node(w.sourceNode);
+        if (!src || w.sourcePin < 0 || w.sourcePin >= static_cast<int>(src->outputs.size()) ||
+            w.targetPin < 0 || w.targetPin >= static_cast<int>(n->inputs.size()))
+            continue;
+        if (src->outputs[w.sourcePin].type == PinType::Exec) continue;  // control, not data
+        if (!src->isExecNode() && passStamp[w.sourceNode] != pass) {
+            // Pure node: evaluate (once per pass), after its own inputs.
+            if (inProgress[w.sourceNode])
+                return fail(w.sourceNode, "data cycle through node " + std::to_string(w.sourceNode) +
+                                              " (" + src->label + ")");
+            inProgress[w.sourceNode] = 1;
+            if (!pullInputs(graph, ctx, w.sourceNode, pass, incoming, passStamp, inProgress))
+                return false;
+            src->execute(ctx);
+            inProgress[w.sourceNode] = 0;
+            passStamp[w.sourceNode] = pass;
+            if (!ctx.error.empty()) return fail(w.sourceNode, ctx.error);
+        }
+        copyPinValue(src->outputs[w.sourcePin], n->inputs[w.targetPin]);
+    }
+    return true;
+}
+
+inline bool FlowExecutor::runFrom(FlowGraph& graph, FlowContext& ctx, int entryNode) {
+    lastError_.clear();
+    lastErrorNode_ = -1;
+    lastSteps_ = 0;
+    ctx.error.clear();
+    const int count = graph.nodeCount();
+    if (!graph.node(entryNode)) return fail(entryNode, "invalid entry node");
+
+    // Incoming wires per node, and exec successor per (node, exec output).
+    std::vector<std::vector<int>> incoming(count);
+    std::vector<std::vector<int>> execNext(count);
+    for (int i = 0; i < count; ++i)
+        execNext[i].assign(static_cast<std::size_t>(graph.node(i)->execOutputCount()), -1);
+    const auto& wires = graph.wires();
+    for (int wi = 0; wi < static_cast<int>(wires.size()); ++wi) {
+        const FlowWire& w = wires[wi];
+        if (w.sourceNode < 0 || w.sourceNode >= count || w.targetNode < 0 || w.targetNode >= count)
+            continue;
+        incoming[w.targetNode].push_back(wi);
+        FlowNode* src = graph.node(w.sourceNode);
+        if (w.sourcePin >= 0 && w.sourcePin < static_cast<int>(src->outputs.size()) &&
+            src->outputs[w.sourcePin].type == PinType::Exec) {
+            int k = 0;  // exec-output ordinal of this pin
+            for (int p = 0; p < w.sourcePin; ++p)
+                if (src->outputs[p].type == PinType::Exec) ++k;
+            if (execNext[w.sourceNode][k] < 0) execNext[w.sourceNode][k] = w.targetNode;
+        }
+    }
+
+    std::vector<int> passStamp(count, -1);
+    std::vector<char> inProgress(count, 0);
+    std::vector<char> sequenceBit(count, 0);  // node is mid-sequence (pushed)
+    std::vector<int> flowStack{entryNode};
+    std::vector<char> pushed{0};
+    int pos = 0;
+    int node = entryNode;
+    int pass = 0;
+
+    while (true) {
+        if (++lastSteps_ > maxSteps_)
+            return fail(node, "step limit (" + std::to_string(maxSteps_) +
+                                  ") exceeded - possible infinite loop");
+        ++pass;
+        FlowNode* n = graph.node(node);
+        if (!pullInputs(graph, ctx, node, pass, incoming, passStamp, inProgress)) return false;
+
+        const auto mode = pushed[pos] ? FlowNode::kContinueSequence : FlowNode::kBeginSequence;
+        const int ret = n->step(ctx, mode);
+        passStamp[node] = pass;
+        if (!ctx.error.empty()) return fail(node, ctx.error);
+        if (ret & FlowNode::kStepExit) break;
+
+        const int output = ret & FlowNode::kStepMask;
+        const bool push = (ret & FlowNode::kStepPushStack) != 0;
+        int next = -1;
+        if (output != FlowNode::kNoOutput && n->execOutputCount() > 0) {
+            if (output >= n->execOutputCount())
+                return fail(node, "node returned invalid exec output " + std::to_string(output));
+            next = execNext[node][output];
+        }
+
+        pushed[pos] = push ? 1 : 0;
+        sequenceBit[node] = push ? 1 : 0;
+
+        if (ret & FlowNode::kStepGoBack) {
+            if (pos > 0) { --pos; node = flowStack[pos]; continue; }
+            break;
+        }
+        if (next >= 0) {
+            if (sequenceBit[next]) {
+                // Re-entering a node that is mid-sequence (e.g. a loop body
+                // wired back to the loop): roll the stack back to it and
+                // restart its sequence (VisualScript does the same, since a
+                // node has a single working memory).
+                bool found = false;
+                for (int i = pos; i >= 0; --i) {
+                    if (flowStack[i] == next) { pos = i; found = true; break; }
+                }
+                if (!found) return fail(next, "sequence bit set but node not on flow stack");
+                pushed[pos] = 0;
+                sequenceBit[next] = 0;
+                flowStack.resize(static_cast<std::size_t>(pos) + 1);
+                pushed.resize(static_cast<std::size_t>(pos) + 1);
+                node = next;
+            } else {
+                if (pos + 1 >= maxFlowStack_)
+                    return fail(node, "flow stack overflow (size " + std::to_string(maxFlowStack_) +
+                                          ") - check for an exec cycle");
+                ++pos;
+                flowStack.resize(static_cast<std::size_t>(pos) + 1);
+                pushed.resize(static_cast<std::size_t>(pos) + 1);
+                flowStack[pos] = next;
+                pushed[pos] = 0;
+                node = next;
+            }
+        } else {
+            // Branch finished: resume the nearest pushed node (loop/sequence).
+            bool found = false;
+            for (int i = pos; i >= 0; --i) {
+                if (pushed[i]) { pos = i; node = flowStack[i]; found = true; break; }
+            }
+            if (!found) break;  // event complete
+            flowStack.resize(static_cast<std::size_t>(pos) + 1);
+            pushed.resize(static_cast<std::size_t>(pos) + 1);
+        }
+    }
+    return true;
+}
+
+inline bool FlowExecutor::fireEvent(FlowGraph& graph, FlowContext& ctx, const std::string& name,
+                                    int* fired) {
+    int runs = 0;
+    bool ok = true;
+    for (int i = 0; i < graph.nodeCount(); ++i) {
+        FlowNode* n = graph.node(i);
+        if (!n || n->type != "Event") continue;
+        const FlowPin* nm = n->getInput("name");
+        if (!nm || nm->stringValue != name) continue;
+        ++runs;
+        if (!runFrom(graph, ctx, i)) { ok = false; break; }
+    }
+    if (fired) *fired = runs;
+    return ok;
 }
 
 } // namespace fm

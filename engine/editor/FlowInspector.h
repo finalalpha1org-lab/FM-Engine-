@@ -291,8 +291,18 @@ private:
                 return "(" + std::to_string(pin.vec3Value.x) + ", " +
                        std::to_string(pin.vec3Value.y) + ", " +
                        std::to_string(pin.vec3Value.z) + ")";
+            case PinType::Vec2:
+                return "(" + std::to_string(pin.vec2Value.x) + ", " +
+                       std::to_string(pin.vec2Value.y) + ")";
+            case PinType::Vec4:
+                return "(" + std::to_string(pin.vec4Value.x) + ", " +
+                       std::to_string(pin.vec4Value.y) + ", " +
+                       std::to_string(pin.vec4Value.z) + ", " +
+                       std::to_string(pin.vec4Value.w) + ")";
             case PinType::None:
                 return "(none)";
+            case PinType::Exec:
+                return "(exec)";
         }
         return "(unknown)";
     }
