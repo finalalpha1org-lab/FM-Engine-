@@ -1531,3 +1531,12 @@ add_executable(godot_core6_test tests/godot_core6_test.cpp)
 target_link_libraries(godot_core6_test PRIVATE FMEngineCore)
 target_compile_options(godot_core6_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(godot_core6_test PRIVATE -fsanitize=address,undefined)
+
+# ============================================================================
+# Godot Core Ports — Batch 7 (1 core subsystem)
+# MethodInfo
+# ============================================================================
+add_executable(godot_core7_test tests/godot_core7_test.cpp)
+target_link_libraries(godot_core7_test PRIVATE FMEngineCore)
+target_compile_options(godot_core7_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(godot_core7_test PRIVATE -fsanitize=address,undefined)
