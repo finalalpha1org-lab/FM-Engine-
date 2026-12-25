@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="BreakVec3" inherits="FlowNode" api_type="flow" keywords="Break Vec3" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Splits a vec3 into its components.
+	</brief_description>
+	<description>
+		The inverse of [MakeVec3].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="in_value" type="vec3" setter="input" getter="" default="(0, 0, 0)">
+			The vector to split.
+		</member>
+		<member name="out_x" type="float" setter="" getter="output">
+			X component.
+		</member>
+		<member name="out_y" type="float" setter="" getter="output">
+			Y component.
+		</member>
+		<member name="out_z" type="float" setter="" getter="output">
+			Z component.
+		</member>
+	</members>
+</class>

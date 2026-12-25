@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="GetVariable" inherits="FlowNode" api_type="flow" keywords="Get Variable" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Reads a float from the blackboard.
+	</brief_description>
+	<description>
+		Outputs the variable [member in_name] ([code]0[/code] when unset).
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="in_name" type="string" setter="input" getter="">
+			Name of the blackboard variable (or array) to access.
+		</member>
+		<member name="out_value" type="float" setter="" getter="output">
+			The value that was read or written.
+		</member>
+	</members>
+</class>

@@ -51,7 +51,7 @@ inline void animateSkeleton(Skeleton& skeleton, const AnimationClip& clip,
         bone.localRotation = poses[i].rotation;
         bone.localScale = poses[i].scale;
     }
-    skeleton.computeWorldMatrices();
+    skeleton.computeWorldTransforms();
 }
 
 // Advances the animator by `dt` seconds and applies the resulting pose

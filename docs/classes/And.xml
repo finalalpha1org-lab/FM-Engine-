@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="And" inherits="FlowNode" api_type="flow" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Logical AND of two bools.
+	</brief_description>
+	<description>
+		Outputs [code]true[/code] only when both inputs are [code]true[/code].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="in_a" type="bool" setter="input" getter="" default="false">
+			First operand.
+		</member>
+		<member name="in_b" type="bool" setter="input" getter="" default="false">
+			Second operand.
+		</member>
+		<member name="out_result" type="bool" setter="" getter="output">
+			The result, updated every time the node runs.
+		</member>
+	</members>
+</class>

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="ExecDoOnce" inherits="FlowNode" api_type="flow" keywords="Do Once" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Lets execution through only once until reset.
+	</brief_description>
+	<description>
+		Continues from [signal then] the first time only; later runs stop here until [member in_reset] is set.
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="in_reset" type="bool" setter="input" getter="" default="false">
+			Re-arms the node.
+		</member>
+	</members>
+	<signals>
+		<signal name="then">
+			<description>
+				Fires when the node has finished.
+			</description>
+		</signal>
+	</signals>
+</class>

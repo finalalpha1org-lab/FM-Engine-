@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SwitchString" inherits="FlowNode" api_type="flow" keywords="Switch on String" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Chooses an exec output by string value.
+	</brief_description>
+	<description>
+		Continues from the output whose case equals [member in_value], or from [signal default]. Add cases in the node.
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="in_value" type="string" setter="input" getter="">
+			The text to match.
+		</member>
+	</members>
+	<signals>
+		<signal name="default">
+			<description>
+				Taken when no case matches.
+			</description>
+		</signal>
+	</signals>
+</class>

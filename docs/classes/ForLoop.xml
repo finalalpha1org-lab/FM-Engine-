@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="ForLoop" inherits="FlowNode" api_type="flow" keywords="For Loop" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Counted loop on exec pins.
+	</brief_description>
+	<description>
+		Runs [signal body] for every index from [member in_first] to [member in_last] [b]inclusive[/b], then [signal completed].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="in_first" type="int" setter="input" getter="" default="0">
+			First index.
+		</member>
+		<member name="in_last" type="int" setter="input" getter="" default="0">
+			Last index (inclusive).
+		</member>
+		<member name="out_index" type="int" setter="" getter="output">
+			The current index, valid while [signal body] runs.
+		</member>
+	</members>
+	<signals>
+		<signal name="aborted">
+			<description>
+				Fires instead of [signal completed] when the loop is stopped through its [i]break[/i] exec input.
+			</description>
+		</signal>
+		<signal name="body">
+			<description>
+				Fires once per iteration. Execution returns to the loop when the branch connected here finishes.
+			</description>
+		</signal>
+		<signal name="completed">
+			<description>
+				Fires once after the last iteration.
+			</description>
+		</signal>
+	</signals>
+</class>

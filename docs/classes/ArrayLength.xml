@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="ArrayLength" inherits="FlowNode" api_type="flow" keywords="Array Length" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Number of elements in a named array.
+	</brief_description>
+	<description>
+		Outputs [code]0[/code] for an unknown array.
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="in_name" type="string" setter="input" getter="">
+			Name of the array.
+		</member>
+		<member name="out_length" type="int" setter="" getter="output">
+			The element count.
+		</member>
+	</members>
+</class>

@@ -126,6 +126,9 @@ public:
         int sourcePin = -1;
         int targetNode = -1;
         int targetPin = -1;
+        int sourceComp = -1;   // split-pin component (0=x..3=w), -1 = whole pin
+        int targetComp = -1;
+        bool orphaned = false; // touches an orphaned pin (reconstruction)
         std::string description;
     };
 
@@ -140,6 +143,9 @@ public:
             info.sourcePin = wire.sourcePin;
             info.targetNode = wire.targetNode;
             info.targetPin = wire.targetPin;
+            info.sourceComp = wire.sourceComp;
+            info.targetComp = wire.targetComp;
+            info.orphaned = !flowWireLive(wire, graph_->node(wire.sourceNode), graph_->node(wire.targetNode));
 
             // Build a description: "Node[src].outPin -> Node[tgt].inPin"
             std::string srcLabel = getNodeLabel(wire.sourceNode);
@@ -291,8 +297,20 @@ private:
                 return "(" + std::to_string(pin.vec3Value.x) + ", " +
                        std::to_string(pin.vec3Value.y) + ", " +
                        std::to_string(pin.vec3Value.z) + ")";
+            case PinType::Vec2:
+                return "(" + std::to_string(pin.vec2Value.x) + ", " +
+                       std::to_string(pin.vec2Value.y) + ")";
+            case PinType::Vec4:
+                return "(" + std::to_string(pin.vec4Value.x) + ", " +
+                       std::to_string(pin.vec4Value.y) + ", " +
+                       std::to_string(pin.vec4Value.z) + ", " +
+                       std::to_string(pin.vec4Value.w) + ")";
             case PinType::None:
                 return "(none)";
+            case PinType::Exec:
+                return "(exec)";
+            case PinType::Any:
+                return flowPinToString(pin);
         }
         return "(unknown)";
     }
@@ -457,10 +475,56 @@ private:
 // Wraps FlowGraph operations (add node, remove node, add wire, remove wire)
 // into undoable commands. Each command captures enough state to undo.
 // ============================================================================
+// NodeEditCommand — undoable pin edit (split / recombine / break links /
+// reset default / remove orphaned pin). Stores the node's pins and the wire
+// list before and after the edit (FlowGraph::captureNodeEdit).
+class NodeEditCommand : public GraphCommand {
+public:
+    NodeEditCommand(FlowGraph* graph, std::string label, FlowGraph::NodeEditState before,
+                    FlowGraph::NodeEditState after)
+        : graph_(graph), label_(std::move(label)), before_(std::move(before)), after_(std::move(after)) {}
+    // The edit was already applied when the command was recorded; the
+    // first execute() is a no-op, later ones (redo) restore `after`.
+    void execute() override {
+        if (applied_) { applied_ = false; return; }
+        graph_->restoreNodeEdit(after_);
+    }
+    void undo() override { graph_->restoreNodeEdit(before_); }
+    const std::string& label() const { return label_; }
+
+private:
+    FlowGraph* graph_;
+    std::string label_;
+    FlowGraph::NodeEditState before_, after_;
+    bool applied_ = true;
+};
+
 class FlowGraphEditor {
 public:
     explicit FlowGraphEditor(FlowGraph* graph)
         : graph_(graph) {}
+
+    FlowGraph* graph() const { return graph_; }
+
+    // ---- Undoable pin edit ----
+    // Runs `edit(graph)`, which may change node `index`'s pins and any
+    // wires. Returning false (or changing nothing) records no command and
+    // restores the previous state. `label` names the action for an
+    // Edit > Undo menu ("Split Struct Pin").
+    template <typename Edit>
+    bool editPins(int index, const std::string& label, Edit&& edit) {
+        if (!graph_ || !graph_->node(index)) return false;
+        FlowGraph::NodeEditState before = graph_->captureNodeEdit(index);
+        const unsigned rev = graph_->revision();
+        if (!edit(*graph_)) { if (graph_->revision() != rev) graph_->restoreNodeEdit(before); return false; }
+        if (graph_->revision() == rev) return false;
+        FlowGraph::NodeEditState after = graph_->captureNodeEdit(index);
+        executeCommand(std::make_unique<NodeEditCommand>(graph_, label, std::move(before), std::move(after)));
+        lastLabel_ = label;
+        return true;
+    }
+    // Label of the most recent pin edit (Undo menu text).
+    const std::string& lastEditLabel() const { return lastLabel_; }
 
     // ---- Add a node ----
     // Creates a new node (via the provided factory) and adds it to the graph.
@@ -567,8 +631,13 @@ private:
     }
 
     FlowGraph* graph_;
+    std::string lastLabel_;
     std::vector<std::unique_ptr<GraphCommand>> commands_;
     std::vector<std::unique_ptr<GraphCommand>> redoStack_;
 };
 
 } // namespace fm
+
+// Pin-level editor UI model (split / orphaned pins, context actions, hot
+// zones, wire curves) built on FlowInspector + FlowGraphEditor.
+#include "FlowPinUI.h"

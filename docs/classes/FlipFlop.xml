@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="FlipFlop" inherits="FlowNode" api_type="flow" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Toggles a bool on every trigger.
+	</brief_description>
+	<description>
+		Each triggered run inverts [member out_output]. Exec-pin version: [ExecFlipFlop].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="in_trigger" type="bool" setter="input" getter="" default="false">
+			Pulse input: the node acts on runs where this is [code]true[/code].
+		</member>
+		<member name="out_output" type="bool" setter="" getter="output">
+			The current state.
+		</member>
+	</members>
+</class>

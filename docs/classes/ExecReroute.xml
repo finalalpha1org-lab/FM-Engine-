@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="ExecReroute" inherits="FlowNode" api_type="flow" keywords="Reroute" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		A knot for tidying exec wires.
+	</brief_description>
+	<description>
+		Continues from [signal then] immediately.
+	</description>
+	<tutorials>
+	</tutorials>
+	<signals>
+		<signal name="then">
+			<description>
+				Fires when the node has finished.
+			</description>
+		</signal>
+	</signals>
+</class>

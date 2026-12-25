@@ -1,5 +1,5 @@
 // ============================================================================
-// FM Engine — Skeleton (Step 18k: skeletal animation foundation)
+// FM Engine — Skeleton (bone hierarchy + forward kinematics)
 // ----------------------------------------------------------------------------
 // The skeleton is the bone hierarchy inside a skinned mesh: a tree of
 // bones, each with a local transform (position/rotation/scale) relative
@@ -7,15 +7,28 @@
 // bound (skinned) to — see Skinning.h.
 //
 // Forward kinematics: a bone's world transform is its parent's world
-// transform multiplied by its local transform. Starting from the root,
-// walking the tree in depth-first order yields every bone's world
-// matrix. The bind pose (the pose the mesh was modeled in) provides the
-// inverse-bind matrices needed by the skinning math.
+// transform multiplied by its local transform. The bind pose (the pose the
+// mesh was modeled in) provides the inverse-bind matrices needed by the
+// skinning math.
+//
+// This header unifies two APIs that both ship in FM Engine:
+//   * Step 18k API (used by Skinning, IK, Retargeting, SkinnedRenderer):
+//       addBone(name, parent[, pos]), rootIndex(), localMatrices(),
+//       computeWorldMatrices(), worldMatrices(), bindPoseWorldMatrices(),
+//       inverseBindMatrices(), validate().
+//   * Gap-matrix API (Defold/Cocos2d-x pattern, used by
+//     SkeletalAnimationPlayer): findBone(), bones(), per-bone
+//     localMatrix/worldMatrix, computeWorldTransforms().
+// Both FK entry points update both caches (world_ and Bone::worldMatrix).
+//
+// Rules: exactly one root bone; bone names are unique; a parent must be
+// added before its children (so index order is a valid FK order).
 // ============================================================================
 #pragma once
 
 #include "../core/Math.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -33,47 +46,62 @@ struct Bone {
     Quat localRotation = Quat::identity();
     Vec3 localScale{1.0f, 1.0f, 1.0f};
 
+    // Cached matrices (filled by computeWorldTransforms/computeWorldMatrices).
+    Mat4 localMatrix = Mat4::identity();
+    Mat4 worldMatrix = Mat4::identity();
+
     // Local TRS as a 4x4 matrix (T * R * S), column-major.
     Mat4 toLocalMatrix() const {
         return Mat4::translation(localPosition) *
                Mat4::rotation(localRotation) *
                Mat4::scale(localScale);
     }
+    Mat4 computeLocalMatrix() const { return toLocalMatrix(); }
 };
 
 // A skeleton: a tree of bones with forward-kinematics support.
 class Skeleton {
 public:
-    // Adds a bone. Returns the bone index. The skeleton must have a
-    // single root (a bone with parentIndex = -1); adding a second root
-    // is a no-op that returns -1.
-    std::int32_t addBone(const std::string& name, std::int32_t parentIndex) {
-        return addBone(name, parentIndex, Vec3{0.0f, 0.0f, 0.0f});
-    }
-
-    // Adds a bone with an initial local position. Returns the bone
-    // index. The skeleton must have a single root (a bone with
-    // parentIndex = -1); adding a second root is a no-op that returns
-    // -1.
+    // Adds a bone. Returns the bone index, or -1 when: the parent index is
+    // out of range, a second root is added, or the name is already used.
     std::int32_t addBone(const std::string& name, std::int32_t parentIndex,
-                         const Vec3& localPosition) {
-        if (parentIndex >= 0 && parentIndex >= static_cast<std::int32_t>(bones_.size()))
-            return -1;  // invalid parent reference
+                         const Vec3& localPosition = Vec3{0.0f, 0.0f, 0.0f},
+                         const Quat& localRotation = Quat::identity(),
+                         const Vec3& localScale = Vec3{1.0f, 1.0f, 1.0f}) {
+        if (parentIndex >= static_cast<std::int32_t>(bones_.size()))
+            return -1;  // invalid parent reference (must exist already)
         if (parentIndex < 0 && rootIndex_ >= 0)
             return -1;  // a root already exists
+        if (findBone(name) >= 0)
+            return -1;  // duplicate name
+        Bone b;
+        b.name = name;
+        b.parentIndex = parentIndex < 0 ? -1 : parentIndex;
+        b.localPosition = localPosition;
+        b.localRotation = localRotation;
+        b.localScale = localScale;
         std::int32_t idx = static_cast<std::int32_t>(bones_.size());
-        bones_.push_back(Bone{name, parentIndex, localPosition,
-                              Quat::identity(), {1.0f, 1.0f, 1.0f}});
+        bones_.push_back(std::move(b));
         if (parentIndex < 0)
             rootIndex_ = idx;
         return idx;
     }
 
+    // Returns the bone index for name, or -1 when not found.
+    std::int32_t findBone(const std::string& name) const {
+        for (std::size_t i = 0; i < bones_.size(); ++i)
+            if (bones_[i].name == name) return static_cast<std::int32_t>(i);
+        return -1;
+    }
+
     std::size_t boneCount() const { return bones_.size(); }
     std::int32_t rootIndex() const { return rootIndex_; }
     bool empty() const { return bones_.empty(); }
-    const Bone& bone(std::size_t index) const { return bones_[index]; }
-    Bone& bone(std::size_t index) { return bones_[index]; }
+    const std::vector<Bone>& bones() const { return bones_; }
+    const Bone& bone(std::size_t index) const { return bones_.at(index); }
+    Bone& bone(std::size_t index) { return bones_.at(index); }
+    const Bone& bone(int index) const { return bones_.at(static_cast<std::size_t>(index)); }
+    Bone& bone(int index) { return bones_.at(static_cast<std::size_t>(index)); }
 
     // Local TRS matrices for every bone (in bone order).
     std::vector<Mat4> localMatrices() const {
@@ -83,58 +111,38 @@ public:
         return out;
     }
 
-    // Forward kinematics: recomputes every bone's world matrix from
-    // the current local transforms. World[root] = local[root];
-    // World[i] = World[parent(i)] * local[i]. Results are cached in
-    // world_ and exposed via worldMatrices().
+    // Forward kinematics. Parents always precede children (enforced by
+    // addBone), so a single pass in index order is a valid traversal.
+    // World[root] = local[root]; World[i] = World[parent(i)] * local[i].
+    // The first call also captures the bind pose (the rest pose, before any
+    // animation mutates the bone locals).
     void computeWorldMatrices() {
         world_.assign(bones_.size(), Mat4::identity());
-        if (bones_.empty())
-            return;
-        // Capture the bind pose on the first FK run: the local
-        // transforms are the rest pose until an animation mutates
-        // them, so the first world matrices ARE the bind pose.
+        for (std::size_t i = 0; i < bones_.size(); ++i) {
+            Bone& b = bones_[i];
+            b.localMatrix = b.toLocalMatrix();
+            b.worldMatrix = (b.parentIndex >= 0
+                                 ? bones_[static_cast<std::size_t>(b.parentIndex)].worldMatrix
+                                 : Mat4::identity()) *
+                            b.localMatrix;
+            world_[i] = b.worldMatrix;
+        }
         if (!bindPoseCaptured_) {
             bindWorld_ = world_;
             bindPoseCaptured_ = true;
         }
-        // Depth-first traversal from the root so parents are processed
-        // before their children.
-        std::vector<std::int32_t> stack{rootIndex_};
-        std::vector<bool> visited(bones_.size(), false);
-        while (!stack.empty()) {
-            std::int32_t idx = stack.back();
-            stack.pop_back();
-            if (idx < 0 || idx >= static_cast<std::int32_t>(bones_.size()))
-                continue;
-            if (visited[idx])
-                continue;
-            visited[idx] = true;
-            const Bone& b = bones_[idx];
-            world_[idx] = (b.parentIndex >= 0 ? world_[b.parentIndex]
-                                              : Mat4::identity()) *
-                          b.toLocalMatrix();
-            for (std::size_t i = 0; i < bones_.size(); ++i) {
-                if (static_cast<std::int32_t>(i) != idx &&
-                    bones_[i].parentIndex == idx && !visited[i])
-                    stack.push_back(static_cast<std::int32_t>(i));
-            }
-        }
     }
+    // Gap-matrix name for the same operation.
+    void computeWorldTransforms() { computeWorldMatrices(); }
 
-    // The most recently computed world matrices (identity if
-    // computeWorldMatrices() has not run yet).
+    // The most recently computed world matrices (empty until FK has run).
     const std::vector<Mat4>& worldMatrices() const { return world_; }
 
     // Bind-pose world matrices: the FK result captured at the first
-    // computeWorldMatrices() call, before any animation mutates the
-    // bone locals. Used to derive the inverse-bind matrices for
-    // skinning.
+    // computeWorldMatrices() call. If FK never ran, computes it on a copy.
     std::vector<Mat4> bindPoseWorldMatrices() const {
         if (bindPoseCaptured_)
             return bindWorld_;
-        // Never computed yet: run FK on the current (rest) locals and
-        // capture.
         Skeleton copy = *this;
         copy.computeWorldMatrices();
         return copy.bindWorld_;
@@ -149,50 +157,19 @@ public:
         return out;
     }
 
-    // Validates the hierarchy: every parent index is in range, there is
-    // exactly one root, and the graph is acyclic.
+    // Validates the hierarchy: non-empty, every parent index precedes its
+    // child (so the graph is acyclic), and there is exactly one root.
     bool validate() const {
-        if (bones_.empty())
+        if (bones_.empty() || rootIndex_ < 0)
             return false;
-        if (rootIndex_ < 0)
-            return false;
-        std::vector<bool> hasParent(bones_.size(), false);
+        std::size_t roots = 0;
         for (std::size_t i = 0; i < bones_.size(); ++i) {
             std::int32_t p = bones_[i].parentIndex;
-            if (p >= 0) {
-                if (p >= static_cast<std::int32_t>(bones_.size()))
-                    return false;
-                hasParent[i] = true;
-            }
+            if (p < 0) { ++roots; continue; }
+            if (p >= static_cast<std::int32_t>(i))
+                return false;  // parent must come first (no cycles)
         }
-        // Exactly one root.
-        std::size_t roots = 0;
-        for (std::size_t i = 0; i < bones_.size(); ++i)
-            if (!hasParent[i])
-                ++roots;
-        if (roots != 1)
-            return false;
-        // Acyclic: every non-root bone is reachable from the root.
-        std::vector<bool> reachable(bones_.size(), false);
-        std::vector<std::int32_t> stack{rootIndex_};
-        while (!stack.empty()) {
-            std::int32_t idx = stack.back();
-            stack.pop_back();
-            if (idx < 0 || idx >= static_cast<std::int32_t>(bones_.size()))
-                continue;
-            if (reachable[idx])
-                continue;
-            reachable[idx] = true;
-            for (std::size_t i = 0; i < bones_.size(); ++i) {
-                if (static_cast<std::int32_t>(i) != idx &&
-                    bones_[i].parentIndex == idx)
-                    stack.push_back(static_cast<std::int32_t>(i));
-            }
-        }
-        for (std::size_t i = 0; i < bones_.size(); ++i)
-            if (!reachable[i])
-                return false;
-        return true;
+        return roots == 1;
     }
 
 private:

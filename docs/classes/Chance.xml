@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="Chance" inherits="FlowNode" api_type="flow" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Randomly picks one of two exec outputs.
+	</brief_description>
+	<description>
+		Continues from [signal within] with probability [member in_percent] / 100, otherwise from [signal outside].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="in_percent" type="float" setter="input" getter="" default="50">
+			Probability, in percent, of taking [signal within].
+		</member>
+	</members>
+	<signals>
+		<signal name="outside">
+			<description>
+				Taken otherwise.
+			</description>
+		</signal>
+		<signal name="within">
+			<description>
+				Taken with the given probability.
+			</description>
+		</signal>
+	</signals>
+</class>

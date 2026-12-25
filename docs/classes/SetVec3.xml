@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SetVec3" inherits="FlowNode" api_type="flow" keywords="Set Vec3" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Writes a vec3 to the blackboard.
+	</brief_description>
+	<description>
+		Stores [member in_value] in the variable [member in_name]. Read it back with [GetVec3].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="in_name" type="string" setter="input" getter="">
+			Name of the blackboard variable (or array) to access.
+		</member>
+		<member name="in_value" type="vec3" setter="input" getter="" default="(0, 0, 0)">
+			The value to store.
+		</member>
+		<member name="out_name" type="string" setter="" getter="output">
+			The variable name, passed through so the write can be chained.
+		</member>
+	</members>
+</class>

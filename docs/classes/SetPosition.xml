@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SetPosition" inherits="FlowNode" api_type="flow" keywords="Set Position" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Moves a scene object.
+	</brief_description>
+	<description>
+		Sets the position of the object named [member in_object].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="in_object" type="string" setter="input" getter="">
+			Name of the scene object to modify, as returned by [member CreateObject.out_object].
+		</member>
+		<member name="in_position" type="vec3" setter="input" getter="" default="(0, 0, 0)">
+			The new world position.
+		</member>
+	</members>
+</class>

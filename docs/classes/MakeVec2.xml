@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="MakeVec2" inherits="FlowNode" api_type="flow" keywords="Make Vec2" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Builds a vec2 from two floats.
+	</brief_description>
+	<description>
+		The inverse of [BreakVec2].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="in_x" type="float" setter="input" getter="" default="0">
+			X component.
+		</member>
+		<member name="in_y" type="float" setter="input" getter="" default="0">
+			Y component.
+		</member>
+		<member name="out_value" type="vec2" setter="" getter="output">
+			The composed vector.
+		</member>
+	</members>
+</class>

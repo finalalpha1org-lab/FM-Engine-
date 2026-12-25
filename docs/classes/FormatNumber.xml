@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="FormatNumber" inherits="FlowNode" api_type="flow" keywords="Format Number" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Formats a number after a text prefix.
+	</brief_description>
+	<description>
+		Outputs [member in_prefix] followed by [member in_value]. Whole numbers are printed without decimals ([code]3[/code] rather than [code]3.000000[/code]), which makes this the node to use for score and health labels.
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="in_prefix" type="string" setter="input" getter="">
+			Text placed before the number, for example [code]"Score: "[/code].
+		</member>
+		<member name="in_value" type="float" setter="input" getter="" default="0">
+			The number to format.
+		</member>
+		<member name="out_text" type="string" setter="" getter="output">
+			The formatted text.
+		</member>
+	</members>
+</class>

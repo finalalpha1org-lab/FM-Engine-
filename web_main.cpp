@@ -22,6 +22,13 @@
 #include <ecs/Scene.h>
 #include <physics/Physics.h>
 
+#ifdef FM_ENABLE_WEBGPU_WASM
+// Optional WebGPU-to-Wasm build (PlayCanvas-style WebGPU+WebGL2 web
+// rendering). Opt-in via FM_ENABLE_WEBGPU_WASM=1; the WebGPU C API is
+// resolved at runtime through a JS shim (see build-wasm.sh).
+#include <rhi/webgpu/WebGPUBackend.h>
+#endif
+
 #include <cstdint>
 #include <cmath>
 #include <cstring>
@@ -323,6 +330,17 @@ const char* fm_engine_get_engine_version(char* buf, int len) {
 EMSCRIPTEN_KEEPALIVE
 int fm_engine_is_initialized() {
     return g_initialized ? 1 : 0;
+}
+
+// WebGPU-to-Wasm probe: 1 when the WebGPU backend is compiled into this
+// build (opt-in via FM_ENABLE_WEBGPU_WASM=1), 0 otherwise.
+EMSCRIPTEN_KEEPALIVE
+int fm_engine_webgpu_available() {
+#ifdef FM_ENABLE_WEBGPU_WASM
+    return 1;
+#else
+    return 0;
+#endif
 }
 
 } // extern "C"

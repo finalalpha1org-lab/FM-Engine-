@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="Compare" inherits="FlowNode" api_type="flow" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Compares two floats with a chosen operator.
+	</brief_description>
+	<description>
+		Outputs the result of [code]a op b[/code]. [member in_op] must be one of [code]==[/code], [code]!=[/code], [code]&lt;[/code], [code]&lt;=[/code], [code]&gt;[/code] or [code]&gt;=[/code]; any other value yields [code]false[/code].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="in_a" type="float" setter="input" getter="" default="0">
+			First operand.
+		</member>
+		<member name="in_b" type="float" setter="input" getter="" default="0">
+			Second operand.
+		</member>
+		<member name="in_op" type="string" setter="input" getter="">
+			The comparison operator, as text.
+		</member>
+		<member name="out_result" type="bool" setter="" getter="output">
+			[code]true[/code] when the comparison holds.
+		</member>
+	</members>
+</class>

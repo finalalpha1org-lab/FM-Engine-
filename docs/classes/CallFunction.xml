@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="CallFunction" inherits="FlowNode" api_type="flow" keywords="Call Function" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Calls a function defined in this graph.
+	</brief_description>
+	<description>
+		Runs the body of the function named by the node's [code]function[/code] parameter (see [code]FlowGraph::addFunction[/code]). Its data inputs are the function's parameters and its data outputs are the return values, both matched by name. Unwired parameters use the values on the node, missing ones use the function's declared defaults. The body runs to completion on the caller's context: graph variables are shared, local variables are per call, and an EmitEvent inside the body fires the outer graph's handlers. Recursion is allowed; every depth gets its own copy of the body, and calls deeper than [code]FlowContext::maxCallDepth[/code] (64) fail with an error. A pure function's call node has no exec pins and is evaluated on demand like any data node. The pins are rebuilt automatically when the function's signature changes, and wires survive by pin name.
+	</description>
+	<tutorials>
+	</tutorials>
+	<signals>
+		<signal name="then">
+			<description>
+				Fires after the function returned.
+			</description>
+		</signal>
+	</signals>
+</class>

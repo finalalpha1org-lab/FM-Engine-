@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="If" inherits="FlowNode" api_type="flow" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Routes control to the true or false outputs.
+	</brief_description>
+	<description>
+		Nodes wired to [signal true] run only when [member in_condition] is true, nodes wired to [signal false] only when it is false. For exec-pin graphs use [ExecBranch].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="in_condition" type="bool" setter="input" getter="" default="false">
+			The condition to test.
+		</member>
+	</members>
+	<signals>
+		<signal name="false">
+			<description>
+				Active when the condition is false.
+			</description>
+		</signal>
+		<signal name="true">
+			<description>
+				Active when the condition is true.
+			</description>
+		</signal>
+	</signals>
+</class>

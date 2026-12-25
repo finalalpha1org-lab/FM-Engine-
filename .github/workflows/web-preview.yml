@@ -64,6 +64,15 @@ jobs:
           set +e          # disable errexit so we can capture emcc's exit code and report errors
           set -uo pipefail
           mkdir -p web-preview/wasm
+          # Optional WebGPU-to-Wasm build (PlayCanvas-style WebGPU+WebGL2 web
+          # rendering). Opt-in via the FM_ENABLE_WEBGPU_WASM environment
+          # variable; the WebGPU C API is resolved at runtime through a JS
+          # shim (ALLOW_UNRESOLVED_SYMBOLS=1) and needs CI verification.
+          WEBGPU_FLAGS=""
+          if [ "${FM_ENABLE_WEBGPU_WASM:-0}" = "1" ]; then
+            WEBGPU_FLAGS="-DFM_ENABLE_WEBGPU_WASM -I third_party/webgpu-headers -s ALLOW_UNRESOLVED_SYMBOLS=1"
+            echo "WebGPU-to-Wasm opt-in enabled (FM_ENABLE_WEBGPU_WASM=1)."
+          fi
           # Capture emcc output and exit code explicitly. pipefail makes the
           # pipeline reflect emcc's failure instead of tee's success.
           emcc web_main.cpp \
@@ -72,11 +81,12 @@ jobs:
             -I engine/core \
             -I engine/ecs \
             -I engine/physics \
+            $WEBGPU_FLAGS \
             -std=c++17 \
             -O0 \
             -s MODULARIZE=1 \
             -s EXPORT_NAME=FMEngine \
-            -s EXPORTED_FUNCTIONS='["_fm_engine_init","_fm_engine_tick","_fm_engine_shutdown","_fm_engine_set_rotation","_fm_engine_set_zoom","_fm_engine_set_camera","_fm_engine_get_view_matrix","_fm_engine_get_proj_matrix","_fm_engine_get_entity_matrix","_fm_engine_get_entity_count","_fm_engine_get_entity_position","_fm_engine_set_entity_position","_fm_engine_get_stats","_fm_engine_set_fps","_fm_engine_get_engine_version","_fm_engine_is_initialized"]' \
+            -s EXPORTED_FUNCTIONS='["_fm_engine_init","_fm_engine_tick","_fm_engine_shutdown","_fm_engine_set_rotation","_fm_engine_set_zoom","_fm_engine_set_camera","_fm_engine_get_view_matrix","_fm_engine_get_proj_matrix","_fm_engine_get_entity_matrix","_fm_engine_get_entity_count","_fm_engine_get_entity_position","_fm_engine_set_entity_position","_fm_engine_get_stats","_fm_engine_set_fps","_fm_engine_get_engine_version","_fm_engine_is_initialized","_fm_engine_webgpu_available"]' \
             -s ENVIRONMENT=web \
             -s SINGLE_FILE=1 \
             -o web-preview/wasm/fm_engine.js 2>&1 | tee web-preview/wasm/build.log

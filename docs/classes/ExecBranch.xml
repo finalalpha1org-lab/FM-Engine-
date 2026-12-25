@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="ExecBranch" inherits="FlowNode" api_type="flow" keywords="Branch" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		If/else on exec pins.
+	</brief_description>
+	<description>
+		Continues from [signal true] or [signal false] depending on [member in_condition], then from [signal done] once that branch has finished.
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="in_condition" type="bool" setter="input" getter="" default="false">
+			The condition to test.
+		</member>
+	</members>
+	<signals>
+		<signal name="done">
+			<description>
+				Runs after the taken branch completes.
+			</description>
+		</signal>
+		<signal name="false">
+			<description>
+				Runs when the condition is false.
+			</description>
+		</signal>
+		<signal name="true">
+			<description>
+				Runs when the condition is true.
+			</description>
+		</signal>
+	</signals>
+</class>

@@ -266,6 +266,11 @@ public:
         }
     }
 
+    // Counterpart of start(): marks the scene stopped. FM Script's `stop`
+    // statement generates scene.stop(), which previously did not exist (the
+    // generated C++ failed to compile).
+    void stop() { started_ = false; }
+
     // Call onUpdate on all components + sync transforms from physics.
     void update(float dt) {
         for (auto& obj : objects_) {

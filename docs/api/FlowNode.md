@@ -1,0 +1,12 @@
+# FlowNode
+
+**Inherited by:** [Add](Add.md), [AddVector](AddVector.md), [And](And.md), [ArrayLength](ArrayLength.md), [Branch](Branch.md), [BreakVec2](BreakVec2.md), [BreakVec3](BreakVec3.md), [CallFunction](CallFunction.md), [Chance](Chance.md), [Comment](Comment.md), [Compare](Compare.md), [CreateArray](CreateArray.md), [CreateObject](CreateObject.md), [Delay](Delay.md), [DoOnce](DoOnce.md), [EmitEvent](EmitEvent.md), [Event](Event.md), [ExecBranch](ExecBranch.md), [ExecDelay](ExecDelay.md), [ExecDoOnce](ExecDoOnce.md), [ExecFlipFlop](ExecFlipFlop.md), [ExecPrint](ExecPrint.md), [ExecReroute](ExecReroute.md), [ExecSequence](ExecSequence.md), [ExecSetVariable](ExecSetVariable.md), [FlipFlop](FlipFlop.md), [ForEach](ForEach.md), [ForLoop](ForLoop.md), [FormatNumber](FormatNumber.md), [FunctionEntry](FunctionEntry.md), [FunctionResult](FunctionResult.md), [Gate](Gate.md), [GetArray](GetArray.md), [GetBool](GetBool.md), [GetString](GetString.md), [GetVar](GetVar.md), [GetVariable](GetVariable.md), [GetVec3](GetVec3.md), [If](If.md), [LengthVector](LengthVector.md), [Loop](Loop.md), [MakeVec2](MakeVec2.md), [MakeVec3](MakeVec3.md), [Multiply](Multiply.md), [MultiplyVector](MultiplyVector.md), [Not](Not.md), [Or](Or.md), [Print](Print.md), [PushArray](PushArray.md), [RandomExec](RandomExec.md), [Reroute](Reroute.md), [Select](Select.md), [Sequence](Sequence.md), [SetArray](SetArray.md), [SetBool](SetBool.md), [SetPosition](SetPosition.md), [SetString](SetString.md), [SetVar](SetVar.md), [SetVariable](SetVariable.md), [SetVec3](SetVec3.md), [SetVelocity](SetVelocity.md), [SubtractVector](SubtractVector.md), [SwitchInt](SwitchInt.md), [SwitchString](SwitchString.md), [ToBool](ToBool.md), [ToBoolInt](ToBoolInt.md), [ToFloat](ToFloat.md), [ToFloatBool](ToFloatBool.md), [ToInt](ToInt.md), [ToIntBool](ToIntBool.md), [ToString](ToString.md), [WhileLoop](WhileLoop.md)
+
+Base class of every FM Flow visual-scripting node.
+
+## Description
+
+An FM Flow graph is made of nodes connected by wires. Data pins carry typed values (float, int, bool, string, vec2/vec3/vec4 or *any*); exec pins carry the order of execution, Blueprint style.
+In this reference, input data pins are listed as members prefixed with `in_` (their default is the value used while the pin is not connected), output data pins as members prefixed with `out_`, and exec outputs as signals. The exec input of a node is implicit.
+Custom nodes are registered with `registerFlowNodeType` and appear in this reference automatically the next time `fm_doctool` runs.
+

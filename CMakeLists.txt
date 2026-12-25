@@ -73,6 +73,35 @@ endif()
 add_executable(fm_engine_demo main.cpp)
 target_link_libraries(fm_engine_demo PRIVATE FMEngineCore)
 
+# Godot-style Engine singleton + EngineLoop time scale / physics knobs.
+add_executable(engine_test tests/engine_test.cpp)
+target_link_libraries(engine_test PRIVATE FMEngineCore)
+
+# Cross-engine comparative scan implementations:
+#   P0 — RenderDoc (FIFE), VideoPlayer (FIFE), CompositorPipeline (Ogre),
+#        WebGPU-to-Wasm opt-in (PlayCanvas pattern; wired in build-wasm.sh)
+#   P1 — LuaBridge (Carimbo/Defold), ParallelScheduler (Bevy),
+#        TypedSerializer (Esoterica), ImportPipeline (Godot/Defold)
+#   P2 — BulletBackend (Ogre/Cocos pattern), Skeleton + SkeletalAnimationPlayer
+#        (Defold/Cocos2d-x), ToolFramework (Esoterica)
+add_executable(renderdoc_video_test tests/renderdoc_video_test.cpp)
+target_link_libraries(renderdoc_video_test PRIVATE FMEngineCore)
+
+add_executable(compositor_test tests/compositor_test.cpp)
+target_link_libraries(compositor_test PRIVATE FMEngineCore)
+
+add_executable(parallel_scheduler_test tests/parallel_scheduler_test.cpp)
+target_link_libraries(parallel_scheduler_test PRIVATE FMEngineCore)
+
+add_executable(serializer_import_test tests/serializer_import_test.cpp)
+target_link_libraries(serializer_import_test PRIVATE FMEngineCore)
+
+add_executable(lua_bullet_stub_test tests/lua_bullet_stub_test.cpp)
+target_link_libraries(lua_bullet_stub_test PRIVATE FMEngineCore)
+
+add_executable(skeletal_tool_test tests/skeletal_tool_test.cpp)
+target_link_libraries(skeletal_tool_test PRIVATE FMEngineCore)
+
 # ---- Leak / memory-safety regression test --------------------------------
 # Build with AddressSanitizer + UBSan to catch leaks and memory errors in
 # every subsystem's create/destroy path. Enable with -DFM_ASAN=ON.
@@ -1446,3 +1475,158 @@ add_executable(compute_scheduler_test tests/compute_scheduler_test.cpp
 target_link_libraries(compute_scheduler_test PRIVATE FMEngineCore)
 target_compile_options(compute_scheduler_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 target_link_options(compute_scheduler_test PRIVATE -fsanitize=address,undefined)
+
+# ============================================================================
+# Godot Core Ports — Phase 3 (14 core components)
+# Callable, RefCounted, NodePath, Curve, Timer, ConfigFile, FileAccess,
+# Resource, MessageQueue, WorkerThreadPool, HTTPClient, PackedScene,
+# AnimationMixer, AnimationBlendSpace1D
+# ============================================================================
+add_executable(godot_core_test tests/godot_core_test.cpp)
+target_link_libraries(godot_core_test PRIVATE FMEngineCore)
+target_compile_options(godot_core_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(godot_core_test PRIVATE -fsanitize=address,undefined)
+
+# ============================================================================
+# Godot Core Ports — Batch 2 (7 core subsystems)
+# StringName, Dictionary, OS, Memory, Time, Regex, PackedArrays
+# ============================================================================
+add_executable(godot_core2_test tests/godot_core2_test.cpp)
+target_link_libraries(godot_core2_test PRIVATE FMEngineCore)
+target_compile_options(godot_core2_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(godot_core2_test PRIVATE -fsanitize=address,undefined)
+
+# ============================================================================
+# Godot Core Ports — Batch 3 (5 core subsystems)
+# Array, StringBuilder, StringBuffer, IPAddress, Logger
+# ============================================================================
+add_executable(godot_core3_test tests/godot_core3_test.cpp)
+target_link_libraries(godot_core3_test PRIVATE FMEngineCore)
+target_compile_options(godot_core3_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(godot_core3_test PRIVATE -fsanitize=address,undefined)
+
+# ============================================================================
+# Godot Core Ports — Batch 4 (2 core subsystems)
+# DirAccess, UndoRedo
+# ============================================================================
+add_executable(godot_core4_test tests/godot_core4_test.cpp)
+target_link_libraries(godot_core4_test PRIVATE FMEngineCore)
+target_compile_options(godot_core4_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(godot_core4_test PRIVATE -fsanitize=address,undefined)
+
+# ============================================================================
+# Godot Core Ports — Batch 5 (3 core subsystems)
+# PropertyInfo, Marshalls, XMLParser
+# ============================================================================
+add_executable(godot_core5_test tests/godot_core5_test.cpp)
+target_link_libraries(godot_core5_test PRIVATE FMEngineCore)
+target_compile_options(godot_core5_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(godot_core5_test PRIVATE -fsanitize=address,undefined)
+
+# ============================================================================
+# Godot Core Ports — Batch 6 (2 core subsystems)
+# ErrorList, StreamPeer
+# ============================================================================
+add_executable(godot_core6_test tests/godot_core6_test.cpp)
+target_link_libraries(godot_core6_test PRIVATE FMEngineCore)
+target_compile_options(godot_core6_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(godot_core6_test PRIVATE -fsanitize=address,undefined)
+
+# ============================================================================
+# Godot Core Ports — Batch 7 (1 core subsystem)
+# MethodInfo
+# ============================================================================
+add_executable(godot_core7_test tests/godot_core7_test.cpp)
+target_link_libraries(godot_core7_test PRIVATE FMEngineCore)
+target_compile_options(godot_core7_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(godot_core7_test PRIVATE -fsanitize=address,undefined)
+
+# ============================================================================
+# Godot Core Ports — Batch 8 (2 core subsystems)
+# ScriptBacktrace, FileAccessMemory
+# ============================================================================
+add_executable(godot_core8_test tests/godot_core8_test.cpp)
+target_link_libraries(godot_core8_test PRIVATE FMEngineCore)
+target_compile_options(godot_core8_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(godot_core8_test PRIVATE -fsanitize=address,undefined)
+
+# ============================================================================
+# FM Script v2 — GDScript-referenced parser/analyzer/codegen fixes + runtime
+# interpreter (engine/scripting/ScriptInterpreter.h)
+# ============================================================================
+add_executable(fm_script_v2_test tests/fm_script_v2_test.cpp)
+target_link_libraries(fm_script_v2_test PRIVATE FMEngineCore)
+target_compile_options(fm_script_v2_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
+target_link_options(fm_script_v2_test PRIVATE -fsanitize=address,undefined)
+
+# FM Flow execution pins — flow-stack executor ported from Godot VisualScript
+add_executable(flow_exec_test tests/flow_exec_test.cpp)
+target_link_libraries(flow_exec_test PRIVATE FMEngineCore)
+target_compile_options(flow_exec_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g)
+target_link_options(flow_exec_test PRIVATE -fsanitize=address,undefined)
+
+# FM Flow — features ported from Orchestrator / LiteGraph / Rete / node-blueprint
+# / xyflow (see docs/FM_FLOW_GAP_MATRIX.md)
+add_executable(flow_blueprint_test tests/flow_blueprint_test.cpp)
+target_link_libraries(flow_blueprint_test PRIVATE FMEngineCore)
+target_compile_options(flow_blueprint_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g)
+target_link_options(flow_blueprint_test PRIVATE -fsanitize=address,undefined)
+
+# Class reference system — Godot doc pipeline (doc_data / doc_tools /
+# doc_status.py / make_rst.py / --doctool). Set FM_GODOT_DOC to a list of
+# Godot doc_classes folders to also run the Godot corpus round-trip check.
+add_executable(doc_data_test tests/doc_data_test.cpp engine/scripting/ClassDB.cpp)
+target_link_libraries(doc_data_test PRIVATE FMEngineCore)
+target_compile_options(doc_data_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g)
+target_link_options(doc_data_test PRIVATE -fsanitize=address,undefined)
+
+# fm_doctool — regenerate docs/classes/*.xml from reflection (prose kept),
+# render docs/api/*.md, print coverage; --check fails on broken references.
+add_executable(fm_doctool tools/fm_doctool.cpp)
+target_link_libraries(fm_doctool PRIVATE FMEngineCore)
+
+# Godot drivers/ phase — AudioDriver layer (audio_driver / dummy / manager +
+# ALSA/Pulse/WASAPI stream ideology), MIDIDriver parser (core/os/midi_driver +
+# drivers/alsamidi), PNG driver (drivers/png) and the inflate fixes.
+add_executable(drivers_test tests/drivers_test.cpp)
+target_include_directories(drivers_test PRIVATE tests)
+target_link_libraries(drivers_test PRIVATE FMEngineCore)
+find_package(Threads REQUIRED)
+target_link_libraries(drivers_test PRIVATE Threads::Threads)
+target_compile_options(drivers_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g)
+target_link_options(drivers_test PRIVATE -fsanitize=address,undefined)
+
+# Godot drivers/unix + drivers/windows (part 2): Hashing, PlatformPath,
+# FileAccess(+Pipe/Pack/Memory), DirAccess, OS (processes, env, locale, time,
+# system info) and Thread. One header-only implementation per file, both
+# POSIX and Win32 paths.
+add_executable(drivers_os_test tests/drivers_os_test.cpp)
+target_link_libraries(drivers_os_test PRIVATE FMEngineCore Threads::Threads)
+if(WIN32)
+    target_link_libraries(drivers_os_test PRIVATE ws2_32 advapi32)
+endif()
+target_compile_options(drivers_os_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g)
+target_link_options(drivers_os_test PRIVATE -fsanitize=address,undefined)
+
+# FM Flow — the last three open Blueprint features (docs/FM_FLOW_GAP_MATRIX.md
+# rows 19-21): function graphs (FlowFunctions.h), split struct pins and node
+# reconstruction with orphaned pins.
+add_executable(flow_functions_test tests/flow_functions_test.cpp)
+target_link_libraries(flow_functions_test PRIVATE FMEngineCore)
+target_compile_options(flow_functions_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g)
+target_link_options(flow_functions_test PRIVATE -fsanitize=address,undefined)
+
+# FM Flow — macros (inlined at compile time: latent nodes, per-instance state,
+# several exec pins, locals) and function/macro libraries shared across graphs
+# (docs/FM_FLOW_GAP_MATRIX.md rows 22-23).
+add_executable(flow_macros_test tests/flow_macros_test.cpp)
+target_link_libraries(flow_macros_test PRIVATE FMEngineCore)
+target_compile_options(flow_macros_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g)
+target_link_options(flow_macros_test PRIVATE -fsanitize=address,undefined)
+
+# FM Flow pin-level editor UI: split / orphaned pins, context actions,
+# undoable pin edits, port hot zones, bezier wires (FlowPinUI.h).
+add_executable(flow_pin_ui_test tests/flow_pin_ui_test.cpp)
+target_link_libraries(flow_pin_ui_test PRIVATE FMEngineCore)
+target_compile_options(flow_pin_ui_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g)
+target_link_options(flow_pin_ui_test PRIVATE -fsanitize=address,undefined)

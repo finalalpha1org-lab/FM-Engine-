@@ -1,0 +1,167 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="@FMScript" api_type="script" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Built-in functions available in every FM Script.
+	</brief_description>
+	<description>
+		These functions are always in scope. Wrong argument counts return [code]0[/code] (or [code]false[/code]) instead of raising an error, matching the interpreter's forgiving numeric model. Games add more with [code]ScriptInterpreter::registerFunction[/code]; they then appear here the next time [code]fm_doctool[/code] runs.
+		[codeblock lang=fmscript]
+		let speed = clamp(input * 10, 0, 100)
+		print(upper("score: ") + str(round(speed)))
+		[/codeblock]
+	</description>
+	<tutorials>
+	</tutorials>
+	<methods>
+		<method name="abs" qualifiers="vararg">
+			<return type="Variant" />
+			<description>
+				Returns the absolute value of [code]x[/code].
+			</description>
+		</method>
+		<method name="ceil" qualifiers="vararg">
+			<return type="Variant" />
+			<description>
+				Rounds [code]x[/code] up to a whole number.
+			</description>
+		</method>
+		<method name="clamp" qualifiers="vararg">
+			<return type="Variant" />
+			<description>
+				Returns [code]x[/code] limited to the range [code]lo[/code]..[code]hi[/code]: [code]clamp(x, lo, hi)[/code].
+			</description>
+		</method>
+		<method name="contains" qualifiers="vararg">
+			<return type="Variant" />
+			<description>
+				Returns [code]true[/code] when the first text contains the second.
+			</description>
+		</method>
+		<method name="cos" qualifiers="vararg">
+			<return type="Variant" />
+			<description>
+				Cosine of [code]x[/code] in radians.
+			</description>
+		</method>
+		<method name="floor" qualifiers="vararg">
+			<return type="Variant" />
+			<description>
+				Rounds [code]x[/code] down to a whole number.
+			</description>
+		</method>
+		<method name="fm_abs" qualifiers="vararg">
+			<return type="Variant" />
+			<description>
+				Alias of [method abs], the name emitted by the FM Script to C++ generator.
+			</description>
+		</method>
+		<method name="fm_clamp" qualifiers="vararg">
+			<return type="Variant" />
+			<description>
+				Alias of [method clamp], the name emitted by the FM Script to C++ generator.
+			</description>
+		</method>
+		<method name="fm_contains" qualifiers="vararg">
+			<return type="Variant" />
+			<description>
+				Alias of [method contains], the name emitted by the FM Script to C++ generator.
+			</description>
+		</method>
+		<method name="fm_len" qualifiers="vararg">
+			<return type="Variant" />
+			<description>
+				Alias of [method len], the name emitted by the FM Script to C++ generator.
+			</description>
+		</method>
+		<method name="fm_lower" qualifiers="vararg">
+			<return type="Variant" />
+			<description>
+				Alias of [method lower], the name emitted by the FM Script to C++ generator.
+			</description>
+		</method>
+		<method name="fm_max" qualifiers="vararg">
+			<return type="Variant" />
+			<description>
+				Alias of [method max], the name emitted by the FM Script to C++ generator.
+			</description>
+		</method>
+		<method name="fm_min" qualifiers="vararg">
+			<return type="Variant" />
+			<description>
+				Alias of [method min], the name emitted by the FM Script to C++ generator.
+			</description>
+		</method>
+		<method name="fm_sqrt" qualifiers="vararg">
+			<return type="Variant" />
+			<description>
+				Alias of [method sqrt], the name emitted by the FM Script to C++ generator.
+			</description>
+		</method>
+		<method name="fm_upper" qualifiers="vararg">
+			<return type="Variant" />
+			<description>
+				Alias of [method upper], the name emitted by the FM Script to C++ generator.
+			</description>
+		</method>
+		<method name="len" qualifiers="vararg">
+			<return type="Variant" />
+			<description>
+				Length of the text form of the argument.
+			</description>
+		</method>
+		<method name="lower" qualifiers="vararg">
+			<return type="Variant" />
+			<description>
+				Returns the text in lower case.
+			</description>
+		</method>
+		<method name="max" qualifiers="vararg">
+			<return type="Variant" />
+			<description>
+				Returns the larger of [code]a[/code] and [code]b[/code]. Takes exactly two arguments.
+			</description>
+		</method>
+		<method name="min" qualifiers="vararg">
+			<return type="Variant" />
+			<description>
+				Returns the smaller of [code]a[/code] and [code]b[/code]. Takes exactly two arguments.
+			</description>
+		</method>
+		<method name="pow" qualifiers="vararg">
+			<return type="Variant" />
+			<description>
+				Returns [code]base[/code] raised to [code]exp[/code].
+			</description>
+		</method>
+		<method name="round" qualifiers="vararg">
+			<return type="Variant" />
+			<description>
+				Rounds [code]x[/code] to the nearest whole number (halves away from zero).
+			</description>
+		</method>
+		<method name="sin" qualifiers="vararg">
+			<return type="Variant" />
+			<description>
+				Sine of [code]x[/code] in radians.
+			</description>
+		</method>
+		<method name="sqrt" qualifiers="vararg">
+			<return type="Variant" />
+			<description>
+				Returns the square root of [code]x[/code].
+			</description>
+		</method>
+		<method name="str" qualifiers="vararg">
+			<return type="Variant" />
+			<description>
+				Converts a value to text.
+			</description>
+		</method>
+		<method name="upper" qualifiers="vararg">
+			<return type="Variant" />
+			<description>
+				Returns the text in upper case.
+			</description>
+		</method>
+	</methods>
+</class>

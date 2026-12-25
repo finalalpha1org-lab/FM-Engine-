@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="FunctionResult" inherits="FlowNode" api_type="flow" keywords="Return" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Returns from a function.
+	</brief_description>
+	<description>
+		Reaching this node ends the call. Its data inputs, one per return value, become the outputs of the calling [CallFunction] node. A body may have several Return nodes, as in Unreal; a body that finishes without reaching one returns the declared default values.
+	</description>
+	<tutorials>
+	</tutorials>
+</class>

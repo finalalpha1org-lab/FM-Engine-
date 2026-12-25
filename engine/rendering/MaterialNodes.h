@@ -881,6 +881,47 @@ inline PBRMaterial bakeMaterial(FlowGraph& graph) {
 // WGSL emission
 // ============================================================================
 
+// (nodeIdx, inputPinIdx) -> WGSL expression feeding that input, from the
+// graph's wires. Split struct pins (FlowPin::split) are honoured: a wire
+// from an output component reads `o<n>_<p>.y`; a split input is composed as
+// `vecN<f32>(c0, c1, ...)` from its wired components and, for the unwired
+// ones, the pin's own component defaults. Orphaned pins are skipped.
+inline std::map<std::pair<int, int>, std::string> materialWireInputVars(const FlowGraph& graph) {
+    std::map<std::pair<int, int>, std::string> inVars;
+    std::map<std::pair<int, int>, std::map<int, std::string>> comps;
+    auto fmt = [](float v) {
+        std::ostringstream os;
+        os << v;
+        std::string s = os.str();
+        if (s.find_first_of(".eEn") == std::string::npos) s += ".0";
+        return s;
+    };
+    for (const auto& w : graph.wires()) {
+        if (w.sourceNode < 0 || w.targetNode < 0) continue;
+        const FlowNode* src = graph.node(w.sourceNode);
+        const FlowNode* tgt = graph.node(w.targetNode);
+        if (!flowWireLive(w, src, tgt)) continue;
+        std::string expr = outVar(w.sourceNode, w.sourcePin);
+        const PinType st = src->outputs[w.sourcePin].type;
+        if (w.sourceComp >= 0) expr += std::string(".") + pinComponentName(st, w.sourceComp);
+        else if (w.targetComp >= 0 && st == PinType::Int) expr = "f32(" + expr + ")";
+        if (w.targetComp >= 0) comps[{w.targetNode, w.targetPin}][w.targetComp] = expr;
+        else inVars[{w.targetNode, w.targetPin}] = expr;
+    }
+    for (const auto& e : comps) {
+        const FlowPin& p = graph.node(e.first.first)->inputs[e.first.second];
+        const int n = pinComponentCount(p.type);
+        std::string expr = std::string(wgslPinType(p.type)) + "(";
+        for (int c = 0; c < n; ++c) {
+            auto it = e.second.find(c);
+            expr += (c ? ", " : "") + (it != e.second.end() ? it->second : fmt(getPinComponent(p, c)));
+        }
+        inVars[e.first] = expr + ")";
+    }
+    return inVars;
+}
+
+
 // Emits a WGSL module for a material graph:
 //
 //   struct MaterialOutput { albedo: vec4<f32>, normal: vec3<f32>,
@@ -906,7 +947,8 @@ inline std::string emitMaterialGraphBody(const FlowGraph& graph,
     std::vector<int> inDegree(graph.nodeCount(), 0);
     for (const auto& w : graph.wires()) {
         if (w.sourceNode >= 0 && w.targetNode >= 0 &&
-            w.sourceNode != w.targetNode) {
+            w.sourceNode != w.targetNode &&
+            flowWireLive(w, graph.node(w.sourceNode), graph.node(w.targetNode))) {
             adj[w.sourceNode].push_back(w.targetNode);
             ++inDegree[w.targetNode];
         }
@@ -988,7 +1030,8 @@ inline std::string emitMaterialWGSL(const FlowGraph& graph) {
     std::vector<int> inDegree(graph.nodeCount(), 0);
     for (const auto& w : graph.wires()) {
         if (w.sourceNode >= 0 && w.targetNode >= 0 &&
-            w.sourceNode != w.targetNode) {
+            w.sourceNode != w.targetNode &&
+            flowWireLive(w, graph.node(w.sourceNode), graph.node(w.targetNode))) {
             adj[w.sourceNode].push_back(w.targetNode);
             ++inDegree[w.targetNode];
         }
@@ -1009,12 +1052,7 @@ inline std::string emitMaterialWGSL(const FlowGraph& graph) {
 
     // Map (nodeIdx, inputPinIdx) -> the variable name of the connected
     // output, so the body emitter resolves input references.
-    std::map<std::pair<int, int>, std::string> inVars;
-    for (const auto& w : graph.wires()) {
-        if (w.sourceNode < 0 || w.targetNode < 0) continue;
-        inVars[{w.targetNode, w.targetPin}] =
-            outVar(w.sourceNode, w.sourcePin);
-    }
+    std::map<std::pair<int, int>, std::string> inVars = materialWireInputVars(graph);
 
     std::string outVarName = emitMaterialGraphBody(graph, os, inVars);
     if (outVarName.empty()) {

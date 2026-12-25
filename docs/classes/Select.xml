@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="Select" inherits="FlowNode" api_type="flow" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Chooses one of two values.
+	</brief_description>
+	<description>
+		Outputs [member in_a] when [member in_pick_a] is true, otherwise [member in_b]. Pins accept any type.
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="in_a" type="any" setter="input" getter="" default="(none)">
+			Value used when [member in_pick_a] is true.
+		</member>
+		<member name="in_b" type="any" setter="input" getter="" default="(none)">
+			Value used otherwise.
+		</member>
+		<member name="in_pick_a" type="bool" setter="input" getter="" default="false">
+			Which value to pick.
+		</member>
+		<member name="out_result" type="any" setter="" getter="output">
+			The selected value.
+		</member>
+	</members>
+</class>

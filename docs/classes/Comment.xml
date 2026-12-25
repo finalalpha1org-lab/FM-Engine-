@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="Comment" inherits="FlowNode" api_type="flow" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		A comment box for annotating a graph.
+	</brief_description>
+	<description>
+		Has no pins and never runs. Its text and area are stored with the graph.
+	</description>
+	<tutorials>
+	</tutorials>
+</class>

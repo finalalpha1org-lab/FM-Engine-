@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="ExecPrint" inherits="FlowNode" api_type="flow" keywords="Print" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Logs a message in execution order.
+	</brief_description>
+	<description>
+		Appends [member in_message] to the flow log (shown in the editor console and the debugger) and continues.
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="in_message" type="string" setter="input" getter="">
+			The message to log.
+		</member>
+	</members>
+	<signals>
+		<signal name="then">
+			<description>
+				Fires when the node has finished.
+			</description>
+		</signal>
+	</signals>
+</class>

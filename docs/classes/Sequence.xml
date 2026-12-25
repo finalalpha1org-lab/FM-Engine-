@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="Sequence" inherits="FlowNode" api_type="flow" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Activates its outputs one after another (data-flow style).
+	</brief_description>
+	<description>
+		Each run with [member in_trigger] set activates the next output, starting at [member out_0]. After the last output nothing fires. For exec-pin graphs use [ExecSequence].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="in_trigger" type="bool" setter="input" getter="" default="false">
+			Pulse input: the node acts on runs where this is [code]true[/code].
+		</member>
+		<member name="out_0" type="bool" setter="" getter="output">
+			Active on the first trigger.
+		</member>
+		<member name="out_1" type="bool" setter="" getter="output">
+			Active on the second trigger.
+		</member>
+		<member name="out_2" type="bool" setter="" getter="output">
+			Active on the third trigger.
+		</member>
+	</members>
+</class>

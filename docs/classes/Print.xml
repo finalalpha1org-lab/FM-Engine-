@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="Print" inherits="FlowNode" api_type="flow" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Prints a message and a number to the console.
+	</brief_description>
+	<description>
+		Writes [member in_message] (when not empty) and [member in_value] to standard output. Exec-pin version: [ExecPrint].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="in_message" type="string" setter="input" getter="">
+			Text to print.
+		</member>
+		<member name="in_value" type="float" setter="input" getter="" default="0">
+			Number printed on its own line.
+		</member>
+	</members>
+</class>

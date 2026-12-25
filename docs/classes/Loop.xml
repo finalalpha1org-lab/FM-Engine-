@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="Loop" inherits="FlowNode" api_type="flow" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Counts iterations across runs (data-flow style).
+	</brief_description>
+	<description>
+		Every run outputs the current [member out_iteration] and advances it, until [member in_iterations] is reached; then [member out_done] becomes true. [member in_trigger] restarts the count. Exec-pin graphs should use [ForLoop].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="in_iterations" type="int" setter="input" getter="" default="0">
+			How many iterations to count.
+		</member>
+		<member name="in_trigger" type="bool" setter="input" getter="" default="false">
+			Restarts counting from zero.
+		</member>
+		<member name="out_done" type="bool" setter="" getter="output">
+			[code]true[/code] once all iterations have been counted.
+		</member>
+		<member name="out_iteration" type="int" setter="" getter="output">
+			Index of the current iteration.
+		</member>
+	</members>
+</class>

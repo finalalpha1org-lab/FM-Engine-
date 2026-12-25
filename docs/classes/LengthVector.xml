@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="LengthVector" inherits="FlowNode" api_type="flow" keywords="Vector Length" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Length (magnitude) of a vec3.
+	</brief_description>
+	<description>
+		Outputs the Euclidean length of [member in_vec].
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="in_vec" type="vec3" setter="input" getter="" default="(0, 0, 0)">
+			The vector to measure.
+		</member>
+		<member name="out_result" type="float" setter="" getter="output">
+			The result, updated every time the node runs.
+		</member>
+	</members>
+</class>

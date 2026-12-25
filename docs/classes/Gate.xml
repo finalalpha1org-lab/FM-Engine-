@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="Gate" inherits="FlowNode" api_type="flow" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Lets control and a value through only while enabled.
+	</brief_description>
+	<description>
+		Nodes wired to [signal execute] are skipped while [member in_enable] is false. [member in_value] is passed to [member out_out] unchanged, whatever its type.
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="in_enable" type="bool" setter="input" getter="" default="false">
+			Opens the gate.
+		</member>
+		<member name="in_value" type="any" setter="input" getter="" default="(none)">
+			Any value to pass through.
+		</member>
+		<member name="out_out" type="any" setter="" getter="output">
+			The passed-through value.
+		</member>
+	</members>
+	<signals>
+		<signal name="execute">
+			<description>
+				Active only while the gate is open.
+			</description>
+		</signal>
+	</signals>
+</class>

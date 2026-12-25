@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="Event" inherits="FlowNode" api_type="flow" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Entry point of an exec chain.
+	</brief_description>
+	<description>
+		When the event named [member in_name] fires, execution starts at [signal then]. The engine fires [code]"Start"[/code] once and per-frame events every tick; [EmitEvent] fires custom ones.
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="in_name" type="string" setter="input" getter="" default="Start">
+			The event to listen for. Defaults to [code]"Start"[/code].
+		</member>
+		<member name="out_delta" type="float" setter="" getter="output">
+			Frame time in seconds for this run.
+		</member>
+		<member name="out_payload" type="float" setter="" getter="output">
+			The payload passed by [member EmitEvent.in_payload].
+		</member>
+	</members>
+	<signals>
+		<signal name="then">
+			<description>
+				Fires when the event is raised.
+			</description>
+		</signal>
+	</signals>
+</class>

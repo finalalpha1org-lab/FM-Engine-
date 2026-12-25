@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<class name="SwitchInt" inherits="FlowNode" api_type="flow" keywords="Switch on Int" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="../class.xsd">
+	<brief_description>
+		Chooses an exec output by integer value.
+	</brief_description>
+	<description>
+		Continues from the output whose case equals [member in_value], or from [signal default] when no case matches. Cases are edited in the node (Orchestrator switch_integer).
+	</description>
+	<tutorials>
+	</tutorials>
+	<members>
+		<member name="in_value" type="int" setter="input" getter="" default="0">
+			The value to match.
+		</member>
+	</members>
+	<signals>
+		<signal name="0">
+			<description>
+				Taken when the value is [code]0[/code] (default case list).
+			</description>
+		</signal>
+		<signal name="1">
+			<description>
+				Taken when the value is [code]1[/code].
+			</description>
+		</signal>
+		<signal name="2">
+			<description>
+				Taken when the value is [code]2[/code].
+			</description>
+		</signal>
+		<signal name="default">
+			<description>
+				Taken when no case matches.
+			</description>
+		</signal>
+	</signals>
+</class>
