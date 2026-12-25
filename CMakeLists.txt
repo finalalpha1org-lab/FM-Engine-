@@ -1613,6 +1613,7 @@ target_link_options(drivers_os_test PRIVATE -fsanitize=address,undefined)
 # Header-only; loopback TCP/UDP/multicast/Unix sockets plus fuzzing against
 # inet_pton/inet_ntop. See docs/GODOT_DRIVERS_PORT.md.
 add_executable(net_socket_test tests/net_socket_test.cpp)
+target_include_directories(net_socket_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(net_socket_test PRIVATE Threads::Threads)
 if(WIN32)
     target_link_libraries(net_socket_test PRIVATE ws2_32 advapi32 iphlpapi)

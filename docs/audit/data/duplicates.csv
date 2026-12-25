@@ -1,0 +1,41 @@
+type,count,files
+Error,4,engine/asset/PNGDriver.h engine/core/ErrorList.h engine/core/OS.h engine/core/XMLParser.h
+Stats,3,engine/core/Profiling.h engine/rendering/Light2D.h engine/rendering/Texture.h
+AABB,2,engine/editor/Gizmo.h engine/rendering/Frustum.h
+Action,2,engine/core/UndoRedo.h engine/editor/Studio.h
+AnimParameter,2,engine/animation/AnimStateMachine.h engine/animation/BlendTrees.h
+AttenuationModel,2,engine/audio/Audio.h engine/audio/Audio3D.h
+AudioBus,2,engine/audio/Audio3D.h engine/audio/AudioMixer.h
+AudioSource,2,engine/audio/Audio.h engine/audio/Audio3D.h
+BVHAccelerationStructure,2,engine/rendering/BVHRayTracing.h engine/rendering/BVHRayTracingGPU.h
+ClothConstraint,2,engine/physics/ChaosPhysics.h engine/physics/ClothSimulation.h
+ClothParticle,2,engine/physics/ChaosPhysics.h engine/physics/ClothSimulation.h
+ComponentStorage,2,engine/ecs/ECS.h engine/ecs/Entity.h
+ComputePass,2,engine/rendering/Compute.h engine/rhi/ComputeScheduler.h
+DrawCommand,2,engine/editor/ImGui.h engine/rendering/GPUDrivenRenderer.h
+EaseType,2,engine/animation/AnimationPlayer.h engine/animation/Tween.h
+Engine,2,engine/core/Engine.h engine/physics/VehiclePhysics.h
+Entity,2,engine/ecs/ECS.h engine/ecs/Entity.h
+EntityHash,2,engine/ecs/ECS.h engine/ecs/Entity.h
+Fragment,2,engine/physics/ChaosPhysics.h engine/physics/RagdollDestruction.h
+JobSystem,2,engine/core/JobSystem.h engine/core/ThreadPool.h
+Joint,2,engine/physics/Constraints.h engine/physics/Constraints3D.h
+LODGroup,2,engine/rendering/Culling.h engine/rendering/LOD.h
+LODLevel,2,engine/rendering/Culling.h engine/rendering/LOD.h
+Material,2,engine/material/Cornflower.h engine/rhi/Material.h
+Mesh,2,engine/rendering/LOD.h shared/Mesh.h
+PBRMaterial,2,engine/rendering/BVHRayTracingGPU.h engine/rhi/Material.h
+Parser,2,engine/platform/MIDIDriver.h engine/scripting/Script.h
+Particle,2,engine/physics/SoftBody.h engine/rendering/ParticleSystem.h
+Profiler,2,engine/core/EngineLoop.h engine/core/Profiling.h
+Ray,2,engine/editor/Gizmo.h engine/rendering/RayTracing.h
+RayHit,2,engine/physics/Physics.h engine/rendering/RayTracing.h
+RayTracingPipeline,2,engine/rendering/BVHRayTracing.h engine/rendering/BVHRayTracingGPU.h
+SaveSystem,2,engine/core/SaveSystem.h engine/gameplay/SaveSystem.h
+SceneMeta,2,engine/ecs/SceneManager.h engine/editor/SceneInspector.h
+ScriptCompiler,2,engine/scripting/Script.h engine/scripting/ScriptVM.h
+Shape,2,engine/physics/Physics.h engine/physics/RagdollDestruction.h
+State,2,engine/asset/ImageLoader.h engine/core/HTTPClient.h
+Texture,2,engine/rendering/Texture.h shared/Texture.h
+Thread,2,engine/core/IP.h engine/core/Thread.h
+Vec3,2,engine/core/Marshalls.h engine/core/Math.h

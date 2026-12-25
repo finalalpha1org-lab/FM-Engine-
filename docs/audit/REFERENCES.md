@@ -1,0 +1,80 @@
+# Audit references: versions, commits, licences
+
+Collected 2026-12-25 from the GitHub REST API (`repos/<r>`, `repos/<r>/releases/latest`,
+`repos/<r>/commits/<tag>`, the licence file of each repository) and from the official
+Unity and Unreal documentation sites. "Commit" is the commit the release tag
+pointed to on that date (12-character prefix).
+
+**How these references may be used.**
+
+- Open-source code is a design and behaviour reference. Vendoring or porting it
+  is allowed only under its licence, with attribution recorded in
+  `THIRD_PARTY_NOTICES.md` (proposed in the roadmap, phase 0).
+- Unity and Unreal are proprietary. Only their public documentation is used,
+  and only for concepts and terminology.
+- No Unity or Unreal source code, and no copyrighted documentation text, may
+  enter this repository.
+
+## Open-source engines (architecture benchmarks)
+
+| Project | Release | Commit | Licence | Used for |
+|---|---|---|---|---|
+| [Godot](https://github.com/godotengine/godot) | 4.8-stable (2026-12-10) | `6b1d9928daae` | MIT | FM's primary porting source; working checkout used so far: `1d0a6fe` (master, 2026-12-22). Layout: `core/ servers/ scene/ modules/ drivers/ platform/ editor/ main/` |
+| [Bevy](https://github.com/bevyengine/bevy) | v0.20.1 (2026-10-28) | `a0577b5c6a7b` | Apache-2.0 / MIT | Crate-per-subsystem modularity (about 60 `crates/bevy_*`), ECS-first scheduling, render extract phase |
+| [O3DE](https://github.com/o3de/o3de) | 2610.0 (2026-11-20) | `b6122815be0e` | Apache-2.0 or MIT (choice) | `Code/Framework` (AzCore, AzFramework, AzNetworking, AzToolsFramework) plus optional **Gems** for features (Atom, PhysX, MiniAudio, RecastNavigation, Multiplayer…) |
+| [Filament](https://github.com/google/filament) | v1.82.0 (2026-12-14) | `7784a775b8cc` | Apache-2.0 | PBR reference, material system, backends |
+| [bgfx](https://github.com/bkaradzic/bgfx) | (no releases; master) | n/a | BSD-2-Clause | Cross-API renderer abstraction |
+| [Diligent Engine](https://github.com/DiligentGraphics/DiligentEngine) | v2.5.6 (2024-09-02) | n/a | Apache-2.0 | Modern RHI design (D3D12/Vulkan/Metal/WebGPU) |
+
+## Focused libraries (candidates to depend on, by domain)
+
+| Domain | Project | Release | Commit | Licence |
+|---|---|---|---|---|
+| Platform / window / input / gamepad | [SDL3](https://github.com/libsdl-org/SDL) | release-3.4.22 (2026-12-01) | `4efb4a0d95e8` | Zlib |
+| 3D physics | [Jolt Physics](https://github.com/jrouwe/JoltPhysics) | v5.7.0 (2026-11-14) | `cf16769bb0ed` | MIT |
+| 2D physics | [Box2D](https://github.com/erincatto/box2d) | v3.2.0 (2026-10-19) | `178495ba3569` | MIT |
+| 3D physics (legacy) | [Bullet3](https://github.com/bulletphysics/bullet3) | 3.25 (2022-04-24) | n/a | Zlib (except Extras) |
+| Audio device + decoding | [miniaudio](https://github.com/mackron/miniaudio) | 0.11.26 (2026-10-31) | `877ea4a7c260` | Public domain or MIT-0 (choice) |
+| glTF | [cgltf](https://github.com/jkuhlmann/cgltf) | v1.15 (2025-02-09) | `360db1a95480` | MIT |
+| glTF (fast, C++17) | [fastgltf](https://github.com/spnda/fastgltf) | v1.0.3 (2026-12-20) | `9a4233aec7d4` | MIT |
+| glTF (current FM reference) | [tinygltf](https://github.com/syoyo/tinygltf) | v3.1.0 (2026-11-07) | n/a | MIT |
+| FBX | [ufbx](https://github.com/ufbx/ufbx) | (no releases) | n/a | MIT or public domain |
+| Images | [stb](https://github.com/nothings/stb) | (no releases) | n/a | MIT or public domain |
+| GPU textures | [KTX-Software](https://github.com/KhronosGroup/KTX-Software) | v4.4.2 (2025-10-04) | `4d6fc70eaf62` | Apache-2.0 |
+| GPU textures | [basis_universal](https://github.com/BinomialLLC/basis_universal) | v2_50_final_snapshot (2026-12-22) | n/a | Apache-2.0 |
+| Mesh processing / LOD | [meshoptimizer](https://github.com/zeux/meshoptimizer) | v1.3 (2026-09-25) | `9e1f07b159d3` | MIT |
+| ECS | [EnTT](https://github.com/skypjack/entt) | v4.0.0 (2026-07-23) | `85c6bba01404` | MIT |
+| ECS | [flecs](https://github.com/SanderMertens/flecs) | v4.2.0 (2026-11-04) | `6566d4b7bdc5` | MIT |
+| Navigation | [Recast/Detour](https://github.com/recastnavigation/recastnavigation) | v1.6.0 (2023-05-21) | `6dc1667f5803` | Zlib |
+| WebGPU implementation | [Dawn](https://github.com/google/dawn) | v20261223.164059 | n/a | BSD-3-Clause |
+| WebGPU implementation | [wgpu-native](https://github.com/gfx-rs/wgpu-native) | v29.0.1.1 (2026-06-23) | n/a | Apache-2.0 / MIT |
+| Vulkan memory | [VulkanMemoryAllocator](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator) | v3.5.0 (2026-10-26) | `0f1a757da579` | MIT |
+| Vulkan headers (compile check used in this audit) | [Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers) | main | `b32b336` (2026-12-18) | Apache-2.0 / MIT |
+| Shaders | [Slang](https://github.com/shader-slang/slang) | v2026.24.2 (2026-12-18) | `b657bfa72633` | Apache-2.0 WITH LLVM-exception |
+| Shaders | [glslang](https://github.com/KhronosGroup/glslang) | 16.7.0 (2026-12-01) | n/a | BSD-3 / mixed (see LICENSE.txt) |
+| Shaders | [SPIRV-Cross](https://github.com/KhronosGroup/SPIRV-Cross) | main | n/a | Apache-2.0 |
+| Upscaling | [AMD FidelityFX SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK) | v2.4.0 (2026-10-28) | n/a | Samples MIT; check `Kits/FidelityFX/docs/license.md` for each component |
+| Upscaling | [NVIDIA Streamline](https://github.com/NVIDIA-RTX/Streamline) | v2.14.16 (2026-10-16) | n/a | NVIDIA proprietary licence. Optional plugin only; never vendor it into the MIT tree |
+| Text shaping | [HarfBuzz](https://github.com/harfbuzz/harfbuzz) | 15.2.0 (2026-11-19) | `ed51d202cfd0` | Old MIT |
+| SDF fonts | [msdfgen](https://github.com/Chlumsky/msdfgen) | v1.13.1 (2026-11-11) | n/a | MIT |
+| Scripting | [Luau](https://github.com/luau-lang/luau) | 0.751 (2026-12-18) | `658989e5a686` | MIT |
+| Tools UI | [Dear ImGui](https://github.com/ocornut/imgui) | v1.93.1 (2026-11-26) | `1ddd7ee13d12` | MIT |
+| Profiling | [Tracy](https://github.com/wolfpld/tracy) | v0.15.1 (2026-12-18) | `460c346d4ffa` | BSD-3-Clause |
+| Logging | [spdlog](https://github.com/gabime/spdlog) | v1.17.0 (2026-01-04) | n/a | MIT |
+| Networking | [GameNetworkingSockets](https://github.com/ValveSoftware/GameNetworkingSockets) | v1.6.1 (2026-10-03) | `d534c19aa760` | BSD-3-Clause |
+| Networking | [ENet](https://github.com/lsalzman/enet) | (no releases) | n/a | MIT |
+| Testing | [doctest](https://github.com/doctest/doctest) | v2.5.3 (2026-07-06) | `2d0a9359a60c` | MIT |
+| Testing | [Catch2](https://github.com/catchorg/Catch2) | v3.16.1 | n/a | BSL-1.0 |
+| Testing | [GoogleTest](https://github.com/google/googletest) | v1.18.0 | n/a | BSD-3-Clause |
+
+## Official proprietary-engine documentation (concepts only)
+
+| Topic | Source | Concept taken |
+|---|---|---|
+| Module system | [Unreal Engine Modules (UE 5.8)](https://dev.epicgames.com/documentation/en-us/unreal-engine/unreal-engine-modules), [Unreal Build Tool (UE 5.9)](https://dev.epicgames.com/documentation/unreal-engine/unreal-build-tool-in-unreal-engine?lang=en-US) | Each module has Public/Private folders, declared dependencies, and only modules in the dependency chain are compiled |
+| Render graph | [Render Dependency Graph (UE 5.9)](https://dev.epicgames.com/documentation/en-us/unreal-engine/render-dependency-graph-in-unreal-engine) | Setup and execute timelines, transient resource aliasing, pass culling, split barriers, validation |
+| Large worlds | [World Partition (UE 5.9)](https://dev.epicgames.com/documentation/en-us/unreal-engine/world-partition-in-unreal-engine) | One persistent level split into grid cells, streamed by distance from streaming sources |
+| Testing | [Automation Test Framework (UE 5.8)](https://dev.epicgames.com/documentation/en-us/unreal-engine/automation-test-framework-in-unreal-engine) | Unit, feature and smoke tiers; smoke tests finish within 1 s |
+| Render pipeline | [Unity SRP fundamentals (6.5)](https://docs.unity3d.com/6000.5/Documentation/Manual/scriptable-render-pipeline-introduction.html) | Thin scriptable layer; render-pipeline asset and instance; commands deferred until Submit |
+| ECS | [Unity Entities archetypes (6.4)](https://docs.unity3d.com/Packages/com.unity.entities@6.4/manual/concepts-archetypes.html) | 16 KiB chunks per archetype, tightly packed arrays, swap-remove |
+| Asset pipeline | [Unity Asset Database contents (6000.2)](https://docs.unity3d.com/6000.2/Documentation/Manual/asset-database-contents.html) | Source asset to cached artifact; GUID in sidecar metadata; dependency-tracked reimport |
