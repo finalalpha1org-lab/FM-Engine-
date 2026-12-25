@@ -147,7 +147,9 @@ static void testIPAddress() {
 
     fm::IPAddress ip2("0.0.0.0");
     CHECK(ip2.isValid(), "0.0.0.0 is valid");
-    CHECK(ip2.isWildcard(), "0.0.0.0 is wildcard");
+    // Godot semantics: only "*" is the wildcard; 0.0.0.0 is a valid address.
+    CHECK(!ip2.isWildcard(), "0.0.0.0 is not the wildcard");
+    CHECK(fm::IPAddress("*").isWildcard() && !fm::IPAddress("*").isValid(), "\"*\" is the wildcard");
 
     CHECK(ip1 == fm::IPAddress("192.168.1.1"), "equality");
     CHECK(ip1 != ip2, "inequality");

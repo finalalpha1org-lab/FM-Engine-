@@ -15,8 +15,8 @@ was ported onto a backend interface FM can test headlessly.
 | (core/os) `midi_driver.*` | MIDIDriver::Parser, send_event | `engine/platform/MIDIDriver.h` | **Ported** (parser 1:1; QUARTER_FRAME / SONG_POSITION / SONG_SELECT payloads decoded, which Godot leaves unimplemented) |
 | `alsamidi/`, `coremidi/`, `winmidi/` | per-OS MIDI input | `MIDIDriver::addInput/feedInput`, `MIDIDriverMemory` | **Ideology ported**: dense device indices for inputs that opened, connected-input names, per-input parser, serialised feeding |
 | `png/` | png_driver_common, image_loader_png, resource_saver_png | `engine/asset/PNGDriver.h` (+ `ImageLoader::loadPNG`) | **Ported** without libpng: every colour type and bit depth, Adam7, PLTE/tRNS, CRC, gAMA/sRGB, encoder, `"PNG "` lossless pack, save to buffer or file |
-| `unix/` | os_unix, file_access_unix(+pipe), dir_access_unix, thread_posix, net_socket_unix, ip_unix, syslog_logger | `engine/core/OS.h`, `FileAccess.h`, `FileAccessPipe.h`, `DirAccess.h`, `Thread.h`, `Hashing.h`, `PlatformPath.h` | **Ported** (files, folders, pipes, processes, env, locale, time, system info, threads). Still to do: net_socket / ip / syslog |
-| `windows/` | file/dir/os/thread/ip/socket (Win32) | the same headers (POSIX and Win32 in one file) | **Ported** for files/dirs/OS/threads (compile- and link-checked with the mingw toolchain). Still to do: net_socket_winsock / ip |
+| `unix/` | os_unix, file_access_unix(+pipe), dir_access_unix, thread_posix, net_socket_unix, ip_unix, syslog_logger | `engine/core/OS.h`, `FileAccess.h`, `FileAccessPipe.h`, `DirAccess.h`, `Thread.h`, `Hashing.h`, `PlatformPath.h`, `NetSocket.h`, `IP.h`, `IPAddress.h`, `SyslogLogger.h` | **Ported** (files, folders, pipes, processes, env, locale, time, system info, threads, sockets, resolver, interfaces, syslog) |
+| `windows/` | file/dir/os/thread/ip/socket (Win32) | the same headers (POSIX and Win32 in one file) | **Ported** for files/dirs/OS/threads/net_socket_winsock/ip_windows (compile- and link-checked with the mingw toolchain, `-lws2_32 -ladvapi32 -liphlpapi`) |
 | `sdl/` | joypad_sdl | `engine/platform/Input*.h` | Next: SDL GameControllerDB mapping parse plus axis normalisation `((v-min)/(max-min)-0.5)*2` and trigger `v/max` |
 | `apple/`, `apple_embedded/` | os_log logger, thread naming, iOS display server | platform layer | Platform-specific; logger/thread pieces to review with `unix/` |
 | `accesskit/` | AccessibilityServer | — | Not started (FM has no accessibility server yet) |
@@ -84,7 +84,41 @@ Adler-32, rejects truncated streams, and caps output size.
   - Exceptions escaping a callback are contained.
   - TSan found a race in an intermediate version (the id was published after the thread started), and it is fixed with Godot's order.
 
+**Network** (`NetSocket.h`, `IP.h`, `IPAddress.h`, `SyslogLogger.h`)
+
+Every file's header comment lists what is kept 1:1 and what is fixed. In short:
+
+- `NetSocket` puts Godot's API and error codes (`net_socket_unix`, `net_socket_winsock`) into one class. It covers TCP, UDP and Unix-domain sockets, and `TYPE_ANY` opens a dual-stack socket that falls back to IPv4. Fixes over Godot:
+  - **EINTR:** I/O calls retry, poll retries with the remaining timeout, and connect reports `ERR_BUSY`. Godot turned signals such as SIGCHLD into `FAILED`.
+  - **poll:** `POLLNVAL` counts as an error. Godot reported a closed descriptor as ready.
+  - **Close-on-exec:** set atomically with `SOCK_CLOEXEC`/`accept4`, also on accepted Unix sockets. `setCloseOnExecEnabled(false)` really clears it.
+  - **Unix bind:**
+    - The path is marked for unlink only after bind succeeds; Godot could delete another process's socket.
+    - A live socket at the path returns `ERR_ALREADY_IN_USE`.
+    - Symlinks and non-socket files return `ERR_ALREADY_EXISTS`.
+    - The full `sun_path` length is usable.
+  - **Windows:** `SIO_UDP_CONNRESET`/`NETRESET` go through `WSAIoctl`, and a UDP `WSAECONNRESET` returns `ERR_BUSY`.
+  - **Multicast:** an empty interface name lets the OS choose.
+- `IP` provides Godot's resolver queue (256 slots, cache, `clear_cache`) and local interfaces (`getifaddrs` / `GetAdaptersAddresses`) behind a pluggable backend. Fixes over Godot:
+  - A per-slot generation counter prevents an erased-and-reused slot from receiving a stale answer (ABA).
+  - The backend is destroyed only after the thread has been joined. Godot destroyed the platform class while its thread could still call into it.
+  - Hostnames containing NUL or longer than 253 bytes are rejected.
+  - Single-threaded WASI resolves inline.
+- `IPAddress` keeps Godot's semantics: 16 bytes, IPv4 stored mapped, and `"*"` as the wildcard. Fuzzing 200k strings against glibc `inet_pton`/`inet_ntop` found three parser bugs that Godot also has, and all three are fixed:
+  - Godot accepts `1:2:3:4:5:6:7::8`, where `::` stands for zero groups.
+  - Godot accepts `0:0:0:0:0:ffff::1.2.3.4`.
+  - Godot rewrites `0:0:0:0:ffff::1.2.3.4` to `::ffff:1.2.3.4`.
+  - `toRFC5952String` adds the compressed form.
+- `SyslogLogger` (`syslog_logger`) is a `LogSink` with Godot's priorities and error format. Messages always go through `syslog("%s", …)`, null fields become empty strings, and an injectable writer allows tests and non-POSIX builds.
+
 ## Verification
+
+- `tests/net_socket_test.cpp`: 325 checks, clean under ASan+UBSan and TSan. They cover:
+  - TCP and UDP over IPv4, IPv6 and dual-stack, multicast on `lo`, and Unix sockets.
+  - EINTR via `setitimer`, SIGPIPE, CLOEXEC, and the resolver with a fake backend, including destroying it during a lookup.
+  - The IPAddress fuzzing above.
+- Cross-builds: Windows (zig/mingw, linked), macOS (aarch64, compiled) and wasm32-wasi (linked and run under Node's WASI).
+- `godot_core3`: 68 checks (the IPAddress wildcard test was updated).
 
 - `tests/drivers_test.cpp`: 203 checks, run under ASan+UBSan and under TSan.
 - `tests/drivers_os_test.cpp`: 277 checks covering files, folders, pipes, OS processes/env/locale/time/system info and threads. It is clean under ASan+UBSan and TSan, and the Windows build compiles and links with zig/mingw (`-lws2_32 -ladvapi32`). The existing `godot_core*` suites keep their baselines (core 129, core2 95, core4 57, core8 66).

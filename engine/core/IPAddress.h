@@ -1,32 +1,45 @@
 // ============================================================================
-// FM Engine — Core: IPAddress (ported from Godot core/io/ip_address.h, MIT)
+// FM Engine — Core: IPAddress (ported from Godot core/io/ip_address.{h,cpp},
+// commit 1d0a6fe, MIT)
 // ----------------------------------------------------------------------------
-// An IPv4/IPv6 address representation, ported from Godot's IPAddress,
-// adapted to FM Engine.
+// One 16-byte IPv6 address; IPv4 addresses are stored IPv4-mapped
+// (::ffff:a.b.c.d) exactly like Godot, so a dual-stack socket can use any
+// address directly and NetSocket can memcpy it into sockaddr_in6.
 //
-//   IPAddress — represents an IPv4 or IPv6 address with:
-//               - parse from string ("192.168.1.1" or "::1")
-//               - serialize to string
-//               - compare equality
-//               - IPv4/IPv6 access
-//               - wildcard (0.0.0.0 / ::) detection
+// Kept 1:1 from Godot:
+//   * "*" is the wildcard (bind to any address); it is *not* a valid address.
+//   * Strings containing ':' and shorter than 40 chars are parsed as IPv6
+//     (one "::" shortening, 1-4 hex digits per group, "::ffff:1.2.3.4"
+//     mapped form); strings shorter than 16 chars as IPv4.
+//   * toString(): dotted quad for IPv4, otherwise 8 lower-case hex groups
+//     without shortening ("0:0:0:0:0:0:0:1"), "*" for the wildcard.
+//   * operator== is false when either side is invalid (Godot semantics).
+//   * IPAddress(a,b,c,d) builds a mapped IPv4; with is_v6 each argument is
+//     a big-endian 32-bit word.
 //
-// Design notes (from Godot):
-//   - Uses a union of field8[16], field16[8], field32[4] for compact
-//     storage of both IPv4 (4 bytes) and IPv6 (16 bytes).
-//   - valid + wildcard flags track state.
-//
-// FM Engine adaptation:
-//   - Uses std::string instead of Godot's String.
-//   - Same union layout for memory efficiency.
+// Fixed / added over Godot (and over FM's previous port, which stored IPv4
+// in bytes 0..3, printed IPv6 groups in host byte order and accepted
+// "0x10::", " 1::" and groups > 0xffff through std::stoul):
+//   * IPv4 octets with leading zeros ("010.1.1.1") are rejected. Many
+//     resolvers read them as octal, so accepting them lets an address
+//     filter be bypassed (CVE-2021-29921 class); inet_pton rejects them too.
+//   * toRFC5952String(): canonical IPv6 text ("::1", "2001:db8::1",
+//     "::ffff:1.2.3.4") for logs and URLs.
+//   * "::" standing for zero groups ("1:2:3:4:5:6:7::8") is rejected
+//     (RFC 4291 §2.2), and so is "0:0:0:0:0:ffff::1.2.3.4"; Godot also
+//     turned "0:0:0:0:ffff::1.2.3.4" (FFFF not next to the IPv4 part) into
+//     ::ffff:1.2.3.4. Both found by fuzzing against glibc inet_pton.
+//   * Hash functor for unordered containers.
 //
 // License: MIT (ported from Godot Engine) / FM Engine.
 // ============================================================================
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
+#include <cstdio>
+#include <cstring>
 #include <string>
-#include <vector>
 
 namespace fm {
 
@@ -46,262 +59,254 @@ private:
     bool valid = false;
     bool wildcard = false;
 
+    static std::uint16_t bswap16(std::uint16_t v) { return static_cast<std::uint16_t>((v << 8) | (v >> 8)); }
+
+    // Godot _parse_ipv6, line by line. Groups are accumulated in host order
+    // and byte-swapped to network order when complete.
+    static bool parseIPv6(const std::string& s, IPAddress& r) {
+        const int len = static_cast<int>(s.size());
+        int cur = 0;
+        int shift = -1;
+        for (int i = 0; i < len; i++) {
+            for (int j = i; j < len; j++) {
+                const char c = s[j];
+                if (c == ':') {
+                    if (j + 1 == len) return false;  // Can't end with a colon (unless part of "::").
+                    if (s[j + 1] == ':') {
+                        if (shift > -1) return false;  // Only one shortening allowed.
+                        shift = (j == 0) ? cur : cur + 1;
+                        j++;
+                    } else if (i == j) {
+                        return false;  // Stray colon.
+                    }
+                    i = j;
+                    break;
+                }
+                if (j - i > 3) return false;  // More than 4 hex digits.
+                if (c >= '0' && c <= '9') {
+                    r.field16[cur] = static_cast<std::uint16_t>((r.field16[cur] << 4) | (c - '0'));
+                } else if (c >= 'a' && c <= 'f') {
+                    r.field16[cur] = static_cast<std::uint16_t>((r.field16[cur] << 4) | (10 + (c - 'a')));
+                } else if (c >= 'A' && c <= 'F') {
+                    r.field16[cur] = static_cast<std::uint16_t>((r.field16[cur] << 4) | (10 + (c - 'A')));
+                } else if (c == '.') {
+                    // IPv4-mapped IPv6 ("::FFFF:127.0.0.1").
+                    if (cur < 1 || r.field16[cur - 1] != 0xFFFF) return false;  // Must follow FFFF.
+                    if (shift < 0 && cur != 6) return false;  // "0:0:0:0:0:FFFF:127.0.0.1".
+                    // FM: "::" right before the IPv4 part means FFFF is not
+                    // adjacent to it ("0:0:0:0:ffff::1.2.3.4" is not a mapped
+                    // address; Godot rewrote it to ::ffff:1.2.3.4), and "::"
+                    // must still stand for at least one group (6 groups +
+                    // "::" + IPv4 is too long; a leading "::" counted its own).
+                    if (shift >= 0 && shift == cur) return false;
+                    if ((shift > 0 && cur > 5) || (shift == 0 && cur > 6)) return false;
+                    r.field16[cur] = 0;
+                    r.field16[cur - 1] = 0;
+                    while (cur > 0) {  // Only zero groups allowed before FFFF.
+                        cur--;
+                        if (r.field16[cur] != 0) return false;
+                    }
+                    r.field16[5] = 0xFFFF;
+                    return parseIPv4(s, i, &r.field8[12]);
+                } else {
+                    return false;
+                }
+                if (j + 1 == len) i = j;
+            }
+            r.field16[cur] = bswap16(r.field16[cur]);
+            cur += 1;
+            if (cur > 8 || (cur == 8 && i + 1 != len)) return false;
+        }
+        if (shift < 0) return cur == 8;           // Needs 8 groups.
+        if (shift > 7) return false;               // Can't shorten more than this.
+        // FM: "::" must stand for at least one group. Godot accepts
+        // "1:2:3:4:5:6:7::8" (8 explicit groups + "::"). A leading "::"
+        // (shift 0) already counted its zero group, so 8 is fine there.
+        if (cur == 8 && shift > 0) return false;
+        if (shift == cur || cur == 8) return true; // Nothing to move (fields are zeroed).
+        const int pad = 8 - cur;
+        const int blankEnd = shift + pad;
+        for (int i = 7; i > shift; i--) {
+            if (i < blankEnd) {
+                r.field16[i] = 0;
+            } else {
+                r.field16[i] = r.field16[i - pad];
+                r.field16[i - pad] = 0;
+            }
+        }
+        return true;
+    }
+
+    // Godot _parse_ipv4 plus the leading-zero rule.
+    static bool parseIPv4(const std::string& s, int start, std::uint8_t* dest) {
+        const int len = static_cast<int>(s.size());
+        int cur = 0;
+        unsigned next = 0;
+        int digits = 0;
+        bool leadingZero = false;
+        for (int i = start; i < len; i++) {
+            const char c = s[i];
+            if (c == '.') {
+                if (digits == 0) return false;
+                dest[cur] = static_cast<std::uint8_t>(next);
+                next = 0;
+                digits = 0;
+                leadingZero = false;
+                cur++;
+                if (cur > 3) return false;
+            } else if (c >= '0' && c <= '9') {
+                if (leadingZero) return false;  // "01", "00": ambiguous (octal) — rejected.
+                if (digits == 0 && c == '0') leadingZero = true;
+                digits++;
+                next = next * 10 + static_cast<unsigned>(c - '0');
+                if (next > 255) return false;
+            } else {
+                return false;  // Invalid character.
+            }
+        }
+        if (digits == 0) return false;
+        dest[cur] = static_cast<std::uint8_t>(next);
+        return cur == 3;
+    }
+
 public:
     IPAddress() { clear(); }
 
-    IPAddress(const std::string& pString) {
+    IPAddress(const std::string& s) {  // NOLINT: implicit like Godot's String ctor.
         clear();
-        if (pString.empty()) return;
-        // Try IPv4 first (simpler), then IPv6.
-        if (parseIPv4(pString, 0, field8)) {
-            valid = true;
-            bool allZero = true;
-            for (int i = 0; i < 16; ++i) {
-                if (field8[i] != 0) { allZero = false; break; }
-            }
-            wildcard = allZero;
-            return;
-        }
-        if (parseIPv6(pString, *this)) {
-            valid = true;
-            bool allZero = true;
-            for (int i = 0; i < 16; ++i) {
-                if (field8[i] != 0) { allZero = false; break; }
-            }
-            wildcard = allZero;
+        if (s == "*") {
+            wildcard = true;  // Not a valid address.
+        } else if (s.size() < IPV6_MAX_STRING_LENGTH && s.find(':') != std::string::npos) {
+            valid = parseIPv6(s, *this);
+            if (!valid) std::memset(field8, 0, sizeof(field8));
+        } else if (s.size() < IPV4_MAX_STRING_LENGTH) {
+            field16[5] = 0xFFFF;
+            valid = parseIPv4(s, 0, &field8[12]);
+            if (!valid) std::memset(field8, 0, sizeof(field8));
         }
     }
+    IPAddress(const char* s) : IPAddress(std::string(s ? s : "")) {}  // NOLINT
 
-    IPAddress(std::uint32_t pA, std::uint32_t pB, std::uint32_t pC,
-              std::uint32_t pD, bool pIsV6 = false) {
+    IPAddress(std::uint32_t a, std::uint32_t b, std::uint32_t c, std::uint32_t d, bool isV6 = false) {
         clear();
-        field8[0] = static_cast<std::uint8_t>(pA & 0xFF);
-        field8[1] = static_cast<std::uint8_t>((pA >> 8) & 0xFF);
-        field8[2] = static_cast<std::uint8_t>((pA >> 16) & 0xFF);
-        field8[3] = static_cast<std::uint8_t>((pA >> 24) & 0xFF);
-        field8[4] = static_cast<std::uint8_t>(pB & 0xFF);
-        field8[5] = static_cast<std::uint8_t>((pB >> 8) & 0xFF);
-        field8[6] = static_cast<std::uint8_t>((pB >> 16) & 0xFF);
-        field8[7] = static_cast<std::uint8_t>((pB >> 24) & 0xFF);
-        field8[8] = static_cast<std::uint8_t>(pC & 0xFF);
-        field8[9] = static_cast<std::uint8_t>((pC >> 8) & 0xFF);
-        field8[10] = static_cast<std::uint8_t>((pC >> 16) & 0xFF);
-        field8[11] = static_cast<std::uint8_t>((pC >> 24) & 0xFF);
-        field8[12] = static_cast<std::uint8_t>(pD & 0xFF);
-        field8[13] = static_cast<std::uint8_t>((pD >> 8) & 0xFF);
-        field8[14] = static_cast<std::uint8_t>((pD >> 16) & 0xFF);
-        field8[15] = static_cast<std::uint8_t>((pD >> 24) & 0xFF);
         valid = true;
-        if (pIsV6) {
-            // Mark as IPv6 by checking if it's not a valid IPv4.
+        if (!isV6) {
+            field16[5] = 0xFFFF;
+            field8[12] = static_cast<std::uint8_t>(a);
+            field8[13] = static_cast<std::uint8_t>(b);
+            field8[14] = static_cast<std::uint8_t>(c);
+            field8[15] = static_cast<std::uint8_t>(d);
+        } else {
+            const std::uint32_t w[4] = {a, b, c, d};
+            for (int k = 0; k < 4; ++k) {
+                field8[k * 4 + 0] = static_cast<std::uint8_t>(w[k] >> 24);
+                field8[k * 4 + 1] = static_cast<std::uint8_t>(w[k] >> 16);
+                field8[k * 4 + 2] = static_cast<std::uint8_t>(w[k] >> 8);
+                field8[k * 4 + 3] = static_cast<std::uint8_t>(w[k]);
+            }
         }
-        // Check wildcard.
-        bool allZero = true;
-        for (int i = 0; i < 16; ++i) {
-            if (field8[i] != 0) { allZero = false; break; }
-        }
-        wildcard = allZero;
     }
 
     void clear() {
-        for (int i = 0; i < 16; ++i) field8[i] = 0;
+        std::memset(field8, 0, sizeof(field8));
         valid = false;
         wildcard = false;
     }
 
     bool isWildcard() const { return wildcard; }
     bool isValid() const { return valid; }
+    bool isIPv4() const { return field32[0] == 0 && field32[1] == 0 && field16[4] == 0 && field16[5] == 0xFFFF; }
 
-    bool isIPv4() const {
-        return valid && field8[0] <= 255 && field8[1] <= 255 &&
-               field8[2] <= 255 && field8[3] <= 255 &&
-               field8[4] == 0 && field8[5] == 0 && field8[6] == 0 &&
-               field8[7] == 0 && field8[8] == 0 && field8[9] == 0 &&
-               field8[10] == 0 && field8[11] == 0 && field8[12] == 0 &&
-               field8[13] == 0 && field8[14] == 0 && field8[15] == 0;
-    }
-
-    const std::uint8_t* getIPv4() const { return field8; }
-    void setIPv4(const std::uint8_t* pIp) {
-        for (int i = 0; i < 4; ++i) field8[i] = pIp[i];
-        for (int i = 4; i < 16; ++i) field8[i] = 0;
+    // Godot returns the mapped tail even for IPv6 (never null).
+    const std::uint8_t* getIPv4() const { return &field8[12]; }
+    void setIPv4(const std::uint8_t* ip) {
+        clear();
         valid = true;
-        bool allZero = true;
-        for (int i = 0; i < 16; ++i) {
-            if (field8[i] != 0) { allZero = false; break; }
-        }
-        wildcard = allZero;
+        field16[5] = 0xFFFF;
+        std::memcpy(&field8[12], ip, 4);
     }
-
     const std::uint8_t* getIPv6() const { return field8; }
-    void setIPv6(const std::uint8_t* pBuf) {
-        for (int i = 0; i < 16; ++i) field8[i] = pBuf[i];
+    void setIPv6(const std::uint8_t* buf) {
+        clear();
         valid = true;
-        bool allZero = true;
-        for (int i = 0; i < 16; ++i) {
-            if (field8[i] != 0) { allZero = false; break; }
-        }
-        wildcard = allZero;
+        std::memcpy(field8, buf, 16);
     }
 
     std::string toString() const {
+        if (wildcard) return "*";
         if (!valid) return "";
+        char buf[48];
         if (isIPv4()) {
-            char buf[IPV4_MAX_STRING_LENGTH];
-            std::snprintf(buf, sizeof(buf), "%u.%u.%u.%u",
-                          field8[0], field8[1], field8[2], field8[3]);
-            return buf;
-        } else {
-            char buf[IPV6_MAX_STRING_LENGTH];
-            std::snprintf(buf, sizeof(buf),
-                          "%x:%x:%x:%x:%x:%x:%x:%x",
-                          field16[0], field16[1], field16[2], field16[3],
-                          field16[4], field16[5], field16[6], field16[7]);
+            std::snprintf(buf, sizeof buf, "%u.%u.%u.%u", field8[12], field8[13], field8[14], field8[15]);
             return buf;
         }
+        std::string out;
+        for (int i = 0; i < 8; i++) {
+            if (i > 0) out += ':';
+            std::snprintf(buf, sizeof buf, "%x", static_cast<unsigned>((field8[i * 2] << 8) | field8[i * 2 + 1]));
+            out += buf;
+        }
+        return out;
     }
-
     explicit operator std::string() const { return toString(); }
 
-    bool operator==(const IPAddress& pIp) const {
-        if (pIp.valid != valid) return false;
-        if (!valid) return false;
-        for (int i = 0; i < 4; i++) {
-            if (field32[i] != pIp.field32[i]) return false;
+    // RFC 5952 §4: lower case, no leading zeros, the longest run (>= 2) of
+    // zero groups shortened to "::" (first one on ties), mapped IPv4 as
+    // "::ffff:a.b.c.d".
+    std::string toRFC5952String() const {
+        if (wildcard) return "*";
+        if (!valid) return "";
+        char buf[48];
+        if (isIPv4()) {
+            std::snprintf(buf, sizeof buf, "::ffff:%u.%u.%u.%u", field8[12], field8[13], field8[14], field8[15]);
+            return buf;
         }
-        return true;
+        unsigned g[8];
+        for (int i = 0; i < 8; i++) g[i] = static_cast<unsigned>((field8[i * 2] << 8) | field8[i * 2 + 1]);
+        int bestStart = -1, bestLen = 0;
+        for (int i = 0; i < 8;) {
+            if (g[i] != 0) { ++i; continue; }
+            int j = i;
+            while (j < 8 && g[j] == 0) ++j;
+            if (j - i > bestLen) { bestStart = i; bestLen = j - i; }
+            i = j;
+        }
+        if (bestLen < 2) bestStart = -1;
+        std::string out;
+        for (int i = 0; i < 8; i++) {
+            if (i == bestStart) {
+                out += "::";
+                i += bestLen - 1;
+                continue;
+            }
+            if (!out.empty() && out.back() != ':') out += ':';
+            std::snprintf(buf, sizeof buf, "%x", g[i]);
+            out += buf;
+        }
+        return out;
     }
 
-    bool operator!=(const IPAddress& pIp) const {
-        if (pIp.valid != valid) return true;
-        if (!valid) return true;
-        for (int i = 0; i < 4; i++) {
-            if (field32[i] != pIp.field32[i]) return true;
-        }
+    bool operator==(const IPAddress& o) const {
+        if (o.valid != valid || !valid) return false;
+        return std::memcmp(field8, o.field8, 16) == 0;
+    }
+    bool operator!=(const IPAddress& o) const { return !(*this == o); }
+
+    static bool isValidIPAddress(const std::string& s) {
+        IPAddress a;
+        if (s.size() < IPV6_MAX_STRING_LENGTH && s.find(':') != std::string::npos) return parseIPv6(s, a);
+        if (s.size() < IPV4_MAX_STRING_LENGTH) return parseIPv4(s, 0, &a.field8[12]);
         return false;
     }
 
-    static bool isValidIPAddress(const std::string& pString) {
-        IPAddress ip(pString);
-        return ip.isValid();
-    }
-
-private:
-    static bool parseIPv4(const std::string& pString, int pStart,
-                          std::uint8_t* rDest) {
-        int len = static_cast<int>(pString.size());
-        int numDots = 0;
-        for (int i = pStart; i < len; ++i) {
-            if (pString[i] == '.') numDots++;
+    struct Hash {
+        std::size_t operator()(const IPAddress& a) const {
+            std::uint64_t h = 1469598103934665603ull;  // FNV-1a
+            for (int i = 0; i < 16; ++i) { h ^= a.field8[i]; h *= 1099511628211ull; }
+            h ^= static_cast<std::uint64_t>(a.valid) | (static_cast<std::uint64_t>(a.wildcard) << 1);
+            return static_cast<std::size_t>(h * 1099511628211ull);
         }
-        if (numDots != 3) return false;
-
-        int curVal = 0;
-        int curCount = 0;
-        int idx = 0;
-        for (int i = pStart; i <= len; ++i) {
-            char c = (i < len) ? pString[i] : '.';
-            if (c == '.' || c == '\0') {
-                if (curCount == 0) return false;
-                if (curVal > 255) return false;
-                rDest[idx++] = static_cast<std::uint8_t>(curVal);
-                curVal = 0;
-                curCount = 0;
-                if (c == '\0') break;
-            } else if (c >= '0' && c <= '9') {
-                curVal = curVal * 10 + (c - '0');
-                curCount++;
-                if (curCount > 3) return false;
-            } else {
-                return false;
-            }
-        }
-        return idx == 4;
-    }
-
-    static bool parseIPv6(const std::string& pString, IPAddress& rIp) {
-        // Simple IPv6 parser: handles :: compression.
-        // For the port, we'll handle the common case of full or
-        // partially compressed IPv6 addresses.
-        // Split by "::"
-        auto dblColon = pString.find("::");
-        std::vector<std::string> left, right;
-        if (dblColon != std::string::npos) {
-            std::string before = pString.substr(0, dblColon);
-            std::string after = pString.substr(dblColon + 2);
-            if (!before.empty()) {
-                auto comma = before.find(',');
-                // Simple split by ':'
-                std::string part;
-                for (char c : before) {
-                    if (c == ':') {
-                        if (!part.empty()) left.push_back(part);
-                        part.clear();
-                    } else {
-                        part += c;
-                    }
-                }
-                if (!part.empty()) left.push_back(part);
-            }
-            if (!after.empty()) {
-                std::string part;
-                for (char c : after) {
-                    if (c == ':') {
-                        if (!part.empty()) right.push_back(part);
-                        part.clear();
-                    } else {
-                        part += c;
-                    }
-                }
-                if (!part.empty()) right.push_back(part);
-            }
-        } else {
-            std::string part;
-            for (char c : pString) {
-                if (c == ':') {
-                    if (!part.empty()) left.push_back(part);
-                    part.clear();
-                } else {
-                    part += c;
-                }
-            }
-            if (!part.empty()) left.push_back(part);
-        }
-
-        // Parse hex groups into 16-bit values.
-        std::vector<std::uint16_t> groups;
-        for (const auto& g : left) {
-            try { groups.push_back(
-                static_cast<std::uint16_t>(std::stoul(g, nullptr, 16))); }
-            catch (...) { return false; }
-        }
-        for (const auto& g : right) {
-            try { groups.push_back(
-                static_cast<std::uint16_t>(std::stoul(g, nullptr, 16))); }
-            catch (...) { return false; }
-        }
-
-        if (groups.size() > 8) return false;
-
-        // Fill in the zero groups for ::
-        if (dblColon != std::string::npos) {
-            int zeroCount = 8 - static_cast<int>(groups.size());
-            if (zeroCount < 1) return false;
-            std::vector<std::uint16_t> full;
-            for (auto g : groups) {
-                if (full.size() == static_cast<std::size_t>(left.size())) {
-                    for (int z = 0; z < zeroCount; ++z) full.push_back(0);
-                }
-                full.push_back(g);
-            }
-            groups = full;
-        }
-
-        if (static_cast<int>(groups.size()) != 8) return false;
-
-        for (int i = 0; i < 8; ++i) rIp.field16[i] = groups[i];
-        return true;
-    }
+    };
 };
 
 }  // namespace fm
