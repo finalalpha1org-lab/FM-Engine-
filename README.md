@@ -54,6 +54,23 @@ ctest --test-dir build
 
 The test suite is verified with AddressSanitizer and UndefinedBehaviorSanitizer.
 
+## Web Editor Preview
+
+A Godot-style editor (Project Manager → Editor → Run) driven entirely by the
+C++ engine compiled to WebAssembly. Build the Wasm module, then serve
+`web-preview/` over HTTP:
+
+```bash
+pip install ziglang==0.14.1        # or activate emsdk and set FM_WASM_TOOLCHAIN=emcc
+web-preview/build-wasm.sh          # -> web-preview/wasm/fm_editor.wasm
+python3 -m http.server 8000 --directory web-preview
+```
+
+Open `http://localhost:8000`. Scene editing, undo/redo, `.fm` save/load,
+physics and FM Script all run in C++. There is no JavaScript fallback: if the
+Wasm module is missing or fails validation the page shows the error. See
+[docs/WEB_EDITOR.md](docs/WEB_EDITOR.md).
+
 ## Licensing
 
 ### Godot-Derived Code (MIT)
