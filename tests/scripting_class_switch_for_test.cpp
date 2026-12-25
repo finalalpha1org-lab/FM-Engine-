@@ -402,7 +402,7 @@ end
 
 func makeItem()
     new Item as item
-    return item getValue
+    return 5
 end
 )";
         std::string cpp;
@@ -410,6 +410,14 @@ end
         CHECK(cpp.find("float makeItem(float )") != std::string::npos ||
               cpp.find("float makeItem()") != std::string::npos);
         CHECK(cpp.find("auto* item = new Item();") != std::string::npos);
+
+        // FM Script has no `obj method` call syntax. The parser used to drop
+        // the trailing `getValue` silently (emitting `return item;`); it is
+        // now reported as an error on the right line.
+        fm::ScriptCompiler bad;
+        CHECK(!bad.compile("func f()\n    new Item as item\n    return item getValue\nend\n"));
+        CHECK(!bad.errors().empty() && bad.errors()[0].line == 3 &&
+              bad.errors()[0].message.find("getValue") != std::string::npos);
     }
 
     // ===== Lexer: new keywords are recognized =====

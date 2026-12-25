@@ -80,8 +80,11 @@ public:
         float ndcX = (screenX / static_cast<float>(viewportWidth)) * 2.0f - 1.0f;
         float ndcY = 1.0f - (screenY / static_cast<float>(viewportHeight)) * 2.0f;
 
-        // Unproject near and far points.
-        Vec3 nearPoint = unproject(ndcX, ndcY, 0.0f, vp);
+        // Unproject near and far points. FM projections are GL-style
+        // (NDC z in -1..1), so the near plane is z = -1; z = 0 would start
+        // the ray part-way into the frustum and miss objects near the
+        // camera.
+        Vec3 nearPoint = unproject(ndcX, ndcY, -1.0f, vp);
         Vec3 farPoint = unproject(ndcX, ndcY, 1.0f, vp);
 
         Ray ray;
@@ -90,7 +93,7 @@ public:
         return ray;
     }
 
-    // Unprojects an NDC point at depth `z` (0=near, 1=far) to world space.
+    // Unprojects an NDC point at depth `z` (-1 = near, 1 = far) to world space.
     static Vec3 unproject(float ndcX, float ndcY, float z, const Mat4& vp) {
         Mat4 invVP = vp.inverse();
         Vec4 clip(ndcX, ndcY, z, 1.0f);
@@ -179,6 +182,35 @@ public:
     // Builds a tight AABB from a transform (position + scale as half-extents).
     static AABB transformAABB(const Transform& transform) {
         return transformAABB(transform.position, transform.scale);
+    }
+
+    // Ray vs. an oriented box: local-space bounds [localMin, localMax]
+    // placed by `world` (any T*R*S). The ray is moved into local space, so
+    // rotation and non-uniform scale are exact. Returns the WORLD-space
+    // distance along `ray`.
+    static std::optional<float> rayOBB(const Ray& ray, const Mat4& world,
+                                       const Vec3& localMin, const Vec3& localMax) {
+        Mat4 inv = world.inverse();
+        Vec4 o = inv * Vec4(ray.origin.x, ray.origin.y, ray.origin.z, 1.0f);
+        Vec4 d = inv * Vec4(ray.direction.x, ray.direction.y, ray.direction.z, 0.0f);
+        Ray local;
+        local.origin = Vec3(o.x, o.y, o.z);
+        local.direction = Vec3(d.x, d.y, d.z);  // not normalized: t stays a world distance
+        AABB box;
+        box.min = localMin;
+        box.max = localMax;
+        return rayAABB(local, box);
+    }
+
+    // Projects a world point to pixel coordinates (top-left origin).
+    // Returns false when the point is behind the camera.
+    static bool worldToScreen(const Vec3& p, const Mat4& vp, int viewportWidth,
+                              int viewportHeight, float& outX, float& outY) {
+        Vec4 c = vp * Vec4(p.x, p.y, p.z, 1.0f);
+        if (c.w <= 1e-6f) return false;
+        outX = (c.x / c.w * 0.5f + 0.5f) * static_cast<float>(viewportWidth);
+        outY = (1.0f - (c.y / c.w * 0.5f + 0.5f)) * static_cast<float>(viewportHeight);
+        return true;
     }
 };
 
@@ -317,6 +349,34 @@ public:
         return handles;
     }
 
+    // Like hitTest, but returns the handle CLOSEST to the point (in NDC)
+    // instead of the first one inside the radius, so overlapping handles
+    // near the gizmo origin pick the one under the cursor.
+    std::optional<GizmoAxis> hitTestClosest(const Vec3& ndcPoint, const Mat4& vp,
+                                            float screenRadius, float handleLength,
+                                            float aspect = 1.0f) const {
+        auto handles = buildHandles(handleLength);
+        std::optional<GizmoAxis> best;
+        float bestD = screenRadius * screenRadius;
+        for (const auto& h : handles) {
+            auto proj = h.project(vp);
+            if (!proj) continue;
+            // Measure in an isotropic space: NDC x is stretched by aspect.
+            float sx = proj->first.x * aspect, sy = proj->first.y;
+            float ex = proj->second.x * aspect, ey = proj->second.y;
+            float px = ndcPoint.x * aspect, py = ndcPoint.y;
+            float vx = ex - sx, vy = ey - sy;
+            float l2 = vx * vx + vy * vy;
+            float t = l2 > 1e-12f ? std::max(0.0f, std::min(1.0f, ((px - sx) * vx + (py - sy) * vy) / l2)) : 0.0f;
+            // Skip the shared origin so the axis whose tip is nearest wins.
+            float dx = px - (sx + vx * t), dy = py - (sy + vy * t);
+            float d = dx * dx + dy * dy;
+            if (t < 0.15f) d += 1e-6f;  // prefer a handle's body over the hub
+            if (d < bestD) { bestD = d; best = h.axis; }
+        }
+        return best;
+    }
+
     // Hit-tests all three handles against a screen-space NDC point.
     // Returns the axis that was hit, or nullopt if no handle was hit.
     std::optional<GizmoAxis> hitTest(const Vec3& ndcPoint,
@@ -335,15 +395,70 @@ public:
     // the two ray origins onto the axis direction and returns the
     // difference. This is the core of translate gizmo dragging: the user
     // drags on screen, and we project the motion onto the axis handle.
+    // World axis through the origin.
     static Vec3 computeDragDelta(const Ray& ray0, const Ray& ray1,
                                   GizmoAxis axis) {
-        Vec3 axisDir = gizmoAxisDirection(axis);
-        // Project each ray origin onto the axis direction.
-        float d0 = ray0.origin.dot(axisDir);
-        float d1 = ray1.origin.dot(axisDir);
-        float delta = d1 - d0;
-        return axisDir * delta;
+        return computeDragDelta(ray0, ray1, Vec3(0.0f, 0.0f, 0.0f), gizmoAxisDirection(axis));
     }
+
+    // Parameter s of the point on the line `axisOrigin + s * axisDir`
+    // closest to `ray` (closest points of two lines). Projecting only the
+    // ray ORIGINS, as earlier versions did, ignores the view direction: a
+    // perspective camera dragging along an axis that recedes from the
+    // viewer barely moved the object. nullopt when ray and axis are
+    // (nearly) parallel.
+    static std::optional<float> closestAxisParam(const Ray& ray, const Vec3& axisOrigin,
+                                                 const Vec3& axisDir) {
+        Vec3 w0 = axisOrigin - ray.origin;
+        float a = axisDir.dot(axisDir), b = axisDir.dot(ray.direction), c = ray.direction.dot(ray.direction);
+        float d = axisDir.dot(w0), e = ray.direction.dot(w0);
+        float denom = a * c - b * b;
+        if (std::fabs(denom) < 1e-8f * std::max(1.0f, a * c)) return std::nullopt;
+        return (b * e - c * d) / denom;
+    }
+
+    // Translation along an arbitrary (e.g. rotated, local-space) axis line
+    // between two cursor rays.
+    static Vec3 computeDragDelta(const Ray& ray0, const Ray& ray1,
+                                 const Vec3& axisOrigin, const Vec3& axisDirIn) {
+        Vec3 axisDir = axisDirIn.normalized();
+        auto s0 = closestAxisParam(ray0, axisOrigin, axisDir);
+        auto s1 = closestAxisParam(ray1, axisOrigin, axisDir);
+        if (!s0 || !s1) return Vec3(0.0f, 0.0f, 0.0f);
+        return axisDir * (*s1 - *s0);
+    }
+
+    // Rotation (radians, right-handed about axisDir) between two cursor
+    // rays, measured in the plane through `center` normal to the axis.
+    static float computeDragAngle(const Ray& ray0, const Ray& ray1,
+                                  const Vec3& center, const Vec3& axisDirIn) {
+        Vec3 n = axisDirIn.normalized();
+        auto hitPlane = [&](const Ray& r, Vec3& out) {
+            float den = r.direction.dot(n);
+            if (std::fabs(den) < 1e-6f) return false;
+            float t = (center - r.origin).dot(n) / den;
+            out = r.origin + r.direction * t;
+            return true;
+        };
+        Vec3 p0, p1;
+        if (!hitPlane(ray0, p0) || !hitPlane(ray1, p1)) return 0.0f;
+        Vec3 a = p0 - center, b = p1 - center;
+        if (a.length() < 1e-6f || b.length() < 1e-6f) return 0.0f;
+        return std::atan2(a.cross(b).dot(n), a.dot(b));
+    }
+
+    // Scale factor along an axis between two cursor rays: ratio of the
+    // distances from `center` of the closest axis points (1 = unchanged).
+    static float computeDragScale(const Ray& ray0, const Ray& ray1,
+                                  const Vec3& center, const Vec3& axisDirIn) {
+        Vec3 axisDir = axisDirIn.normalized();
+        auto s0 = closestAxisParam(ray0, center, axisDir);
+        auto s1 = closestAxisParam(ray1, center, axisDir);
+        if (!s0 || !s1 || std::fabs(*s0) < 1e-4f) return 1.0f;
+        return *s1 / *s0;
+    }
+
+    Quat rotation() const { return rotation_; }
 
     // Snaps a world-position delta to the nearest axis. For translate
     // gizmos, only the dragged axis component is kept.

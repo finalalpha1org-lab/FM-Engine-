@@ -2,519 +2,371 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>FM Engine — Editor</title>
 <style>
-  * { margin: 0; padding: 0; box-sizing: border-box; }
-  html, body {
-    width: 100%; height: 100%; overflow: hidden;
-    background: #0a0a0e;
-    font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
-    color: #9aa;
-    -webkit-user-select: none; user-select: none;
+  :root {
+    --bg: #1d2229; --bg2: #232933; --panel: #2a303c; --panel2: #313847; --line: #171b21;
+    --text: #cdd3dc; --dim: #8b94a3; --accent: #478cbf; --accent2: #6fb0e8; --warn: #e6b450;
+    --err: #ff6b6b; --ok: #6cc788; --sel: #3a5577; --x: #f0505a; --y: #8ad94e; --z: #4f8ff0;
+    --mono: ui-monospace, 'JetBrains Mono', 'Cascadia Code', Menlo, Consolas, monospace;
   }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg); color: var(--text);
+    font: 13px/1.35 system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif; }
+  [hidden] { display: none !important; }
+  button, input, select, textarea { font: inherit; color: inherit; }
+  button { background: var(--panel2); border: 1px solid #3b4352; border-radius: 3px; padding: 3px 10px; cursor: pointer; }
+  button:hover:not(:disabled) { background: #3a4253; border-color: #4c5668; }
+  button:disabled { opacity: .45; cursor: default; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button.icon { padding: 2px 7px; min-width: 26px; }
+  button.on { background: var(--sel); border-color: var(--accent); color: #fff; }
+  input, select, textarea { background: #1a1e25; border: 1px solid #353c49; border-radius: 3px; padding: 2px 6px; outline: none; }
+  input:focus, select:focus, textarea:focus { border-color: var(--accent); }
+  input[type=checkbox] { accent-color: var(--accent); }
+  .row { display: flex; align-items: center; gap: 6px; }
+  .grow { flex: 1; min-width: 0; }
+  .dim { color: var(--dim); }
+  .mono { font-family: var(--mono); }
+  .err { color: var(--err); } .warn { color: var(--warn); } .ok { color: var(--ok); }
 
-  /* ---------- Landscape-only ---------- */
+  /* ---------- boot / errors ---------- */
+  #boot { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; }
+  #boot .logo { font-size: 30px; font-weight: 700; letter-spacing: 1px; color: var(--accent2); }
+  #boot .status { color: var(--dim); }
+  #boot .fatal { max-width: 760px; white-space: pre-wrap; background: #2a1d21; border: 1px solid #6b2b33; color: #ffb3b3;
+    padding: 14px 18px; border-radius: 6px; font-family: var(--mono); font-size: 12px; }
+
+  /* ---------- project manager ---------- */
+  #pm { position: fixed; inset: 0; display: flex; flex-direction: column; }
+  #pm header { display: flex; align-items: center; gap: 16px; padding: 10px 16px; background: var(--bg2); border-bottom: 1px solid var(--line); }
+  #pm header .title { font-size: 16px; font-weight: 600; }
+  #pm .body { flex: 1; display: flex; min-height: 0; }
+  #pm .list { flex: 1; overflow: auto; padding: 10px; }
+  #pm .side { width: 180px; padding: 10px; display: flex; flex-direction: column; gap: 6px; border-left: 1px solid var(--line); background: var(--bg2); }
+  #pm .side hr { border: 0; border-top: 1px solid var(--line); margin: 6px 0; }
+  .proj { display: flex; gap: 12px; align-items: center; padding: 8px 10px; border-radius: 4px; cursor: pointer; }
+  .proj:hover { background: var(--panel); }
+  .proj.sel { background: var(--sel); }
+  .proj .ico { width: 40px; height: 40px; border-radius: 6px; background: linear-gradient(135deg, #478cbf, #2d5f86); display: flex;
+    align-items: center; justify-content: center; font-weight: 700; color: #fff; }
+  .proj .name { font-weight: 600; }
+  .proj .meta { color: var(--dim); font-size: 11px; }
+  #pm .empty { color: var(--dim); padding: 40px; text-align: center; }
+
+  /* ---------- editor shell ---------- */
+  #editor { position: fixed; inset: 0; display: flex; flex-direction: column; }
+  #topbar { height: 32px; display: flex; align-items: center; padding: 0 6px; gap: 6px; background: var(--bg2); border-bottom: 1px solid var(--line); flex-shrink: 0; }
+  .menus { display: flex; }
+  .menu { position: relative; }
+  .menu > .mbtn { padding: 4px 9px; border-radius: 3px; cursor: pointer; }
+  .menu > .mbtn:hover, .menu.open > .mbtn { background: var(--panel2); }
+  .menu .drop { display: none; position: absolute; top: 100%; left: 0; z-index: 50; min-width: 230px; background: var(--panel);
+    border: 1px solid #3b4352; border-radius: 4px; padding: 4px 0; box-shadow: 0 6px 18px #0008; }
+  .menu.open .drop { display: block; }
+  .drop .mi { display: flex; justify-content: space-between; gap: 16px; padding: 4px 14px; cursor: pointer; white-space: nowrap; }
+  .drop .mi:hover { background: var(--sel); }
+  .drop .mi .k { color: var(--dim); font-size: 11px; }
+  .drop .sep { border-top: 1px solid #3b4352; margin: 4px 0; }
+  .modes { display: flex; gap: 2px; margin: 0 auto; }
+  .modes button { border: 0; background: transparent; padding: 4px 12px; }
+  .modes button.on { background: var(--panel2); color: var(--accent2); }
+  .runbar { display: flex; gap: 2px; }
+  .runbar button { border: 0; background: transparent; font-size: 14px; padding: 2px 8px; }
+  .runbar button.on { color: var(--ok); }
+  #workspace { flex: 1; display: flex; min-height: 0; }
+  .dock { width: 260px; display: flex; flex-direction: column; background: var(--bg2); min-width: 0; flex-shrink: 0; }
+  .dock.left { border-right: 1px solid var(--line); }
+  .dock.right { width: 310px; border-left: 1px solid var(--line); }
+  .dockpart { display: flex; flex-direction: column; min-height: 0; }
+  .dockpart.fill { flex: 1; }
+  .tabs { display: flex; background: var(--bg); border-bottom: 1px solid var(--line); flex-shrink: 0; }
+  .tabs .tab { padding: 5px 12px; cursor: pointer; color: var(--dim); border-right: 1px solid var(--line); }
+  .tabs .tab.on { background: var(--bg2); color: var(--text); box-shadow: inset 0 2px 0 var(--accent); }
+  .toolrow { display: flex; gap: 4px; padding: 4px; align-items: center; border-bottom: 1px solid var(--line); flex-shrink: 0; }
+  .scroll { overflow: auto; flex: 1; min-height: 0; }
+  #center { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  #scenetabs { display: flex; align-items: stretch; height: 28px; background: var(--bg); border-bottom: 1px solid var(--line); flex-shrink: 0; }
+  #scenetabs .stab { display: flex; align-items: center; gap: 8px; padding: 0 12px; background: var(--bg2); box-shadow: inset 0 2px 0 var(--accent); }
+  #vptools { display: flex; gap: 4px; align-items: center; padding: 3px 6px; background: var(--bg2); border-bottom: 1px solid var(--line); flex-shrink: 0; }
+  #vptools .sep { width: 1px; align-self: stretch; background: #3b4352; margin: 0 4px; }
+  #vpwrap { flex: 1; position: relative; min-height: 0; background: #000; }
+  #vp { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; touch-action: none; }
+  #navgizmo { position: absolute; right: 8px; top: 8px; width: 96px; height: 96px; cursor: pointer; }
+  #vpinfo { position: absolute; left: 8px; top: 6px; font-size: 11px; color: #d8dde5; text-shadow: 0 1px 2px #000; pointer-events: none; }
+  #vpempty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; }
+  #vpempty .card { pointer-events: auto; background: #232933ee; border: 1px solid #3b4352; border-radius: 6px; padding: 14px 18px; display: flex; flex-direction: column; gap: 6px; }
+  #vpempty .card .t { font-weight: 600; margin-bottom: 4px; }
+  #vpempty .card button { text-align: left; }
+  #scriptws { flex: 1; display: flex; min-height: 0; }
+  #scriptlist { width: 200px; background: var(--bg2); border-right: 1px solid var(--line); overflow: auto; }
+  #scriptlist .it { padding: 4px 10px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #scriptlist .it.on { background: var(--sel); }
+  #scriptmain { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  #codewrap { flex: 1; display: flex; min-height: 0; background: #1a1e25; font-family: var(--mono); font-size: 13px; line-height: 19px; }
+  #gutter { padding: 6px 8px; text-align: right; color: #5b6475; user-select: none; overflow: hidden; white-space: pre; min-width: 44px; }
+  #gutter .bad { color: var(--err); font-weight: 700; }
+  #code { flex: 1; resize: none; border: 0; border-radius: 0; background: transparent; padding: 6px 8px; line-height: 19px;
+    font-family: var(--mono); font-size: 13px; white-space: pre; tab-size: 4; }
+  #scripterrs { max-height: 90px; overflow: auto; font-family: var(--mono); font-size: 12px; padding: 3px 8px; background: var(--bg2); border-top: 1px solid var(--line); }
+  #bottom { height: 190px; display: flex; flex-direction: column; background: var(--bg2); border-top: 1px solid var(--line); flex-shrink: 0; }
+  #bottom .pane { flex: 1; overflow: auto; min-height: 0; padding: 4px 8px; font-family: var(--mono); font-size: 12px; white-space: pre-wrap; }
+  .log .l { padding: 1px 0; border-bottom: 1px solid #ffffff08; }
+  .log .src { color: var(--dim); }
+  .log .l.error { color: var(--err); } .log .l.warning { color: var(--warn); }
+  #statusbar { height: 22px; display: flex; align-items: center; gap: 16px; padding: 0 10px; font-size: 11px; color: var(--dim); background: var(--bg); border-top: 1px solid var(--line); flex-shrink: 0; }
+
+  /* tree + fs */
+  .tree .n { display: flex; align-items: center; gap: 5px; padding: 2px 6px; cursor: pointer; white-space: nowrap; }
+  .tree .n:hover { background: #ffffff0a; }
+  .tree .n.sel { background: var(--sel); }
+  .tree .n.drop { box-shadow: inset 0 0 0 1px var(--accent2); }
+  .tree .n .ty { font-size: 10px; color: var(--dim); }
+  .tree .n .badge { font-size: 10px; padding: 0 4px; border-radius: 3px; background: #ffffff14; color: var(--dim); }
+  .tree .n .eye { margin-left: auto; opacity: .7; }
+  .tico { width: 16px; height: 16px; border-radius: 3px; display: inline-flex; align-items: center; justify-content: center; font-size: 10px; font-weight: 700; flex-shrink: 0; }
+  .t3d { background: #d0483f33; color: #ff8a80; } .t2d { background: #4a7fd033; color: #8ab4ff; } .tnode { background: #ffffff1a; color: #ddd; }
+  .tphys { background: #5bb36a33; color: #9fe6a9; } .tcam { background: #b48ad633; color: #d7b6f5; } .tlight { background: #e6c04d33; color: #ffe08a; }
+
+  /* inspector */
+  .insp { padding: 6px 8px; display: flex; flex-direction: column; gap: 4px; }
+  .insp .hdr { display: flex; align-items: center; gap: 6px; font-weight: 600; padding: 4px 0 6px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+  .insp .sect { margin-top: 6px; padding: 3px 6px; background: var(--panel); border-radius: 3px; font-weight: 600; font-size: 12px; color: var(--accent2); }
+  .prop { display: grid; grid-template-columns: 92px 1fr; gap: 6px; align-items: center; min-height: 24px; }
+  .prop > label { color: var(--dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .vec { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; }
+  .vec input { width: 100%; padding: 2px 4px; font-family: var(--mono); font-size: 12px; }
+  .vec input:nth-child(1) { border-left: 2px solid var(--x); } .vec input:nth-child(2) { border-left: 2px solid var(--y); } .vec input:nth-child(3) { border-left: 2px solid var(--z); }
+  .prop input[type=number], .prop input[type=text], .prop select { width: 100%; }
+  .chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .chip { background: var(--panel2); border-radius: 10px; padding: 1px 4px 1px 9px; display: inline-flex; gap: 4px; align-items: center; }
+  .chip button { border: 0; background: transparent; padding: 0 4px; }
+  .sig { padding: 3px 4px; }
+  .sig .conn { padding-left: 18px; color: var(--ok); font-size: 12px; display: flex; gap: 6px; align-items: center; }
+  .hist .h { padding: 3px 10px; cursor: pointer; }
+  .hist .h:hover { background: #ffffff0a; }
+  .hist .h.cur { background: var(--sel); }
+  .hist .h.redo { color: var(--dim); font-style: italic; }
+
+  /* dialogs */
+  dialog { margin: auto; background: var(--panel); color: var(--text); border: 1px solid #3b4352; border-radius: 6px; padding: 0; min-width: 380px; box-shadow: 0 12px 40px #000a; }
+  dialog::backdrop { background: #0008; }
+  dialog .dh { padding: 8px 12px; font-weight: 600; background: var(--bg2); border-bottom: 1px solid var(--line); }
+  dialog .db { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; }
+  dialog .df { padding: 8px 12px; display: flex; justify-content: flex-end; gap: 6px; border-top: 1px solid var(--line); }
+  dialog .derr { color: var(--err); font-size: 12px; min-height: 16px; }
+  .picklist { height: 260px; overflow: auto; background: #1a1e25; border: 1px solid #353c49; border-radius: 3px; }
+  .picklist .pi { padding: 3px 8px; cursor: pointer; display: flex; gap: 6px; align-items: center; }
+  .picklist .pi.sel { background: var(--sel); }
+  .picklist .pi .cat { margin-left: auto; color: var(--dim); font-size: 11px; }
+  #dlg-create .desc { min-height: 36px; color: var(--dim); font-size: 12px; }
+  #toast { position: fixed; bottom: 34px; left: 50%; transform: translateX(-50%); background: #3a2328; border: 1px solid #7a3340; color: #ffd0d0;
+    padding: 6px 14px; border-radius: 4px; z-index: 100; max-width: 70vw; }
+  /* Landscape only: the editor layout needs width. Portrait screens get a
+     rotate hint covering the UI (the engine keeps running underneath). */
+  #rotate-hint { display: none; }
   @media (orientation: portrait) {
-    #not-landscape { display: flex !important; }
-    #app { display: none !important; }
+    #rotate-hint { display: flex; position: fixed; inset: 0; z-index: 1000; background: var(--bg); color: var(--text);
+      flex-direction: column; align-items: center; justify-content: center; gap: 14px; text-align: center; padding: 24px; }
+    #rotate-hint .icon { font-size: 56px; transform: rotate(90deg); }
   }
-  #not-landscape {
-    display: none;
-    position: fixed; inset: 0; z-index: 1000;
-    background: #0a0a0e;
-    align-items: center; justify-content: center; flex-direction: column; gap: 16px;
-  }
-  #not-landscape .icon { font-size: 48px; }
-  #not-landscape .text { font-size: 16px; color: #6bb6ff; }
-
-  /* ---------- App root ---------- */
-  #app {
-    display: flex; flex-direction: column;
-    width: 100%; height: 100%;
-  }
-
-  /* ==================== TOP BAR ==================== */
-  #topbar {
-    display: flex; align-items: center; gap: 0;
-    background: #0d0d14;
-    border-bottom: 1px solid #1c1c2e;
-    height: 34px; flex-shrink: 0;
-    padding: 0 6px;
-  }
-  .brand {
-    font-size: 12px; color: #6bb6ff; font-weight: 700;
-    letter-spacing: 0.5px; padding: 0 10px;
-    border-right: 1px solid #1c1c2e;
-    display: flex; align-items: center; gap: 6px;
-  }
-  .brand .dot {
-    width: 7px; height: 7px; border-radius: 50%;
-    background: #4a9; box-shadow: 0 0 6px #4a9;
-  }
-  .menu-bar { display: flex; gap: 1px; }
-  .menu-item {
-    font-size: 11px; color: #9aa;
-    padding: 4px 10px; border-radius: 4px;
-    cursor: pointer; transition: background 0.1s, color 0.1s;
-  }
-  .menu-item:hover { background: #1a1a2e; color: #cdd; }
-  .menu-item.active { background: #22223e; color: #6bb6ff; }
-
-  .menu-dropdown {
-    position: absolute; top: 34px;
-    background: #12121e; border: 1px solid #2a2a3e;
-    border-radius: 5px; min-width: 180px;
-    padding: 4px 0; z-index: 200;
-    box-shadow: 0 8px 24px rgba(0,0,0,0.5);
-    display: none;
-  }
-  .menu-dropdown.show { display: block; }
-  .menu-dropdown-item {
-    font-size: 11px; color: #9aa;
-    padding: 5px 14px; cursor: pointer;
-  }
-  .menu-dropdown-item:hover { background: #1e1e34; color: #cdd; }
-  .menu-dropdown-item.disabled { color: #445; cursor: default; }
-  .menu-dropdown-item.disabled:hover { background: transparent; }
-
-  .topbar-right {
-    margin-left: auto; display: flex; align-items: center; gap: 10px;
-    font-size: 10px; font-family: 'Consolas', 'Courier New', monospace;
-  }
-  .status-badge {
-    display: flex; align-items: center; gap: 5px;
-    padding: 2px 8px; border-radius: 8px;
-    background: #12121e; border: 1px solid #1e1e34;
-    color: #6a8;
-  }
-  .status-badge.warn { color: #cc9; border-color: #3a3a1a; }
-  .status-badge.error { color: #f66; border-color: #3a1a1a; }
-  .status-badge .led {
-    width: 6px; height: 6px; border-radius: 50%;
-    background: currentColor;
-  }
-  .engine-ver { color: #556; }
-
-  /* ==================== EDITOR BODY ==================== */
-  #editor-body {
-    flex: 1; display: flex; overflow: hidden;
-    min-height: 0;
-  }
-
-  /* ---------- Left panel ---------- */
-  #left-panel {
-    width: 230px; background: #0b0b12;
-    border-right: 1px solid #1c1c2e;
-    display: flex; flex-direction: column;
-    overflow: hidden; flex-shrink: 0;
-  }
-
-  /* ---------- Center viewport ---------- */
-  #center-panel {
-    flex: 1; display: flex; flex-direction: column;
-    overflow: hidden; min-width: 0;
-  }
-  #viewport-toolbar {
-    display: flex; align-items: center; gap: 4px;
-    height: 28px; background: #0c0c14;
-    border-bottom: 1px solid #1c1c2e;
-    padding: 0 8px; flex-shrink: 0;
-  }
-  .tool-btn {
-    font-size: 10px; color: #778;
-    padding: 3px 10px; border-radius: 3px;
-    cursor: pointer; border: 1px solid transparent;
-    transition: all 0.1s;
-    display: flex; align-items: center; gap: 4px;
-  }
-  .tool-btn:hover { background: #1a1a2e; color: #bbc; }
-  .tool-btn.active {
-    background: #1e2a4a; color: #6bb6ff;
-    border-color: #2a3a5a;
-  }
-  .tool-separator {
-    width: 1px; height: 14px; background: #222234;
-    margin: 0 4px;
-  }
-  .viewport-spacer { flex: 1; }
-  .viewport-info {
-    font-size: 9px; color: #445;
-    font-family: 'Consolas', monospace;
-  }
-
-  #viewport {
-    flex: 1; position: relative; background: #06060a;
-    overflow: hidden; min-height: 0;
-  }
-  #canvas { display: block; width: 100%; height: 100%; }
-
-  /* Grid overlay (CSS repeating gradient) */
-  #grid-overlay {
-    position: absolute; inset: 0;
-    pointer-events: none;
-    background-image:
-      linear-gradient(rgba(60,80,120,0.08) 1px, transparent 1px),
-      linear-gradient(90deg, rgba(60,80,120,0.08) 1px, transparent 1px);
-    background-size: 32px 32px;
-    opacity: 1; transition: opacity 0.2s;
-  }
-  #grid-overlay.hidden { opacity: 0; }
-
-  /* Gizmo placeholder */
-  #gizmo-overlay {
-    position: absolute; top: 10px; right: 10px;
-    width: 48px; height: 48px;
-    pointer-events: none;
-    opacity: 0.5;
-  }
-  #gizmo-overlay svg { width: 100%; height: 100%; }
-
-  /* Viewport hint */
-  #viewport-hint {
-    position: absolute; bottom: 8px; left: 8px;
-    font-size: 9px; color: #345;
-    font-family: 'Consolas', monospace;
-    pointer-events: none;
-  }
-
-  /* Axis indicator */
-  #axis-indicator {
-    position: absolute; bottom: 8px; right: 8px;
-    width: 40px; height: 40px;
-    pointer-events: none;
-  }
-  #axis-indicator svg { width: 100%; height: 100%; }
-
-  /* Viewport status overlay (Wasm errors, etc.) */
-  #viewport-status {
-    position: absolute; inset: 0;
-    display: flex; align-items: center; justify-content: center;
-    font-size: 13px; color: #6bb6ff;
-    font-family: 'Consolas', monospace;
-    pointer-events: none; text-align: center; padding: 20px;
-  }
-  #viewport-status.hidden { display: none; }
-  #viewport-status.error { color: #f66; }
-  #viewport-status.warn { color: #cc9; }
-
-  /* ---------- Right panel: Inspector ---------- */
-  #right-panel {
-    width: 250px; background: #0b0b12;
-    border-left: 1px solid #1c1c2e;
-    display: flex; flex-direction: column;
-    overflow: hidden; flex-shrink: 0;
-  }
-
-  /* ---------- Panel sections ---------- */
-  .section { border-bottom: 1px solid #15152a; }
-  .section:last-child { border-bottom: none; }
-  .section-header {
-    display: flex; align-items: center; gap: 6px;
-    padding: 5px 12px; background: #0d0d18;
-    font-size: 10px; color: #6bb6ff;
-    text-transform: uppercase; letter-spacing: 0.6px;
-    cursor: pointer; user-select: none;
-    flex-shrink: 0;
-  }
-  .section-header .arrow { transition: transform 0.15s; font-size: 8px; }
-  .section-header.collapsed .arrow { transform: rotate(-90deg); }
-  .section-body { padding: 6px 12px; font-size: 11px; }
-  .section.collapsed .section-body { display: none; }
-
-  /* ---------- Hierarchy tree ---------- */
-  .hierarchy-item {
-    display: flex; align-items: center; gap: 5px;
-    padding: 3px 6px; border-radius: 3px;
-    cursor: pointer; font-size: 11px;
-    color: #889;
-  }
-  .hierarchy-item:hover { background: #15152a; color: #bbc; }
-  .hierarchy-item.selected { background: #1e2a4a; color: #6bb6ff; }
-  .hierarchy-item .icon { font-size: 10px; width: 14px; text-align: center; }
-  .hierarchy-item .child { padding-left: 22px; }
-
-  /* ---------- Asset list ---------- */
-  .asset-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
-  .asset-item {
-    display: flex; flex-direction: column; align-items: center;
-    padding: 6px 4px; border-radius: 4px; cursor: pointer;
-    background: #10101c; border: 1px solid #181828;
-    gap: 3px;
-  }
-  .asset-item:hover { background: #1a1a2e; border-color: #2a2a4a; }
-  .asset-item.selected { background: #1e2a4a; border-color: #2a3a5a; }
-  .asset-item .icon { font-size: 18px; }
-  .asset-item .label { font-size: 9px; color: #778; text-align: center; }
-
-  /* ---------- Inspector fields ---------- */
-  .inspector-empty {
-    padding: 16px 8px; text-align: center;
-    color: #445; font-size: 11px;
-  }
-  .insp-field-group { margin-bottom: 10px; }
-  .insp-field-group-title {
-    font-size: 9px; color: #6bb6ff;
-    text-transform: uppercase; letter-spacing: 0.5px;
-    margin-bottom: 4px; padding-bottom: 3px;
-    border-bottom: 1px solid #15152a;
-  }
-  .insp-row {
-    display: flex; align-items: center; gap: 6px;
-    padding: 2px 0;
-  }
-  .insp-label {
-    font-size: 10px; color: #667; width: 50px;
-    flex-shrink: 0;
-  }
-  .insp-value {
-    font-size: 10px; color: #aab;
-    font-family: 'Consolas', 'Courier New', monospace;
-    flex: 1; padding: 2px 6px;
-    background: #0e0e1a; border: 1px solid #1a1a2e;
-    border-radius: 3px;
-  }
-  .insp-value input {
-    width: 100%; background: transparent; border: none;
-    color: #aab; font-family: 'Consolas', monospace;
-    font-size: 10px; outline: none;
-  }
-  .insp-vec3 {
-    display: flex; gap: 3px; flex: 1;
-  }
-  .insp-vec3 .insp-value { flex: 1; text-align: center; }
-
-  /* ---------- Stats rows ---------- */
-  .stat-row { display: flex; justify-content: space-between; padding: 1px 0; font-family: 'Consolas', monospace; font-size: 10px; }
-  .stat-row .label { color: #667; }
-  .stat-row .value { color: #8fd; }
-
-  /* ==================== BOTTOM DOCK: CONSOLE ==================== */
-  #bottom-dock {
-    background: #0c0c14; border-top: 1px solid #1c1c2e;
-    flex-shrink: 0; display: flex; flex-direction: column;
-  }
-  #dock-header {
-    display: flex; align-items: center; gap: 6px;
-    padding: 0 10px; height: 26px;
-    background: #0d0d18; cursor: pointer;
-    user-select: none; flex-shrink: 0;
-  }
-  #dock-header .arrow { transition: transform 0.15s; font-size: 8px; }
-  #dock-header.collapsed .arrow { transform: rotate(-90deg); }
-  #dock-header .dock-title {
-    font-size: 10px; color: #6bb6ff;
-    text-transform: uppercase; letter-spacing: 0.6px;
-  }
-  #dock-header .dock-count {
-    font-size: 9px; color: #445;
-    margin-left: 6px; font-family: 'Consolas', monospace;
-  }
-  #dock-header .dock-tabs {
-    display: flex; gap: 2px; margin-left: 14px;
-  }
-  .dock-tab {
-    font-size: 10px; color: #778;
-    padding: 2px 8px; border-radius: 3px; cursor: pointer;
-  }
-  .dock-tab:hover { background: #1a1a2e; }
-  .dock-tab.active { background: #1e2a4a; color: #6bb6ff; }
-  #dock-header .dock-spacer { flex: 1; }
-  #dock-header .dock-actions { display: flex; gap: 4px; }
-  .dock-action {
-    font-size: 9px; color: #556; cursor: pointer;
-    padding: 2px 6px; border-radius: 3px;
-  }
-  .dock-action:hover { background: #1a1a2e; color: #bbc; }
-
-  #dock-body {
-    flex: 1; overflow-y: auto;
-    padding: 3px 12px;
-    font-family: 'Consolas', 'Courier New', monospace;
-    font-size: 10px; line-height: 1.6;
-    min-height: 0;
-  }
-  #bottom-dock.collapsed #dock-body { display: none; }
-
-  #log .log-entry { padding: 1px 0; color: #889; white-space: pre-wrap; word-break: break-word; }
-  #log .log-entry.info { color: #6bb6ff; }
-  #log .log-entry.warn { color: #cc9; }
-  #log .log-entry.error { color: #f66; }
-  #log .log-entry.success { color: #6f6; }
-
-  #dock-body::-webkit-scrollbar { width: 6px; }
-  #dock-body::-webkit-scrollbar-track { background: transparent; }
-  #dock-body::-webkit-scrollbar-thumb { background: #2a2a3a; border-radius: 3px; }
-
-  /* Scrollbar for panels */
-  #left-panel::-webkit-scrollbar, #right-panel::-webkit-scrollbar { width: 5px; }
-  #left-panel::-webkit-scrollbar-track, #right-panel::-webkit-scrollbar-track { background: transparent; }
-  #left-panel::-webkit-scrollbar-thumb, #right-panel::-webkit-scrollbar-thumb { background: #2a2a3a; border-radius: 3px; }
 </style>
 </head>
 <body>
 
-<div id="not-landscape">
-  <div class="icon">📱</div>
-  <div class="text">FM Engine Editor requires landscape orientation.<br>Please rotate your device.</div>
+<div id="rotate-hint" role="alert">
+  <div class="icon">&#x1F4F1;</div>
+  <div><b>Rotate your device</b></div>
+  <div>The FM Engine editor works in landscape orientation only.</div>
 </div>
 
-<div id="app">
+<!-- ================= Boot / fatal error (strict loader, no fallback) ================= -->
+<div id="boot">
+  <div class="logo">FM ENGINE</div>
+  <div class="status" id="boot-status">Loading the C++ editor (WebAssembly)…</div>
+  <div class="fatal" id="boot-error" hidden></div>
+</div>
 
-  <!-- ==================== TOP BAR ==================== -->
+<!-- ================= Project Manager ================= -->
+<div id="pm" hidden>
+  <header>
+    <div class="title">FM Engine — Project Manager</div>
+    <input id="pm-filter" placeholder="Filter projects" style="width:240px">
+    <div class="grow"></div>
+    <span class="dim mono" id="pm-version"></span>
+  </header>
+  <div class="body">
+    <div class="list" id="pm-list"></div>
+    <div class="side">
+      <button class="primary" id="pm-new">New Project</button>
+      <button id="pm-import">Import…</button>
+      <input type="file" id="pm-import-file" accept=".fm,.fmproj,application/octet-stream" hidden>
+      <hr>
+      <button id="pm-edit" disabled>Edit</button>
+      <button id="pm-run" disabled>Run</button>
+      <button id="pm-rename" disabled>Rename</button>
+      <button id="pm-export" disabled>Export .fm</button>
+      <button id="pm-remove" disabled>Remove</button>
+    </div>
+  </div>
+</div>
+
+<!-- ================= Editor ================= -->
+<div id="editor" hidden>
   <div id="topbar">
-    <div class="brand"><span class="dot"></span>FM ENGINE</div>
-    <div class="menu-bar">
-      <div class="menu-item" data-menu="file">File</div>
-      <div class="menu-item" data-menu="edit">Edit</div>
-      <div class="menu-item" data-menu="view">View</div>
-      <div class="menu-item" data-menu="settings">Settings</div>
+    <div class="menus" id="menus"></div>
+    <div class="modes" id="modes">
+      <button data-mode="2d">2D</button><button data-mode="3d">3D</button><button data-mode="script">Script</button><button data-mode="game">Game</button>
     </div>
-    <div class="topbar-right">
-      <span class="status-badge" id="status-badge"><span class="led"></span><span id="status-text">Loading engine…</span></span>
-      <span class="engine-ver" id="engine-ver">FM Engine v1.0</span>
+    <div class="runbar">
+      <button id="run-play" title="Run Project (F5)">▶</button>
+      <button id="run-current" title="Run Current Scene (F6)">⏵̲</button>
+      <button id="run-pause" title="Pause (F7)">❚❚</button>
+      <button id="run-stop" title="Stop (F8)">■</button>
     </div>
   </div>
 
-  <!-- Dropdown menus -->
-  <div class="menu-dropdown" id="menu-file">
-    <div class="menu-dropdown-item" data-action="new">New Scene</div>
-    <div class="menu-dropdown-item" data-action="open">Open Scene…</div>
-    <div class="menu-dropdown-item" data-action="save">Save Scene</div>
-    <div class="menu-dropdown-item" data-action="save-as">Save Scene As…</div>
-    <div class="menu-dropdown-item disabled">—</div>
-    <div class="menu-dropdown-item" data-action="rebuild">Rebuild Wasm</div>
-    <div class="menu-dropdown-item" data-action="reload">Reload Editor</div>
-  </div>
-  <div class="menu-dropdown" id="menu-edit">
-    <div class="menu-dropdown-item" data-action="undo">Undo</div>
-    <div class="menu-dropdown-item" data-action="redo">Redo</div>
-    <div class="menu-dropdown-item disabled">—</div>
-    <div class="menu-dropdown-item" data-action="duplicate">Duplicate Entity</div>
-    <div class="menu-dropdown-item" data-action="delete">Delete Entity</div>
-  </div>
-  <div class="menu-dropdown" id="menu-view">
-    <div class="menu-dropdown-item" data-action="toggle-grid">Toggle Grid</div>
-    <div class="menu-dropdown-item" data-action="toggle-gizmo">Toggle Gizmo</div>
-    <div class="menu-dropdown-item" data-action="toggle-axis">Toggle Axis</div>
-    <div class="menu-dropdown-item disabled">—</div>
-    <div class="menu-dropdown-item" data-action="reset-cam">Reset Camera</div>
-    <div class="menu-dropdown-item" data-action="frame-all">Frame All</div>
-  </div>
-  <div class="menu-dropdown" id="menu-settings">
-    <div class="menu-dropdown-item" data-action="set-theme">Theme: Dark</div>
-    <div class="menu-dropdown-item" data-action="set-grid">Grid: 32px</div>
-    <div class="menu-dropdown-item" data-action="set-units">Units: Metric</div>
-  </div>
-
-  <!-- ==================== EDITOR BODY ==================== -->
-  <div id="editor-body">
-
-    <!-- Left: Scene/Hierarchy + Assets -->
-    <div id="left-panel">
-      <div class="section">
-        <div class="section-header" onclick="this.parentElement.classList.toggle('collapsed')">
-          <span class="arrow">▼</span> Scene
+  <div id="workspace">
+    <div class="dock left">
+      <div class="dockpart fill" data-panel="hierarchy">
+        <div class="tabs"><div class="tab on">Scene</div></div>
+        <div class="toolrow">
+          <button class="icon" id="tree-add" title="Add Child Node (Ctrl+A)">＋</button>
+          <input id="tree-filter" class="grow" placeholder="Filter: by name">
+          <button class="icon" id="tree-dup" title="Duplicate (Ctrl+D)">⧉</button>
+          <button class="icon" id="tree-del" title="Delete (Del)">✕</button>
         </div>
-        <div class="section-body" id="hierarchy-tree">
-          <!-- populated by main.js -->
-        </div>
+        <div class="scroll tree" id="tree"></div>
       </div>
-
-      <div class="section" style="flex:1; display:flex; flex-direction:column; min-height:0;">
-        <div class="section-header" onclick="this.parentElement.classList.toggle('collapsed')">
-          <span class="arrow">▼</span> Assets
+      <div class="dockpart fill" data-panel="assets" style="border-top:1px solid var(--line)">
+        <div class="tabs"><div class="tab on">FileSystem</div></div>
+        <div class="toolrow">
+          <button class="icon" id="fs-mkdir" title="New Folder">📁</button>
+          <button class="icon" id="fs-newscript" title="New Script File">✎</button>
+          <button class="icon" id="fs-import" title="Import files">⇪</button>
+          <input type="file" id="fs-import-file" multiple hidden>
+          <div class="grow"></div>
+          <button class="icon" id="fs-rename" title="Rename">✏</button>
+          <button class="icon" id="fs-delete" title="Delete">✕</button>
         </div>
-        <div class="section-body" id="asset-list" style="overflow-y:auto; flex:1;">
-          <div class="asset-grid">
-            <div class="asset-item"><span class="icon">📦</span><span class="label">Cube</span></div>
-            <div class="asset-item"><span class="icon">🌍</span><span class="label">Ground</span></div>
-            <div class="asset-item"><span class="icon">💡</span><span class="label">Light</span></div>
-            <div class="asset-item"><span class="icon">🎨</span><span class="label">Material</span></div>
-            <div class="asset-item"><span class="icon">📐</span><span class="label">Grid</span></div>
-            <div class="asset-item"><span class="icon">🎬</span><span class="label">Scene</span></div>
+        <div class="scroll tree" id="fs"></div>
+      </div>
+    </div>
+
+    <div id="center">
+      <div id="scenetabs"><div class="stab"><span id="scene-title">[empty]</span></div></div>
+      <div id="vptools">
+        <button class="icon" data-tool="select" title="Select Mode (Q)">⬚</button>
+        <button class="icon" data-tool="move" title="Move Mode (W)">✥</button>
+        <button class="icon" data-tool="rotate" title="Rotate Mode (E)">⟳</button>
+        <button class="icon" data-tool="scale" title="Scale Mode (R)">⤡</button>
+        <div class="sep"></div>
+        <button class="icon" id="tool-local" title="Use Local Space (T)">L</button>
+        <button class="icon" id="tool-snap" title="Use Snap (Y)">⌗</button>
+        <div class="sep"></div>
+        <button id="view-persp" title="Toggle perspective / orthogonal (Numpad 5)">Perspective</button>
+        <button id="view-grid" title="Toggle grid">Grid</button>
+        <button id="view-focus" title="Focus selection (F)">Focus</button>
+        <div class="grow"></div>
+        <span class="dim" id="vp-hint"></span>
+      </div>
+      <div id="vpwrap">
+        <canvas id="vp" tabindex="0"></canvas>
+        <canvas id="navgizmo" width="192" height="192" title="Click an axis to align the view"></canvas>
+        <div id="vpinfo"></div>
+        <div id="vpempty" hidden>
+          <div class="card">
+            <div class="t">Create Root Node:</div>
+            <button data-root="Node2D">◇ 2D Scene</button>
+            <button data-root="Node3D">◈ 3D Scene</button>
+            <button data-root="Node">○ Other Node…</button>
           </div>
         </div>
       </div>
-    </div>
-
-    <!-- Center: Viewport -->
-    <div id="center-panel">
-      <div id="viewport-toolbar">
-        <div class="tool-btn active" id="view-3d" onclick="setViewMode('3d')">3D</div>
-        <div class="tool-btn" id="view-2d" onclick="setViewMode('2d')">2D</div>
-        <div class="tool-separator"></div>
-        <div class="tool-btn active" id="tool-select" onclick="setTool('select')">↖ Select</div>
-        <div class="tool-btn" id="tool-move" onclick="setTool('move')">✋ Move</div>
-        <div class="tool-separator"></div>
-        <div class="viewport-spacer"></div>
-        <div class="viewport-info" id="viewport-info">—</div>
+      <div id="scriptws" hidden>
+        <div id="scriptlist"></div>
+        <div id="scriptmain">
+          <div class="toolrow">
+            <span id="script-target" class="grow dim">No script selected</span>
+            <button id="script-check">Check</button>
+            <button class="primary" id="script-apply" title="Ctrl+S">Apply</button>
+          </div>
+          <div id="codewrap"><div id="gutter">1</div><textarea id="code" spellcheck="false" wrap="off"></textarea></div>
+          <div id="scripterrs"></div>
+        </div>
       </div>
-      <div id="viewport">
-        <canvas id="canvas"></canvas>
-        <div id="grid-overlay"></div>
-        <div id="gizmo-overlay">
-          <svg viewBox="0 0 48 48" fill="none">
-            <line x1="24" y1="24" x2="40" y2="24" stroke="#f66" stroke-width="2"/>
-            <line x1="24" y1="24" x2="24" y2="8" stroke="#6f6" stroke-width="2"/>
-            <line x1="24" y1="24" x2="10" y2="34" stroke="#6bb" stroke-width="2"/>
-            <circle cx="24" cy="24" r="3" fill="#bbc"/>
-            <polygon points="40,24 35,20 35,28" fill="#f66"/>
-            <polygon points="24,8 20,13 28,13" fill="#6f6"/>
-            <polygon points="10,34 15,32 13,40" fill="#6bb"/>
-          </svg>
+      <div id="bottom">
+        <div class="tabs" id="btabs">
+          <div class="tab on" data-pane="output">Output</div>
+          <div class="tab" data-pane="debugger">Debugger</div>
+          <div class="tab" data-pane="profiler">Profiler</div>
+          <div class="grow"></div>
+          <button class="icon" id="log-clear" title="Clear output" style="border:0;background:transparent">⌫</button>
         </div>
-        <div id="axis-indicator">
-          <svg viewBox="0 0 40 40" fill="none">
-            <line x1="4" y1="36" x2="34" y2="36" stroke="#f66" stroke-width="2"/>
-            <line x1="4" y1="36" x2="4" y2="6" stroke="#6f6" stroke-width="2"/>
-            <line x1="4" y1="36" x2="34" y2="14" stroke="#6bb" stroke-width="2"/>
-            <text x="36" y="39" fill="#f66" font-size="8" font-family="sans-serif">X</text>
-            <text x="5" y="4" fill="#6f6" font-size="8" font-family="sans-serif">Y</text>
-            <text x="35" y="13" fill="#6bb" font-size="8" font-family="sans-serif">Z</text>
-          </svg>
-        </div>
-        <div id="viewport-hint">Drag to orbit · Scroll to zoom</div>
-        <div id="viewport-status">Loading C++ engine…</div>
+        <div class="pane log" id="pane-output"></div>
+        <div class="pane" id="pane-debugger" hidden></div>
+        <div class="pane" id="pane-profiler" hidden></div>
       </div>
     </div>
 
-    <!-- Right: Inspector -->
-    <div id="right-panel">
-      <div class="section" style="flex:1; display:flex; flex-direction:column; min-height:0;">
-        <div class="section-header" onclick="this.parentElement.classList.toggle('collapsed')">
-          <span class="arrow">▼</span> Inspector
-        </div>
-        <div class="section-body" id="inspector-body" style="overflow-y:auto; flex:1;">
-          <div class="inspector-empty" id="inspector-empty">Select an entity to view properties</div>
-        </div>
+    <div class="dock right" data-panel="inspector">
+      <div class="tabs" id="rtabs">
+        <div class="tab on" data-rpane="inspector">Inspector</div>
+        <div class="tab" data-rpane="node">Node</div>
+        <div class="tab" data-rpane="history">History</div>
       </div>
-    </div>
-
-  </div>
-
-  <!-- ==================== BOTTOM DOCK: CONSOLE ==================== -->
-  <div id="bottom-dock">
-    <div id="dock-header" onclick="document.getElementById('bottom-dock').classList.toggle('collapsed')">
-      <span class="arrow">▼</span>
-      <span class="dock-title">Console</span>
-      <span class="dock-count" id="log-count">0</span>
-      <div class="dock-tabs">
-        <div class="dock-tab active" onclick="event.stopPropagation();">Console</div>
-        <div class="dock-tab" onclick="event.stopPropagation();">Output</div>
-      </div>
-      <div class="dock-spacer"></div>
-      <div class="dock-actions">
-        <span class="dock-action" onclick="event.stopPropagation(); clearLog()">Clear</span>
-      </div>
-    </div>
-    <div id="dock-body">
-      <div id="log"></div>
+      <div class="scroll" id="rpane-inspector"></div>
+      <div class="scroll" id="rpane-node" hidden></div>
+      <div class="scroll hist" id="rpane-history" hidden></div>
     </div>
   </div>
-
+  <div id="statusbar"><span id="st-engine"></span><span id="st-scene"></span><span id="st-stats"></span><div class="grow"></div><span id="st-play"></span></div>
 </div>
 
-<script type="module" src="js/main.js"></script>
+<!-- ================= Dialogs ================= -->
+<dialog id="dlg-create">
+  <div class="dh">Create New Node</div>
+  <div class="db">
+    <input id="create-search" placeholder="Search">
+    <div class="picklist" id="create-list"></div>
+    <div class="desc" id="create-desc"></div>
+    <div class="derr" id="create-err"></div>
+  </div>
+  <div class="df"><button id="create-cancel">Cancel</button><button class="primary" id="create-ok">Create</button></div>
+</dialog>
+
+<dialog id="dlg-connect">
+  <div class="dh">Connect a Signal to a Method</div>
+  <div class="db">
+    <div class="dim" id="connect-from"></div>
+    <div class="picklist" id="connect-list" style="height:200px"></div>
+    <div class="prop"><label>Receiver Method</label><input id="connect-method"></div>
+    <div class="derr" id="connect-err"></div>
+  </div>
+  <div class="df"><button id="connect-cancel">Cancel</button><button class="primary" id="connect-ok">Connect</button></div>
+</dialog>
+
+<dialog id="dlg-prompt">
+  <div class="dh" id="prompt-title"></div>
+  <div class="db"><div class="dim" id="prompt-label"></div><input id="prompt-input"><div class="derr" id="prompt-err"></div></div>
+  <div class="df"><button id="prompt-cancel">Cancel</button><button class="primary" id="prompt-ok">OK</button></div>
+</dialog>
+
+<dialog id="dlg-palette">
+  <div class="db"><input id="palette-search" placeholder="Command palette — type to filter"><div class="picklist" id="palette-list" style="height:320px"></div><div class="derr" id="palette-err"></div></div>
+</dialog>
+
+<dialog id="dlg-settings">
+  <div class="dh">Project Settings</div>
+  <div class="db" id="settings-body" style="min-width:520px"></div>
+  <div class="df"><button id="settings-close" class="primary">Close</button></div>
+</dialog>
+
+<div id="toast" hidden></div>
+
+<script src="js/wasm.js"></script>
+<script src="js/renderer.js"></script>
+<script src="js/main.js"></script>
 </body>
 </html>

@@ -61,7 +61,9 @@ int main() {
         CHECK(!scene.isAlive(e), "hierarchy: deleted entity not alive");
 
         editor.undo();
-        CHECK(scene.entityCount() == 0, "hierarchy: undo of delete is no-op");
+        CHECK(scene.entityCount() == 1, "hierarchy: undo of delete restores the entity");
+        CHECK(scene.isAlive(editor.resolve(e)), "hierarchy: old handle resolves to the restored entity");
+        CHECK(scene.getName(editor.resolve(e)) == "Temp", "hierarchy: restored name");
         CHECK(editor.canRedo(), "hierarchy: can redo after undo");
 
         editor.redo();
@@ -81,13 +83,12 @@ int main() {
         editor.deleteNode(e);
         editor.undo();
 
-        // After undo, the entity should be back with its transform.
-        // (Note: the Entity handle may differ due to slot recycling,
-        // so we check by entity count and the transform of any alive entity.)
-        CHECK(scene.entityCount() == 0, "hierarchy: undo of delete is no-op");
-
-        // Entity stays destroyed (undo of delete is no-op)
-        // Transform data was captured but entity not restored
+        // After undo, the entity is back with its transform (under a new
+        // handle; the editor resolves the old one).
+        CHECK(scene.entityCount() == 1, "hierarchy: undo of delete restores");
+        Entity back = editor.resolve(e);
+        CHECK(back != e && scene.isAlive(back), "hierarchy: restored under a new handle");
+        CHECK(scene.getTransform(back).position.y == 20.0f, "hierarchy: undo of delete preserves transform");
     }
 
     // =====================================================================
@@ -100,16 +101,14 @@ int main() {
         Entity e = editor.createNode("OldName");
         CHECK(editor.renameNode(e, "NewName"), "hierarchy: rename returns true");
 
-        // Rename should be undoable
+        CHECK(scene.getName(e) == "NewName" && !scene.hasName("OldName"), "hierarchy: renamed, old name dropped");
         editor.undo();
-        // After undo, the name should be restored (via Scene's name map)
-        // We can't directly check the name without reverse lookup,
-        // but we can verify the rename/undo cycle works without crashing.
         CHECK(scene.isAlive(e), "hierarchy: entity alive after rename undo");
+        CHECK(scene.getName(e) == "OldName" && scene.getEntityByName("OldName") == e, "hierarchy: undo restores old name");
 
-        // Redo the rename
         editor.redo();
         CHECK(scene.isAlive(e), "hierarchy: entity alive after rename redo");
+        CHECK(scene.getName(e) == "NewName", "hierarchy: redo renames again");
     }
 
     // =====================================================================
@@ -152,9 +151,9 @@ int main() {
         CHECK(scene.entityCount() == 2, "hierarchy: deleted C");
 
         editor.undo();
-        CHECK(scene.entityCount() == 2, "hierarchy: undo of delete no-op");
+        CHECK(scene.entityCount() == 3, "hierarchy: undo of delete restores C");
 
-        editor.undo(); // undo create C
+        editor.undo(); // undo create C (resolves the restored handle)
         CHECK(scene.entityCount() == 2, "hierarchy: undo removed C again");
 
         editor.undo(); // undo create B
@@ -363,17 +362,18 @@ int main() {
         editor.deleteNode(grandchild);
         CHECK(scene.entityCount() == 2, "hierarchy: workflow 2 after delete");
 
-        // Undo delete — no-op (EntityManager recycles slots)
+        // Undo delete — grandchild comes back under root
         editor.undo();
-        CHECK(scene.entityCount() == 2, "hierarchy: workflow 2 after undo delete");
-
-        // Undo reparent
-        editor.undo();
-        CHECK(scene.entityCount() == 2, "hierarchy: workflow 2 after undo reparent");
+        CHECK(scene.entityCount() == 3, "hierarchy: workflow 3 after undo delete");
+        CHECK(scene.getHierarchy(editor.resolve(grandchild)).parent == root, "hierarchy: workflow restored parent");
 
         // Undo rename
         editor.undo();
-        CHECK(scene.isAlive(child), "hierarchy: workflow undo rename alive");
+        CHECK(scene.getName(child) == "Child", "hierarchy: workflow undo rename");
+
+        // Undo reparent
+        editor.undo();
+        CHECK(scene.getHierarchy(editor.resolve(grandchild)).parent == child, "hierarchy: workflow undo reparent");
 
         // Undo create grandchild
         editor.undo();
@@ -387,6 +387,111 @@ int main() {
         editor.undo();
         CHECK(scene.entityCount() == 0, "hierarchy: workflow 0 after all undo");
         CHECK(!editor.canUndo(), "hierarchy: workflow no more undo");
+    }
+
+    // =====================================================================
+    // 18. Subtree delete + undo, reparent cycle guard, keep-global reparent
+    // =====================================================================
+    {
+        Scene scene;
+        HierarchyEditor editor(&scene);
+        Entity a = editor.createNode("A");
+        Entity b = editor.createNode("B", a);
+        Entity c = editor.createNode("C", b);
+        scene.getTransform(a).position = Vec3{5.0f, 0.0f, 0.0f};
+        scene.getTransform(b).position = Vec3{0.0f, 2.0f, 0.0f};
+        CHECK(!editor.reparentNode(a, c), "hierarchy: cannot parent under own descendant");
+        CHECK(!editor.reparentNode(a, a), "hierarchy: cannot parent to self");
+        CHECK(editor.deleteNode(a) && scene.entityCount() == 0, "hierarchy: delete removes subtree");
+        editor.undo();
+        CHECK(scene.entityCount() == 3, "hierarchy: undo restores subtree");
+        Entity a2 = editor.resolve(a), b2 = editor.resolve(b), c2 = editor.resolve(c);
+        CHECK(scene.getHierarchy(b2).parent == a2 && scene.getHierarchy(c2).parent == b2, "hierarchy: subtree links");
+        CHECK(scene.getName(c2) == "C", "hierarchy: subtree names");
+        Mat4 w = scene.worldMatrix(b2);
+        CHECK(w.m[3][0] == 5.0f && w.m[3][1] == 2.0f, "hierarchy: world matrix composes parents");
+        CHECK(editor.reparentNode(b, nullEntity, true), "hierarchy: reparent to root keeping global");
+        CHECK(scene.getTransform(b2).position.x == 5.0f && scene.getTransform(b2).position.y == 2.0f,
+              "hierarchy: global transform kept");
+        editor.undo();
+        CHECK(scene.getHierarchy(b2).parent == a2 && scene.getTransform(b2).position.x == 0.0f,
+              "hierarchy: undo restores parent and local transform");
+    }
+
+    // =====================================================================
+    // 19. Transform / component edits, duplicate, unique names, labels
+    // =====================================================================
+    {
+        Scene scene;
+        HierarchyEditor editor(&scene);
+        std::unordered_map<Entity, std::string, EntityHash> data;
+        int fresh = 0;
+        HierarchyHooks hooks;
+        hooks.capture = [&](const Entity& e) { auto it = data.find(e); return it == data.end() ? std::string() : it->second; };
+        hooks.restore = [&](const Entity& e, const std::string& d) { data[e] = d; };
+        hooks.duplicate = [&](const Entity& e, const std::string& d) { data[e] = d + "#copy"; ++fresh; };
+        hooks.release = [&](const Entity& e) { data.erase(e); };
+        editor.setHooks(hooks);
+
+        Entity box = editor.createNode("Box");
+        Transform t; t.position = Vec3{1.0f, 2.0f, 3.0f};
+        CHECK(editor.setTransform(box, t), "hierarchy: set transform");
+        editor.undo();
+        CHECK(scene.getTransform(box).position.x == 0.0f, "hierarchy: undo transform");
+        editor.redo();
+        CHECK(scene.getTransform(box).position.z == 3.0f, "hierarchy: redo transform");
+
+        CHECK(editor.editComponents(box, "Set Mesh", [&] { data[box] = "mesh=cube"; }), "hierarchy: component edit");
+        CHECK(!editor.editComponents(box, "noop", [] {}), "hierarchy: unchanged edit not recorded");
+        editor.undo();
+        CHECK(data[box].empty(), "hierarchy: undo component edit");
+        editor.redo();
+        CHECK(data[box] == "mesh=cube", "hierarchy: redo component edit");
+
+        Entity child = editor.createNode("Box2", box);
+        CHECK(editor.uniqueName("Box") == "Box3", "hierarchy: unique name skips taken numbers");
+        Entity dup = editor.duplicateNode(box);
+        CHECK(scene.isAlive(dup) && scene.getName(dup) == "Box3", "hierarchy: duplicate gets a unique name");
+        CHECK(editor.children(dup).size() == 1 && scene.getName(editor.children(dup)[0]) == "Box4",
+              "hierarchy: duplicate copies children with unique names");
+        CHECK(data[dup] == "mesh=cube#copy" && fresh == 2, "hierarchy: duplicate hook per copied node");
+        CHECK(scene.getTransform(dup).position.x == 1.0f, "hierarchy: duplicate copies transform");
+        editor.undo();
+        CHECK(!scene.isAlive(dup) && scene.entityCount() == 2, "hierarchy: undo duplicate");
+        editor.redo();
+        CHECK(scene.entityCount() == 4, "hierarchy: redo duplicate");
+
+        CHECK(editor.deleteNode(box), "hierarchy: delete with host data");
+        CHECK(data.find(box) == data.end(), "hierarchy: release hook");
+        editor.undo();
+        CHECK(data[editor.resolve(box)] == "mesh=cube", "hierarchy: restore hook brings host data back");
+        CHECK(scene.getHierarchy(editor.resolve(child)).parent == editor.resolve(box), "hierarchy: child restored");
+
+        auto labels = scene.undoLabels();
+        CHECK(!labels.empty() && labels[0] == "Create Node 'Box'", "hierarchy: history labels");
+        CHECK(labels.back() == "Duplicate Node", "hierarchy: last label");
+        CHECK(scene.redoLabels().size() == 1 && scene.redoLabels()[0].find("Delete Node 'Box'") == 0,
+              "hierarchy: redo labels");
+    }
+
+    // =====================================================================
+    // 20. HierarchyView names, order key, deep trees in any order
+    // =====================================================================
+    {
+        Scene scene;
+        HierarchyEditor editor(&scene);
+        Entity gc = scene.createEntity();
+        Entity c = scene.createEntity();
+        Entity r = scene.createEntity();
+        scene.getHierarchy(gc).parent = c;
+        scene.getHierarchy(c).parent = r;
+        scene.setName(r, "R");
+        HierarchyView view(&scene);
+        auto flat = view.flatList();
+        CHECK(flat.size() == 3 && flat[0].entity == r && flat[0].name == "R" && flat[2].depth == 2,
+              "hierarchy: grandchild created before its parent is kept");
+        view.setOrderKey([&](const Entity& e) { return e == r ? 0u : 1u; });
+        CHECK(view.buildTree().size() == 1, "hierarchy: order key");
     }
 
     std::printf("\n%d passed, %d failed\n", gPass, gFail);

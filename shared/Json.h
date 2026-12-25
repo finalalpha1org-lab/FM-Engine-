@@ -1,4 +1,5 @@
 #pragma once
+#include <cmath>
 #include <cstddef>
 #include <cstdlib>
 #include <functional>
@@ -107,6 +108,49 @@ inline bool parseJson(const std::string& text, JsonValue& out) {
                     case 'b': out.push_back('\b'); break;
                     case 'f': out.push_back('\f'); break;
                     case 'r': out.push_back('\r'); break;
+                    case 'u': {
+                        // \uXXXX (with UTF-16 surrogate pairs) -> UTF-8.
+                        auto hex4 = [&](unsigned& cp) -> bool {
+                            if (pos + 4 > text.size()) return false;
+                            cp = 0;
+                            for (int k = 0; k < 4; ++k) {
+                                char h = text[pos++];
+                                cp <<= 4;
+                                if (h >= '0' && h <= '9') cp |= unsigned(h - '0');
+                                else if (h >= 'a' && h <= 'f') cp |= unsigned(h - 'a' + 10);
+                                else if (h >= 'A' && h <= 'F') cp |= unsigned(h - 'A' + 10);
+                                else return false;
+                            }
+                            return true;
+                        };
+                        unsigned cp = 0;
+                        if (!hex4(cp)) return false;
+                        if (cp >= 0xD800 && cp <= 0xDBFF) {
+                            unsigned lo = 0;
+                            if (pos + 6 > text.size() || text[pos] != '\\' || text[pos + 1] != 'u') return false;
+                            pos += 2;
+                            if (!hex4(lo) || lo < 0xDC00 || lo > 0xDFFF) return false;
+                            cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00);
+                        } else if (cp >= 0xDC00 && cp <= 0xDFFF) {
+                            return false;  // lone low surrogate
+                        }
+                        if (cp < 0x80) {
+                            out.push_back(static_cast<char>(cp));
+                        } else if (cp < 0x800) {
+                            out.push_back(static_cast<char>(0xC0 | (cp >> 6)));
+                            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+                        } else if (cp < 0x10000) {
+                            out.push_back(static_cast<char>(0xE0 | (cp >> 12)));
+                            out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+                            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+                        } else {
+                            out.push_back(static_cast<char>(0xF0 | (cp >> 18)));
+                            out.push_back(static_cast<char>(0x80 | ((cp >> 12) & 0x3F)));
+                            out.push_back(static_cast<char>(0x80 | ((cp >> 6) & 0x3F)));
+                            out.push_back(static_cast<char>(0x80 | (cp & 0x3F)));
+                        }
+                        break;
+                    }
                     default: return false;
                 }
                 continue;
@@ -241,7 +285,17 @@ inline std::string serializeJson(const JsonValue& value) {
                 case '\n': oss << "\\n"; break;
                 case '\t': oss << "\\t"; break;
                 case '\r': oss << "\\r"; break;
-                default: oss << c; break;
+                case '\b': oss << "\\b"; break;
+                case '\f': oss << "\\f"; break;
+                default:
+                    if (static_cast<unsigned char>(c) < 0x20) {
+                        // Other control characters must be \u-escaped.
+                        static const char* hex = "0123456789abcdef";
+                        oss << "\\u00" << hex[(c >> 4) & 0xF] << hex[c & 0xF];
+                    } else {
+                        oss << c;
+                    }
+                    break;
             }
         }
         oss << '"';
@@ -250,11 +304,31 @@ inline std::string serializeJson(const JsonValue& value) {
     auto writeNumber = [&](double v) {
         // Write the number to a temporary stream so we can strip trailing
         // zeros from the number alone, not from the accumulated output.
-        std::ostringstream numStream;
-        numStream << std::setprecision(6) << v;
-        std::string s = numStream.str();
-        // Strip trailing zeros / trailing dot for cleaner output.
-        if (s.find('.') != std::string::npos) {
+        if (!std::isfinite(v)) { oss << "null"; return; }  // JSON has no NaN/Inf
+        // Integers (ids, sizes, hashes, counts) are always written exactly:
+        // the float-aware shortening below would turn 4294967296 into
+        // "4.2949673e+09" (= 4294967300 when read back).
+        if (v == std::trunc(v) && std::fabs(v) < 9007199254740992.0) {
+            oss << static_cast<long long>(v);
+            return;
+        }
+        // Fractions: shortest precision (starting at the historical 6
+        // digits) that round-trips exactly as a double, or — for values that
+        // are exactly floats (most engine data) — to the same float, so 0.1f
+        // stays "0.1". Such a value may read back as a slightly different
+        // double (1234567.25 -> "1234567.2") but always as the same float.
+        const bool isFloat = v != std::trunc(v) && static_cast<double>(static_cast<float>(v)) == v;
+        std::string s;
+        for (int prec = 6; prec <= 17; ++prec) {
+            std::ostringstream numStream;
+            numStream << std::setprecision(prec) << v;
+            s = numStream.str();
+            double back = std::strtod(s.c_str(), nullptr);
+            if (back == v || (isFloat && static_cast<float>(back) == static_cast<float>(v))) break;
+        }
+        // Strip trailing zeros / trailing dot (never inside an exponent:
+        // "1.2e+10" must not become "1.2e+1").
+        if (s.find('.') != std::string::npos && s.find_first_of("eE") == std::string::npos) {
             while (!s.empty() && s.back() == '0') s.pop_back();
             if (!s.empty() && s.back() == '.') s.pop_back();
         }

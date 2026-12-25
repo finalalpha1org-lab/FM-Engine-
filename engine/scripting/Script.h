@@ -37,6 +37,7 @@
 
 #include <core/Logger.h>
 
+#include <algorithm>
 #include <functional>
 #include <memory>
 #include <string>
@@ -261,6 +262,24 @@ private:
     bool acceptKeyword(const std::string& kw) {
         if (checkKeyword(kw)) { advance(); return true; }
         return false;
+    }
+
+    // Errors found inside nested constructs (blocks, functions, classes);
+    // parse() merges them into Script::errors. Previously these constructs
+    // silently accepted a missing `end` / `)` and dropped bad statements.
+    std::vector<ScriptError> deferred_;
+    void deferError(std::size_t line, std::string msg) { deferred_.push_back({line, std::move(msg)}); }
+    void expectEnd(const std::string& what, std::size_t openLine) {
+        if (acceptKeyword("end")) return;
+        deferError(peek().line, std::string("missing 'end' for ") + what + " opened at line " + std::to_string(openLine));
+    }
+    // Skip a statement that failed to parse, reporting it once.
+    void skipBadStatement() {
+        deferError(peek().line, peek().type == TokenType::Eof || peek().type == TokenType::Newline
+                                    ? std::string("incomplete statement")
+                                    : "expected statement, got " + peek().text);
+        while (!atEnd() && peek().type != TokenType::Newline &&
+               peek().type != TokenType::Eof && !checkKeyword("end")) advance();
     }
 
     std::unique_ptr<Stmt> parseStatement();
@@ -833,6 +852,12 @@ inline Script Parser::parse() {
         // Skip trailing newline
         match(TokenType::Newline);
     }
+    if (!deferred_.empty()) {
+        script.errors.insert(script.errors.end(), deferred_.begin(), deferred_.end());
+        std::stable_sort(script.errors.begin(), script.errors.end(),
+                         [](const ScriptError& a, const ScriptError& b) { return a.line < b.line; });
+        deferred_.clear();
+    }
     return script;
 }
 
@@ -859,6 +884,7 @@ inline std::unique_ptr<Stmt> Parser::parseStatementImpl() {
 }
 
 inline std::unique_ptr<Stmt> Parser::parseIf() {
+    const std::size_t openLine = peek().line;
     auto stmt = std::make_unique<Stmt>(Stmt::Type::If);
     acceptKeyword("if");
 
@@ -915,7 +941,7 @@ inline std::unique_ptr<Stmt> Parser::parseIf() {
     }
 
     while (match(TokenType::Newline)) {}
-    acceptKeyword("end");
+    expectEnd("'if'", openLine);
     return stmt;
 }
 
@@ -927,11 +953,7 @@ inline std::vector<std::unique_ptr<Stmt>> Parser::parseBlock() {
         if (match(TokenType::Newline)) continue;
         if (atEnd()) break;
         auto stmt = parseStatement();
-        if (!stmt) {
-            while (!atEnd() && peek().type != TokenType::Newline &&
-                   peek().type != TokenType::Eof && !checkKeyword("end")) advance();
-            continue;
-        }
+        if (!stmt) { skipBadStatement(); continue; }
         block.push_back(std::move(stmt));
         match(TokenType::Newline);
     }
@@ -939,6 +961,7 @@ inline std::vector<std::unique_ptr<Stmt>> Parser::parseBlock() {
 }
 
 inline std::unique_ptr<Stmt> Parser::parseLoop() {
+    const std::size_t openLine = peek().line;
     if (acceptKeyword("repeat")) {
         // repeat <count> <body> end
         auto stmt = std::make_unique<Stmt>(Stmt::Type::Repeat);
@@ -947,7 +970,7 @@ inline std::unique_ptr<Stmt> Parser::parseLoop() {
         while (match(TokenType::Newline)) {}
         stmt->repeatBody = parseBlock();
         while (match(TokenType::Newline)) {}
-        acceptKeyword("end");
+        expectEnd("'repeat'", openLine);
         return stmt;
     }
 
@@ -960,7 +983,7 @@ inline std::unique_ptr<Stmt> Parser::parseLoop() {
         while (match(TokenType::Newline)) {}
         stmt->whileBody = parseBlock();
         while (match(TokenType::Newline)) {}
-        acceptKeyword("end");
+        expectEnd("'while'", openLine);
         return stmt;
     }
 
@@ -969,6 +992,7 @@ inline std::unique_ptr<Stmt> Parser::parseLoop() {
 
 inline std::unique_ptr<Stmt> Parser::parseSwitch() {
     // switch <expr> then <case>: <body> ... <default>: <body> end
+    const std::size_t openLine = peek().line;
     acceptKeyword("switch");
     auto stmt = std::make_unique<Stmt>(Stmt::Type::Switch);
     stmt->switchExpr = parseExpression();
@@ -982,7 +1006,7 @@ inline std::unique_ptr<Stmt> Parser::parseSwitch() {
 
     stmt->switchBody = parseSwitchBlock();
     while (match(TokenType::Newline)) {}
-    acceptKeyword("end");
+    expectEnd("'switch'", openLine);
     return stmt;
 }
 
@@ -1027,6 +1051,7 @@ inline std::vector<std::unique_ptr<Stmt>> Parser::parseSwitchBlock() {
 
 inline std::unique_ptr<Stmt> Parser::parseFor() {
     // for <var> from <start> to <end> <body> end
+    const std::size_t openLine = peek().line;
     acceptKeyword("for");
     auto stmt = std::make_unique<Stmt>(Stmt::Type::For);
     if (peek().type != TokenType::Identifier) return nullptr;
@@ -1041,12 +1066,13 @@ inline std::unique_ptr<Stmt> Parser::parseFor() {
     while (match(TokenType::Newline)) {}
     stmt->forBody = parseBlock();
     while (match(TokenType::Newline)) {}
-    acceptKeyword("end");
+    expectEnd("'for'", openLine);
     return stmt;
 }
 
 inline std::unique_ptr<Stmt> Parser::parseClass() {
     // class <Name> [extends <Parent>] then <methods> end
+    const std::size_t openLine = peek().line;
     acceptKeyword("class");
     auto stmt = std::make_unique<Stmt>(Stmt::Type::Class);
     if (peek().type != TokenType::Identifier) return nullptr;
@@ -1068,6 +1094,7 @@ inline std::unique_ptr<Stmt> Parser::parseClass() {
         if (checkKeyword("func")) {
             auto func = parseFuncDef();
             if (!func) {
+                deferError(peek().line, "expected function definition");
                 while (!atEnd() && peek().type != TokenType::Newline &&
                        peek().type != TokenType::Eof && !checkKeyword("end")) advance();
                 continue;
@@ -1077,14 +1104,11 @@ inline std::unique_ptr<Stmt> Parser::parseClass() {
             // Field declaration or other statement — store in classBody
             auto s = parseStatement();
             if (s) stmt->classBody.push_back(std::move(s));
-            else {
-                while (!atEnd() && peek().type != TokenType::Newline &&
-                       peek().type != TokenType::Eof && !checkKeyword("end")) advance();
-            }
+            else skipBadStatement();
         }
         match(TokenType::Newline);
     }
-    acceptKeyword("end");
+    expectEnd("class '" + stmt->className + "'", openLine);
     return stmt;
 }
 
@@ -1098,7 +1122,11 @@ inline std::vector<std::string> Parser::parseParams() {
         return params;
     }
     while (true) {
-        if (peek().type != TokenType::Identifier) return params;
+        if (peek().type != TokenType::Identifier) {
+            deferError(peek().line, "expected parameter name, got " +
+                                        (peek().type == TokenType::Newline || peek().type == TokenType::Eof ? std::string("end of line") : peek().text));
+            return params;
+        }
         params.push_back(advance().text);
         if (peek().type == TokenType::Punctuation && peek().text == ",") {
             advance();
@@ -1106,7 +1134,10 @@ inline std::vector<std::string> Parser::parseParams() {
         }
         break;
     }
-    if (peek().type != TokenType::Punctuation || peek().text != ")") return params;
+    if (peek().type != TokenType::Punctuation || peek().text != ")") {
+        deferError(peek().line, "expected ')' to close the parameter list");
+        return params;
+    }
     advance(); // skip ")"
     return params;
 }
@@ -1127,15 +1158,11 @@ inline std::unique_ptr<FuncDef> Parser::parseFuncDef() {
         if (atEnd()) break;
 
         auto stmt = parseStatement();
-        if (!stmt) {
-            while (!atEnd() && peek().type != TokenType::Newline &&
-                   peek().type != TokenType::Eof && !checkKeyword("end")) advance();
-            continue;
-        }
+        if (!stmt) { skipBadStatement(); continue; }
         func->body.push_back(std::move(stmt));
         match(TokenType::Newline);
     }
-    acceptKeyword("end");
+    expectEnd("func '" + func->name + "'", funcLine);
     return func;
 }
 

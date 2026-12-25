@@ -28,7 +28,11 @@
 #include "../ecs/Transform.h"
 #include "Gizmo.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
+#include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -76,11 +80,20 @@ public:
         // Build view matrix.
         view_ = Mat4::lookAt(position_, target_, Vec3(0, 1, 0));
 
-        // Build projection matrix.
-        float aspect = viewportWidth > 0
+        // Build projection matrix. fov_ is in DEGREES (setFov clamps it to
+        // 10..120); Mat4::perspective takes radians — passing 60 directly
+        // gave tan(30 rad) and a nonsense, sometimes mirrored, frustum.
+        // Guard the divisor (height), not the dividend.
+        float aspect = (viewportWidth > 0 && viewportHeight > 0)
             ? static_cast<float>(viewportWidth) / static_cast<float>(viewportHeight)
             : 1.0f;
-        projection_ = Mat4::perspective(fov_, aspect, near_, far_);
+        constexpr float kDeg = 3.14159265358979f / 180.0f;
+        if (orthographic_) {
+            float h = distance_ * std::tan(fov_ * kDeg * 0.5f);
+            projection_ = Mat4::ortho(-h * aspect, h * aspect, -h, h, -far_, far_);
+        } else {
+            projection_ = Mat4::perspective(fov_ * kDeg, aspect, near_, far_);
+        }
 
         // View-projection matrix for rendering and picking.
         vp_ = projection_ * view_;
@@ -143,6 +156,24 @@ public:
         updateMatrices(viewportWidth_, viewportHeight_);
     }
 
+    // Absolute orbit state (editor camera restore, view presets).
+    void setOrbit(float yaw, float pitch, float distance) {
+        yaw_ = yaw;
+        pitch_ = std::clamp(pitch, -1.5607f, 1.5607f);
+        distance_ = std::clamp(distance, 0.1f, 10000.0f);
+        updateMatrices(viewportWidth_, viewportHeight_);
+    }
+    // Orthographic projection sized so the orbit target plane keeps the
+    // perspective framing (Godot's numpad-5 toggle).
+    void setOrthographic(bool ortho) { orthographic_ = ortho; updateMatrices(viewportWidth_, viewportHeight_); }
+    bool orthographic() const { return orthographic_; }
+    // Camera basis vectors in world space.
+    Vec3 forward() const { return (target_ - position_).normalized(); }
+    Vec3 right() const { return forward().cross(Vec3(0, 1, 0)).normalized(); }
+    Vec3 up() const { return right().cross(forward()).normalized(); }
+    float nearPlane() const { return near_; }
+    float farPlane() const { return far_; }
+
     void setNear(float near) { near_ = near; updateMatrices(viewportWidth_, viewportHeight_); }
     void setFar(float far) { far_ = far; updateMatrices(viewportWidth_, viewportHeight_); }
 
@@ -160,6 +191,7 @@ private:
     Mat4 vp_ = Mat4::identity();
     int viewportWidth_ = 16;
     int viewportHeight_ = 16;
+    bool orthographic_ = false;
 };
 
 // ============================================================================
@@ -238,23 +270,50 @@ public:
         camera_.zoomBy(factor);
     }
 
-    // Frames the camera to show all entities in the scene.
+    // Frames the camera to show all entities in the scene (world-space
+    // bounds of every entity's box, parents included).
     void frameScene() {
         if (!scene_) return;
         Vec3 min(1e9f, 1e9f, 1e9f);
         Vec3 max(-1e9f, -1e9f, -1e9f);
         bool hasEntities = false;
-        scene_->forEachEntity([&](const Entity&, const Transform& t) {
+        scene_->forEachEntity([&](const Entity& e, const Transform&) {
             hasEntities = true;
-            min = Vec3(std::min(min.x, t.position.x),
-                       std::min(min.y, t.position.y),
-                       std::min(min.z, t.position.z));
-            max = Vec3(std::max(max.x, t.position.x),
-                       std::max(max.y, t.position.y),
-                       std::max(max.z, t.position.z));
+            Vec3 bmin, bmax;
+            worldBounds(e, bmin, bmax);
+            min = Vec3(std::min(min.x, bmin.x), std::min(min.y, bmin.y), std::min(min.z, bmin.z));
+            max = Vec3(std::max(max.x, bmax.x), std::max(max.y, bmax.y), std::max(max.z, bmax.z));
         });
         if (hasEntities)
             camera_.frameBounds(min, max);
+    }
+
+    // Frames one entity (Godot "Focus Selection", F key).
+    void frameEntity(const Entity& e) {
+        if (!scene_ || !scene_->isAlive(e)) return;
+        Vec3 bmin, bmax;
+        worldBounds(e, bmin, bmax);
+        camera_.frameBounds(bmin, bmax);
+    }
+
+    // Local-space pick/frame bounds per entity (e.g. from its mesh). The
+    // default is the unit cube [-0.5, 0.5]^3. Return false for entities
+    // that are not pickable.
+    using BoundsProvider = std::function<bool(const Entity&, Vec3& localMin, Vec3& localMax)>;
+    void setBoundsProvider(BoundsProvider fn) { bounds_ = std::move(fn); }
+
+    // World-space AABB of an entity's local bounds.
+    void worldBounds(const Entity& e, Vec3& outMin, Vec3& outMax) const {
+        Vec3 lmin(-0.5f, -0.5f, -0.5f), lmax(0.5f, 0.5f, 0.5f);
+        if (bounds_) bounds_(e, lmin, lmax);
+        Mat4 w = scene_->worldMatrix(e);
+        outMin = Vec3(1e30f, 1e30f, 1e30f);
+        outMax = Vec3(-1e30f, -1e30f, -1e30f);
+        for (int i = 0; i < 8; ++i) {
+            Vec4 c = w * Vec4((i & 1) ? lmax.x : lmin.x, (i & 2) ? lmax.y : lmin.y, (i & 4) ? lmax.z : lmin.z, 1.0f);
+            outMin = Vec3(std::min(outMin.x, c.x), std::min(outMin.y, c.y), std::min(outMin.z, c.z));
+            outMax = Vec3(std::max(outMax.x, c.x), std::max(outMax.y, c.y), std::max(outMax.z, c.z));
+        }
     }
 
     // ---- Display settings ----
@@ -268,29 +327,30 @@ public:
     // ---- Scene picking ----
 
     // Picks an entity at the given screen position. Returns the entity
-    // index or -1 if nothing was hit. Uses ray-AABB intersection against
-    // each entity's bounding box (simplified as a point-based hit).
+    // index or -1 if nothing was hit. Each entity's local bounds (see
+    // setBoundsProvider) are tested as an oriented box under its world
+    // matrix, so rotation, scale and parenting are honoured.
     int pickAt(float screenX, float screenY) {
-        if (!scene_) return -1;
-        Ray ray = RayPicker::screenToRay(screenX, screenY,
-                                         width_, height_,
-                                         camera_.viewProjection());
-        int best = -1;
-        float bestT = 1e9f;
-        int idx = 0;
-        scene_->forEachEntity([&](const Entity& entity,
-                                  const Transform& t) {
-            // Use a small AABB at the entity's position.
-            AABB box;
-            box.min = t.position - Vec3(0.5f, 0.5f, 0.5f);
-            box.max = t.position + Vec3(0.5f, 0.5f, 0.5f);
-            auto hit = RayPicker::rayAABB(ray, box);
+        Entity e = pickEntityAt(screenX, screenY);
+        return e.isValid() ? static_cast<int>(e.index) : -1;
+    }
+
+    // Full handle of the closest entity under the cursor (nullEntity = none).
+    Entity pickEntityAt(float screenX, float screenY, float* outDistance = nullptr) const {
+        if (!scene_) return nullEntity;
+        Ray ray = pickRay(screenX, screenY);
+        Entity best = nullEntity;
+        float bestT = 1e30f;
+        scene_->forEachEntity([&](const Entity& entity, const Transform&) {
+            Vec3 lmin(-0.5f, -0.5f, -0.5f), lmax(0.5f, 0.5f, 0.5f);
+            if (bounds_ && !bounds_(entity, lmin, lmax)) return;
+            auto hit = RayPicker::rayOBB(ray, scene_->worldMatrix(entity), lmin, lmax);
             if (hit && *hit < bestT) {
                 bestT = *hit;
-                best = static_cast<int>(entity.index);
+                best = entity;
             }
-            ++idx;
         });
+        if (outDistance) *outDistance = bestT;
         return best;
     }
 
@@ -308,20 +368,45 @@ public:
     TransformGizmo& gizmo() { return gizmo_; }
     const TransformGizmo& gizmo() const { return gizmo_; }
 
-    // Sets the gizmo to control the given entity's transform.
+    // Sets the gizmo to control the given entity's transform. `rotation`
+    // is Euler angles in radians (applied X, then Y, then Z). Scale does
+    // not change the gizmo (Godot keeps handles a constant screen size).
     void setGizmoEntity(const Vec3& position, const Vec3& rotation,
                         const Vec3& scale) {
+        (void)scale;
+        Quat q = Quat::fromAxisAngle(Vec3(0, 0, 1), rotation.z) *
+                 Quat::fromAxisAngle(Vec3(0, 1, 0), rotation.y) *
+                 Quat::fromAxisAngle(Vec3(1, 0, 0), rotation.x);
+        setGizmoTransform(position, q);
+    }
+    void setGizmoTransform(const Vec3& position, const Quat& rotation) {
         gizmo_.setPosition(position);
+        gizmo_.setRotation(rotation.normalized());
+    }
+
+    // Handle length in world units that keeps the gizmo ~gizmoPixels tall
+    // on screen at its current depth (Godot: constant-size gizmos).
+    float gizmoHandleLength(float gizmoPixels = 80.0f) const {
+        if (camera_.orthographic()) {
+            float h = camera_.distance() * std::tan(camera_.fov() * 3.14159265f / 360.0f);
+            return 2.0f * h * gizmoPixels / std::max(1, height_);
+        }
+        float depth = (gizmo_.position() - camera_.position()).dot(camera_.forward());
+        depth = std::max(depth, camera_.nearPlane() * 2.0f);
+        float worldPerPixel = 2.0f * depth * std::tan(camera_.fov() * 3.14159265f / 360.0f) / std::max(1, height_);
+        return worldPerPixel * gizmoPixels;
     }
 
     // Hit-tests the gizmo at a screen position. Returns the axis hit
-    // or nullopt if no handle was hit.
-    std::optional<GizmoAxis> hitTestGizmo(float screenX, float screenY) {
-        Vec3 ndc(
-            screenX / camera_.viewportWidth() * 2.0f - 1.0f,
-            1.0f - screenY / camera_.viewportHeight() * 2.0f,
-            0.0f);
-        return gizmo_.hitTest(ndc, camera_.viewProjection(), 8.0f, 1.0f);
+    // or nullopt if no handle was hit. `pickPixels` is the pick radius in
+    // pixels (converted to NDC; the old code passed 8 as an NDC radius,
+    // i.e. four screens wide, so every click hit the X handle).
+    std::optional<GizmoAxis> hitTestGizmo(float screenX, float screenY, float pickPixels = 8.0f) {
+        const float w = static_cast<float>(std::max(1, camera_.viewportWidth()));
+        const float h = static_cast<float>(std::max(1, camera_.viewportHeight()));
+        Vec3 ndc(screenX / w * 2.0f - 1.0f, 1.0f - screenY / h * 2.0f, 0.0f);
+        const float radius = pickPixels * 2.0f / h;
+        return gizmo_.hitTestClosest(ndc, camera_.viewProjection(), radius, gizmoHandleLength(), w / h);
     }
 
     // ---- Frame computation ----
@@ -359,6 +444,7 @@ private:
     ViewportDisplay display_;
     ViewportGrid grid_;
     TransformGizmo gizmo_;
+    BoundsProvider bounds_;
 };
 
 // ============================================================================

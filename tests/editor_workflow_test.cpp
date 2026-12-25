@@ -319,15 +319,24 @@ int main() {
         CHECK(world.bodyCount() == 1, "workflow: redo re-adds physics body");
         CHECK(pscene.hasBody(b), "workflow: redo re-maps physics");
 
-        // Hierarchy reparent with undo
-        hier.reparentNode(b, a);  // no-op but creates a command
+        // Hierarchy reparent with undo. Reparenting to the current parent is
+        // a no-op and records no history entry (Godot behaviour); a real
+        // reparent (b -> scene root) round-trips through undo/redo.
+        std::size_t undoBefore = scene.undoCount();
+        CHECK(!hier.reparentNode(b, a), "workflow: same-parent reparent is a no-op");
+        CHECK(scene.undoCount() == undoBefore, "workflow: no-op reparent records no undo step");
         CHECK(scene.getHierarchy(b).parent == a, "workflow: hierarchy parent is a");
+
+        CHECK(hier.reparentNode(b, nullEntity), "workflow: reparent b to the scene root");
+        CHECK(!scene.getHierarchy(b).parent.isValid(), "workflow: b is now a root");
 
         hier.undo();
         CHECK(scene.getHierarchy(b).parent == a, "workflow: hierarchy undo (parent was a)");
 
         hier.redo();
-        CHECK(scene.getHierarchy(b).parent == a, "workflow: hierarchy redo");
+        CHECK(!scene.getHierarchy(b).parent.isValid(), "workflow: hierarchy redo");
+        hier.undo();
+        CHECK(scene.getHierarchy(b).parent == a, "workflow: parent restored for the checks below");
 
         // Verify inspectors agree
         CHECK(sinsp.meta().entityCount == 2, "workflow: scene inspector consistent");

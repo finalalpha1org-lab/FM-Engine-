@@ -5,6 +5,7 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 # GitHub Pages deployment
 permissions:
@@ -13,12 +14,19 @@ permissions:
   id-token: write
 
 concurrency:
-  group: pages
+  group: pages-${{ github.ref }}
   cancel-in-progress: true
+
+env:
+  FM_INCS: >-
+    -I . -I engine -I engine/core -I engine/ecs -I engine/physics -I engine/audio
+    -I engine/platform -I engine/rendering -I engine/animation -I engine/editor
+    -I engine/debug -I engine/media -I engine/asset -I engine/scripting -I engine/rhi
+    -I shared -I third_party
 
 jobs:
   # ---------------------------------------------------------------------------
-  # 1. Validate: JS syntax + C++ syntax (runs on standard runner, no Docker)
+  # 1. Validate: JS syntax, the C ABI natively, and the C++ editor host test
   # ---------------------------------------------------------------------------
   validate:
     runs-on: ubuntu-latest
@@ -32,74 +40,59 @@ jobs:
 
       - name: Validate JS syntax
         run: |
-          node --check web-preview/js/main.js
-          node --check web-preview/js/renderer.js
+          for f in web-preview/js/*.js tests/web/*.cjs; do node --check "$f"; done
+          node --check tests/web/e2e_wasm.mjs
 
-      - name: Validate C++ syntax (host g++)
+      - name: Native build of the Wasm bridge (web_main.cpp)
         run: |
-          g++ -std=c++17 -fsyntax-only \
-              -I . -I engine -I engine/core -I engine/ecs -I engine/physics \
-              web_main.cpp
+          g++ -std=c++17 -O1 $FM_INCS web_main.cpp engine/rendering/PrimitiveMeshes.cpp \
+              engine/rhi/null/NullBackend.cpp engine/rhi/BackendFactory.cpp -o /tmp/web_main_native
+          /tmp/web_main_native
+
+      - name: C++ web editor host test (ASan/UBSan)
+        run: |
+          g++ -std=c++17 -O0 -g -fsanitize=address,undefined -fno-omit-frame-pointer $FM_INCS \
+              tests/web_editor_test.cpp engine/rendering/PrimitiveMeshes.cpp \
+              engine/rhi/null/NullBackend.cpp engine/rhi/BackendFactory.cpp -o /tmp/web_editor_test
+          ASAN_OPTIONS=detect_leaks=0 /tmp/web_editor_test
+
+      - name: JSON writer/parser test (ASan/UBSan)
+        run: |
+          g++ -std=c++17 -O0 -g -fsanitize=address,undefined -fno-omit-frame-pointer -I . \
+              tests/json_test.cpp -o /tmp/json_test
+          /tmp/json_test
 
   # ---------------------------------------------------------------------------
-  # 2. Build: compile the full C++ engine to WebAssembly (Emscripten)
-  #    and assemble the static web app for GitHub Pages.
+  # 2. Build: C++ editor -> fm_editor.wasm (zig, WASI reactor), test it in
+  #    Node through the real loader + a jsdom UI run, assemble the site.
   # ---------------------------------------------------------------------------
   build:
     needs: validate
     runs-on: ubuntu-latest
-    container:
-      image: emscripten/emsdk:3.1.64
     steps:
       - uses: actions/checkout@v4
 
-      - name: Test emcc with minimal C++ file
-        run: |
-          echo 'int main() { return 0; }' > /tmp/test.cpp
-          emcc /tmp/test.cpp -o /tmp/test.js 2>&1 && echo "emcc minimal: PASS" || { echo "emcc minimal: FAIL" >&2; exit 1; }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
 
-      - name: Build full engine Wasm bridge
-        shell: bash
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install zig 0.14.1
+        run: python -m pip install ziglang==0.14.1
+
+      - name: Build fm_editor.wasm
+        run: FM_WASM_TOOLCHAIN=zig web-preview/build-wasm.sh
+
+      - name: Wasm end-to-end test (Node, real loader)
+        run: node tests/web/e2e_wasm.mjs
+
+      - name: UI smoke test (jsdom, real Wasm)
         run: |
-          set +e          # disable errexit so we can capture emcc's exit code and report errors
-          set -uo pipefail
-          mkdir -p web-preview/wasm
-          # Optional WebGPU-to-Wasm build (PlayCanvas-style WebGPU+WebGL2 web
-          # rendering). Opt-in via the FM_ENABLE_WEBGPU_WASM environment
-          # variable; the WebGPU C API is resolved at runtime through a JS
-          # shim (ALLOW_UNRESOLVED_SYMBOLS=1) and needs CI verification.
-          WEBGPU_FLAGS=""
-          if [ "${FM_ENABLE_WEBGPU_WASM:-0}" = "1" ]; then
-            WEBGPU_FLAGS="-DFM_ENABLE_WEBGPU_WASM -I third_party/webgpu-headers -s ALLOW_UNRESOLVED_SYMBOLS=1"
-            echo "WebGPU-to-Wasm opt-in enabled (FM_ENABLE_WEBGPU_WASM=1)."
-          fi
-          # Capture emcc output and exit code explicitly. pipefail makes the
-          # pipeline reflect emcc's failure instead of tee's success.
-          emcc web_main.cpp \
-            -I . \
-            -I engine \
-            -I engine/core \
-            -I engine/ecs \
-            -I engine/physics \
-            $WEBGPU_FLAGS \
-            -std=c++17 \
-            -O0 \
-            -s MODULARIZE=1 \
-            -s EXPORT_NAME=FMEngine \
-            -s EXPORTED_FUNCTIONS='["_fm_engine_init","_fm_engine_tick","_fm_engine_shutdown","_fm_engine_set_rotation","_fm_engine_set_zoom","_fm_engine_set_camera","_fm_engine_get_view_matrix","_fm_engine_get_proj_matrix","_fm_engine_get_entity_matrix","_fm_engine_get_entity_count","_fm_engine_get_entity_position","_fm_engine_set_entity_position","_fm_engine_get_stats","_fm_engine_set_fps","_fm_engine_get_engine_version","_fm_engine_is_initialized","_fm_engine_webgpu_available"]' \
-            -s ENVIRONMENT=web \
-            -s SINGLE_FILE=1 \
-            -o web-preview/wasm/fm_engine.js 2>&1 | tee web-preview/wasm/build.log
-          rc=${PIPESTATUS[0]}
-          if [ "$rc" -ne 0 ] || [ ! -s web-preview/wasm/fm_engine.js ]; then
-            echo "::error::Wasm build failed (emcc exit $rc)"
-            echo "::error::Last 15 error lines from build log:"
-            grep -iE "error|fatal|undefined reference|cannot find" web-preview/wasm/build.log | tail -15 | sed 's/^/::error::/'
-            echo "--- full build log (last 40 lines) ---"
-            tail -40 web-preview/wasm/build.log
-            exit 1
-          fi
-          echo "Wasm glue generated: $(wc -c < web-preview/wasm/fm_engine.js) bytes"
+          npm install --no-save --no-package-lock jsdom@24 fake-indexeddb@6
+          node tests/web/ui_smoke.cjs
 
       - name: Upload build log on failure
         if: failure()
@@ -111,8 +104,11 @@ jobs:
 
       - name: Prepare Pages artifact
         run: |
-          mkdir -p _site
-          cp -r web-preview/* _site/
+          mkdir -p _site/js _site/wasm
+          cp web-preview/index.html _site/
+          cp web-preview/js/*.js _site/js/
+          cp web-preview/wasm/fm_editor.wasm _site/wasm/
+          ls -la _site _site/js _site/wasm
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
@@ -120,10 +116,26 @@ jobs:
           path: _site
 
   # ---------------------------------------------------------------------------
-  # 3. Deploy: publish the built site to GitHub Pages
-  #    Only runs on pushes to main (PR merge refs are blocked by the
-  #    github-pages environment protection rule). validate + build still
-  #    run on every PR so reviewers see the build status.
+  # 2b. Alternative toolchain: the same module with Emscripten
+  #     (STANDALONE_WASM). Informational — does not block deployment.
+  # ---------------------------------------------------------------------------
+  build-emcc:
+    needs: validate
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    container:
+      image: emscripten/emsdk:3.1.64
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build fm_editor.wasm with emcc
+        shell: bash
+        run: FM_WASM_TOOLCHAIN=emcc web-preview/build-wasm.sh
+      - name: Wasm end-to-end test
+        shell: bash
+        run: node tests/web/e2e_wasm.mjs
+
+  # ---------------------------------------------------------------------------
+  # 3. Deploy: publish the built site to GitHub Pages (pushes to main only)
   # ---------------------------------------------------------------------------
   deploy:
     needs: build

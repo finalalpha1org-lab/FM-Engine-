@@ -1,0 +1,2655 @@
+// ============================================================================
+// FM Engine — Web Editor host (the C++ side of the browser editor)
+// ----------------------------------------------------------------------------
+// Everything the browser editor shows comes from this class; the JS layer
+// only renders snapshots and forwards input. It drives the real editor
+// systems:
+//
+//   EditorSession (Studio.h)    command palette, panel layout, selection,
+//                               viewport, script/asset/physics inspectors
+//   HierarchyEditor             create / delete / rename / reparent /
+//                               duplicate / transform / component edits,
+//                               all undoable (Scene command stack)
+//   Viewport + TransformGizmo   orbit camera, picking, move/rotate/scale
+//   PhysicsWorld                Play mode simulation
+//   ScriptInterpreter           per-node FM Script at runtime
+//   AssetRegistry               the res:// file system dock
+//
+// Godot reference (layout and behaviour): editor/editor_node.cpp (scene
+// tabs, run/stop), editor/scene_tree_dock.cpp (create root / add / delete /
+// duplicate / reparent), editor/inspector_dock.cpp, editor/history_dock.cpp,
+// editor/filesystem_dock.cpp, editor/plugins/node_3d_editor_plugin.cpp
+// (navigation, gizmo, snapping, view axis buttons),
+// editor/project_manager.cpp (projects, run, import/export).
+//
+// Documents: scenes and projects are saved as ".fm" files — an 20-byte
+// binary header (magic, version, payload length, CRC-32) followed by a JSON
+// payload. Unlike SceneSerializer / SceneFormat, the payload keeps node
+// names, types and every component, so a save/load round-trip is exact.
+// ============================================================================
+#pragma once
+
+#include "HierarchyEditor.h"
+#include "Studio.h"
+#include "Viewport.h"
+#include "../rendering/PrimitiveMeshes.h"
+#include "../scripting/ScriptInterpreter.h"
+#include "../../shared/Json.h"
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <deque>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+namespace fm {
+namespace web {
+
+constexpr const char* kEditorVersion = "FM Engine 4.8 (web editor, C++/Wasm)";
+constexpr float kPi = 3.14159265358979f;
+constexpr float kDeg = kPi / 180.0f;
+
+// ---------------------------------------------------------------------------
+// Small JSON writer (the snapshot is rebuilt often; no DOM needed).
+// ---------------------------------------------------------------------------
+class JsonWriter {
+public:
+    JsonWriter& beginObject() { sep(); s_ += '{'; stack_.push_back(true); return *this; }
+    JsonWriter& endObject() { s_ += '}'; stack_.pop_back(); return *this; }
+    JsonWriter& beginArray() { sep(); s_ += '['; stack_.push_back(true); return *this; }
+    JsonWriter& endArray() { s_ += ']'; stack_.pop_back(); return *this; }
+    JsonWriter& key(const std::string& k) { sep(); writeString(k); s_ += ':'; pending_ = true; return *this; }
+    JsonWriter& value(const std::string& v) { sep(); writeString(v); return *this; }
+    JsonWriter& value(const char* v) { return value(std::string(v ? v : "")); }
+    JsonWriter& value(bool v) { sep(); s_ += v ? "true" : "false"; return *this; }
+    JsonWriter& value(int v) { return integer(v); }
+    JsonWriter& value(unsigned v) { return integer(static_cast<long long>(v)); }
+    JsonWriter& value(long long v) { return integer(v); }
+    JsonWriter& value(unsigned long long v) { return integer(static_cast<long long>(v)); }
+    JsonWriter& value(unsigned long v) { return integer(static_cast<long long>(v)); }
+    JsonWriter& value(long v) { return integer(static_cast<long long>(v)); }
+    JsonWriter& value(double v) {
+        sep();
+        if (!std::isfinite(v)) { s_ += "null"; return *this; }
+        char buf[40];
+        std::snprintf(buf, sizeof(buf), "%.7g", v);
+        s_ += buf;
+        return *this;
+    }
+    JsonWriter& value(float v) { return value(static_cast<double>(v)); }
+    JsonWriter& null() { sep(); s_ += "null"; return *this; }
+    JsonWriter& raw(const std::string& json) { sep(); s_ += json.empty() ? "null" : json; return *this; }
+    JsonWriter& vec3(const Vec3& v) { beginArray(); value(v.x); value(v.y); value(v.z); return endArray(); }
+    template <class T> JsonWriter& kv(const std::string& k, const T& v) { key(k); return value(v); }
+    const std::string& str() const { return s_; }
+
+private:
+    JsonWriter& integer(long long v) { sep(); s_ += std::to_string(v); return *this; }
+    void sep() {
+        if (pending_) { pending_ = false; return; }
+        if (!stack_.empty()) {
+            if (!stack_.back()) s_ += ',';
+            stack_.back() = false;
+        }
+    }
+    void writeString(const std::string& v) {
+        s_ += '"';
+        for (char c : v) {
+            switch (c) {
+                case '"': s_ += "\\\""; break;
+                case '\\': s_ += "\\\\"; break;
+                case '\n': s_ += "\\n"; break;
+                case '\r': s_ += "\\r"; break;
+                case '\t': s_ += "\\t"; break;
+                default:
+                    if (static_cast<unsigned char>(c) < 0x20) {
+                        char b[8];
+                        std::snprintf(b, sizeof(b), "\\u%04x", static_cast<unsigned>(static_cast<unsigned char>(c)));
+                        s_ += b;
+                    } else {
+                        s_ += c;
+                    }
+            }
+        }
+        s_ += '"';
+    }
+    std::string s_;
+    std::vector<bool> stack_;
+    bool pending_ = false;
+};
+
+// Typed access to a parsed argument object.
+class Args {
+public:
+    Args() = default;
+    explicit Args(const std::string& json) {
+        if (json.empty()) { ok_ = true; return; }
+        ok_ = parseJson(json, v_) && v_.type() == JsonValue::Type::Object;
+    }
+    bool ok() const { return ok_; }
+    const JsonValue* get(const std::string& k) const { return ok_ && v_.type() == JsonValue::Type::Object ? v_.find(k) : nullptr; }
+    bool has(const std::string& k) const { return get(k) != nullptr; }
+    std::string str(const std::string& k, const std::string& def = "") const {
+        const JsonValue* x = get(k);
+        if (!x) return def;
+        if (x->type() == JsonValue::Type::String) return x->asString();
+        if (x->type() == JsonValue::Type::Number) {
+            char b[40];
+            std::snprintf(b, sizeof(b), "%.17g", x->asNumber());
+            return b;
+        }
+        if (x->type() == JsonValue::Type::Bool) return x->asBool() ? "true" : "false";
+        return def;
+    }
+    double num(const std::string& k, double def = 0.0) const {
+        const JsonValue* x = get(k);
+        if (!x) return def;
+        if (x->type() == JsonValue::Type::Number) return x->asNumber();
+        if (x->type() == JsonValue::Type::Bool) return x->asBool() ? 1.0 : 0.0;
+        if (x->type() == JsonValue::Type::String) {
+            char* end = nullptr;
+            double d = std::strtod(x->asString().c_str(), &end);
+            return (end && end != x->asString().c_str()) ? d : def;
+        }
+        return def;
+    }
+    bool boolean(const std::string& k, bool def = false) const {
+        const JsonValue* x = get(k);
+        if (!x) return def;
+        if (x->type() == JsonValue::Type::Bool) return x->asBool();
+        if (x->type() == JsonValue::Type::Number) return x->asNumber() != 0.0;
+        if (x->type() == JsonValue::Type::String) return x->asString() == "true" || x->asString() == "1";
+        return def;
+    }
+    std::uint64_t id(const std::string& k) const {
+        double d = num(k, 0.0);
+        return d > 0.0 ? static_cast<std::uint64_t>(d) : 0;
+    }
+    bool vec3(const std::string& k, Vec3& out) const {
+        const JsonValue* x = get(k);
+        if (!x || x->type() != JsonValue::Type::Array || x->asArray().size() < 3) return false;
+        const auto& a = x->asArray();
+        for (int i = 0; i < 3; ++i)
+            if (a[i].type() != JsonValue::Type::Number || !std::isfinite(a[i].asNumber())) return false;
+        out = Vec3(static_cast<float>(a[0].asNumber()), static_cast<float>(a[1].asNumber()),
+                   static_cast<float>(a[2].asNumber()));
+        return true;
+    }
+
+private:
+    JsonValue v_;
+    bool ok_ = false;
+};
+
+// ---------------------------------------------------------------------------
+// Binary helpers: CRC-32 (zlib polynomial), base64, .fm container.
+// ---------------------------------------------------------------------------
+inline std::uint32_t crc32(const std::uint8_t* data, std::size_t n) {
+    static std::uint32_t table[256];
+    static bool init = false;
+    if (!init) {
+        for (std::uint32_t i = 0; i < 256; ++i) {
+            std::uint32_t c = i;
+            for (int k = 0; k < 8; ++k) c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+            table[i] = c;
+        }
+        init = true;
+    }
+    std::uint32_t c = 0xFFFFFFFFu;
+    for (std::size_t i = 0; i < n; ++i) c = table[(c ^ data[i]) & 0xFF] ^ (c >> 8);
+    return c ^ 0xFFFFFFFFu;
+}
+
+inline std::string base64Encode(const std::string& in) {
+    static const char* t = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string out;
+    out.reserve((in.size() + 2) / 3 * 4);
+    std::size_t i = 0;
+    for (; i + 2 < in.size(); i += 3) {
+        std::uint32_t v = (std::uint8_t(in[i]) << 16) | (std::uint8_t(in[i + 1]) << 8) | std::uint8_t(in[i + 2]);
+        out += t[v >> 18]; out += t[(v >> 12) & 63]; out += t[(v >> 6) & 63]; out += t[v & 63];
+    }
+    if (i + 1 == in.size()) {
+        std::uint32_t v = std::uint8_t(in[i]) << 16;
+        out += t[v >> 18]; out += t[(v >> 12) & 63]; out += "==";
+    } else if (i + 2 == in.size()) {
+        std::uint32_t v = (std::uint8_t(in[i]) << 16) | (std::uint8_t(in[i + 1]) << 8);
+        out += t[v >> 18]; out += t[(v >> 12) & 63]; out += t[(v >> 6) & 63]; out += '=';
+    }
+    return out;
+}
+
+inline bool base64Decode(const std::string& in, std::string& out) {
+    auto val = [](char c) -> int {
+        if (c >= 'A' && c <= 'Z') return c - 'A';
+        if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+        if (c >= '0' && c <= '9') return c - '0' + 52;
+        if (c == '+' || c == '-') return 62;
+        if (c == '/' || c == '_') return 63;
+        return -1;
+    };
+    out.clear();
+    std::uint32_t acc = 0;
+    int bits = 0;
+    for (char c : in) {
+        if (c == '=' || c == '\n' || c == '\r' || c == ' ') continue;
+        int v = val(c);
+        if (v < 0) return false;
+        acc = (acc << 6) | static_cast<std::uint32_t>(v);
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            out += static_cast<char>((acc >> bits) & 0xFF);
+        }
+    }
+    return true;
+}
+
+// .fm container: 8-byte magic, u32 version, u32 payload length, u32 CRC-32.
+constexpr std::size_t kFmHeaderSize = 20;
+constexpr const char kSceneMagic[9] = "FMSCENE\0";
+constexpr const char kProjectMagic[9] = "FMPROJ\0\0";
+
+inline std::string packContainer(const char magic[9], const std::string& payload) {
+    std::string out(magic, 8);
+    auto u32 = [&](std::uint32_t v) {
+        for (int i = 0; i < 4; ++i) out += static_cast<char>((v >> (8 * i)) & 0xFF);
+    };
+    u32(1);
+    u32(static_cast<std::uint32_t>(payload.size()));
+    u32(crc32(reinterpret_cast<const std::uint8_t*>(payload.data()), payload.size()));
+    out += payload;
+    return out;
+}
+
+// Returns false with a precise reason. Plain JSON ('{' first) is accepted
+// too (hand-written / older text documents).
+inline bool unpackContainer(const std::string& data, const char magic[9], const char* what,
+                            std::string& payload, std::string& err) {
+    if (!data.empty() && data[0] == '{') { payload = data; return true; }
+    if (data.size() < kFmHeaderSize) {
+        err = std::string(what) + ": file too small for a .fm header (" + std::to_string(data.size()) + " bytes)";
+        return false;
+    }
+    if (std::memcmp(data.data(), magic, 8) != 0) {
+        bool other = std::memcmp(data.data(), magic == kSceneMagic ? kProjectMagic : kSceneMagic, 8) == 0;
+        err = std::string(what) + (other ? ": this .fm file is a " + std::string(magic == kSceneMagic ? "project" : "scene") +
+                                               ", not a " + (magic == kSceneMagic ? "scene" : "project")
+                                         : ": not an FM document (bad magic)");
+        return false;
+    }
+    auto u32 = [&](std::size_t off) {
+        std::uint32_t v = 0;
+        for (int i = 0; i < 4; ++i) v |= std::uint32_t(std::uint8_t(data[off + i])) << (8 * i);
+        return v;
+    };
+    std::uint32_t version = u32(8), len = u32(12), crc = u32(16);
+    if (version != 1) { err = std::string(what) + ": unsupported .fm version " + std::to_string(version); return false; }
+    if (len != data.size() - kFmHeaderSize) {
+        err = std::string(what) + ": truncated or padded (header says " + std::to_string(len) + " bytes, file has " +
+              std::to_string(data.size() - kFmHeaderSize) + ")";
+        return false;
+    }
+    payload = data.substr(kFmHeaderSize);
+    std::uint32_t actual = crc32(reinterpret_cast<const std::uint8_t*>(payload.data()), payload.size());
+    if (actual != crc) { err = std::string(what) + ": CRC-32 mismatch (file is corrupted)"; return false; }
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// Rotation helpers: Godot's default Euler order is YXZ (R = Ry * Rx * Rz).
+// ---------------------------------------------------------------------------
+inline Quat quatFromEulerYXZ(const Vec3& deg) {
+    return (Quat::fromAxisAngle(Vec3(0, 1, 0), deg.y * kDeg) * Quat::fromAxisAngle(Vec3(1, 0, 0), deg.x * kDeg) *
+            Quat::fromAxisAngle(Vec3(0, 0, 1), deg.z * kDeg))
+        .normalized();
+}
+
+inline Vec3 eulerYXZFromQuat(const Quat& q) {
+    Mat4 m = Mat4::rotation(q.normalized());
+    auto r = [&](int row, int col) { return m.m[col][row]; };
+    float sx = std::max(-1.0f, std::min(1.0f, -r(1, 2)));
+    float x = std::asin(sx), y, z;
+    if (std::fabs(sx) < 0.99999f) {
+        y = std::atan2(r(0, 2), r(2, 2));
+        z = std::atan2(r(1, 0), r(1, 1));
+    } else {  // gimbal lock: fold Z into Y
+        y = std::atan2(-r(2, 0), r(0, 0));
+        z = 0.0f;
+    }
+    auto clean = [](float d) { return std::fabs(d) < 1e-4f ? 0.0f : d; };
+    return Vec3(clean(x / kDeg), clean(y / kDeg), clean(z / kDeg));
+}
+
+// ---------------------------------------------------------------------------
+// Node catalog (Godot "Create New Node" dialog subset that FM implements).
+// ---------------------------------------------------------------------------
+struct NodeTypeInfo {
+    const char* type;
+    const char* base;
+    const char* category;  // "3D", "2D", "Node"
+    const char* mesh;      // default mesh ("" = none)
+    const char* body;      // default body
+    const char* description;
+};
+
+inline const std::vector<NodeTypeInfo>& nodeTypes() {
+    static const std::vector<NodeTypeInfo> types = {
+        {"Node", "", "Node", "", "none", "Base class for all scene objects."},
+        {"Node3D", "Node", "3D", "", "none", "Most basic 3D node: a transform in 3D space."},
+        {"MeshInstance3D", "Node3D", "3D", "box", "none", "Displays a built-in primitive mesh."},
+        {"StaticBody3D", "Node3D", "3D", "box", "static", "Physics body that does not move (floors, walls)."},
+        {"RigidBody3D", "Node3D", "3D", "sphere", "rigid", "Physics body simulated by the physics engine."},
+        {"Camera3D", "Node3D", "3D", "", "none", "Camera used for the running game view."},
+        {"DirectionalLight3D", "Node3D", "3D", "", "none", "Sun-like light from a direction."},
+        {"Node2D", "Node", "2D", "", "none", "Most basic 2D node: a transform in the XY plane."},
+        {"Sprite2D", "Node2D", "2D", "quad", "none", "Coloured quad in the 2D plane."},
+    };
+    return types;
+}
+
+inline const NodeTypeInfo* findNodeType(const std::string& t) {
+    for (const auto& i : nodeTypes())
+        if (t == i.type) return &i;
+    return nullptr;
+}
+
+inline bool nodeTypeIs(const std::string& type, const std::string& base) {
+    for (const NodeTypeInfo* i = findNodeType(type); i; i = (*i->base ? findNodeType(i->base) : nullptr))
+        if (base == i->type) return true;
+    return false;
+}
+
+// Built-in signals per class (Godot names), inherited down the chain.
+inline std::vector<std::string> nodeSignals(const std::string& type) {
+    std::vector<std::string> out;
+    std::vector<const NodeTypeInfo*> chain;
+    for (const NodeTypeInfo* i = findNodeType(type); i; i = (*i->base ? findNodeType(i->base) : nullptr)) chain.push_back(i);
+    for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
+        std::string t = (*it)->type;
+        if (t == "Node") out.insert(out.end(), {"ready", "renamed", "tree_entered", "tree_exiting"});
+        if (t == "Node3D" || t == "Node2D") out.push_back("visibility_changed");
+        if (t == "RigidBody3D" || t == "StaticBody3D") out.insert(out.end(), {"body_entered", "body_exited"});
+        if (t == "RigidBody3D") out.push_back("sleeping_state_changed");
+    }
+    return out;
+}
+
+// ---------------------------------------------------------------------------
+// Host component data per node (everything the Scene does not own).
+// ---------------------------------------------------------------------------
+struct SignalConnection {
+    std::string signal;
+    std::uint64_t target = 0;   // node uid
+    std::string method;
+};
+
+struct NodeData {
+    std::uint64_t uid = 0;
+    std::string type = "Node3D";
+    std::string mesh;                 // primitive name or ""
+    Vec3 color{0.8f, 0.8f, 0.8f};     // material albedo
+    std::string body = "none";        // none | static | rigid
+    float mass = 1.0f;
+    float restitution = 0.3f;
+    float friction = 0.5f;
+    std::string script;               // FM Script source
+    std::vector<std::string> groups;
+    std::vector<SignalConnection> connections;
+    bool visible = true;
+    float fov = 75.0f;                // Camera3D (degrees)
+    float energy = 1.0f;              // DirectionalLight3D
+
+    void write(JsonWriter& w) const {
+        w.beginObject();
+        w.kv("uid", static_cast<unsigned long long>(uid)).kv("type", type).kv("mesh", mesh);
+        w.key("color").vec3(color);
+        w.kv("body", body).kv("mass", mass).kv("restitution", restitution).kv("friction", friction);
+        w.kv("script", script).kv("visible", visible).kv("fov", fov).kv("energy", energy);
+        w.key("groups").beginArray();
+        for (const auto& g : groups) w.value(g);
+        w.endArray();
+        w.key("connections").beginArray();
+        for (const auto& c : connections) {
+            w.beginObject().kv("signal", c.signal).kv("target", static_cast<unsigned long long>(c.target)).kv("method", c.method).endObject();
+        }
+        w.endArray();
+        w.endObject();
+    }
+    std::string toJson() const {
+        JsonWriter w;
+        write(w);
+        return w.str();
+    }
+    static bool fromValue(const JsonValue& v, NodeData& d) {
+        if (v.type() != JsonValue::Type::Object) return false;
+        auto s = [&](const char* k, std::string& out) { if (auto* x = v.find(k)) if (x->type() == JsonValue::Type::String) out = x->asString(); };
+        auto f = [&](const char* k, float& out) { if (auto* x = v.find(k)) if (x->type() == JsonValue::Type::Number && std::isfinite(x->asNumber())) out = float(x->asNumber()); };
+        if (auto* x = v.find("uid")) if (x->type() == JsonValue::Type::Number && x->asNumber() > 0) d.uid = std::uint64_t(x->asNumber());
+        s("type", d.type);
+        if (!findNodeType(d.type)) d.type = "Node3D";
+        s("mesh", d.mesh);
+        if (!d.mesh.empty() && primitiveMeshIndex(d.mesh) < 0) d.mesh.clear();
+        if (auto* x = v.find("color")) {
+            if (x->type() == JsonValue::Type::Array && x->asArray().size() >= 3) {
+                const auto& a = x->asArray();
+                d.color = Vec3(float(a[0].asNumber()), float(a[1].asNumber()), float(a[2].asNumber()));
+            }
+        }
+        s("body", d.body);
+        if (d.body != "static" && d.body != "rigid") d.body = "none";
+        f("mass", d.mass);
+        f("restitution", d.restitution);
+        f("friction", d.friction);
+        s("script", d.script);
+        if (auto* x = v.find("visible")) if (x->type() == JsonValue::Type::Bool) d.visible = x->asBool();
+        f("fov", d.fov);
+        f("energy", d.energy);
+        d.groups.clear();
+        if (auto* x = v.find("groups"))
+            if (x->type() == JsonValue::Type::Array)
+                for (const auto& g : x->asArray())
+                    if (g.type() == JsonValue::Type::String) d.groups.push_back(g.asString());
+        d.connections.clear();
+        if (auto* x = v.find("connections"))
+            if (x->type() == JsonValue::Type::Array)
+                for (const auto& c : x->asArray()) {
+                    if (c.type() != JsonValue::Type::Object) continue;
+                    SignalConnection sc;
+                    if (auto* y = c.find("signal")) sc.signal = y->asString();
+                    if (auto* y = c.find("target")) sc.target = std::uint64_t(std::max(0.0, y->asNumber()));
+                    if (auto* y = c.find("method")) sc.method = y->asString();
+                    if (!sc.signal.empty() && !sc.method.empty()) d.connections.push_back(sc);
+                }
+        return true;
+    }
+    static bool fromJson(const std::string& text, NodeData& d) {
+        JsonValue v;
+        return parseJson(text, v) && fromValue(v, d);
+    }
+};
+
+struct LogLine {
+    std::uint64_t seq = 0;
+    std::string level;   // info | warning | error
+    std::string source;  // editor | script | physics | wasm | project
+    std::string text;
+};
+
+struct FileEntry {
+    std::string data;
+    bool binary = false;
+};
+
+// ---------------------------------------------------------------------------
+// WebEditorHost
+// ---------------------------------------------------------------------------
+class WebEditorHost {
+public:
+    // Render buffers (float layouts documented in web-preview/js/renderer.js).
+    static constexpr int kCameraFloats = 64;
+    static constexpr int kDrawStride = 24;
+    static constexpr int kLineStride = 7;
+
+    WebEditorHost() {
+        session_.init(scene_, editWorld_);
+        meshes_ = buildPrimitiveMeshes();
+        HierarchyHooks hooks;
+        hooks.capture = [this](const Entity& e) {
+            auto it = nodes_.find(e);
+            return it == nodes_.end() ? std::string() : it->second.toJson();
+        };
+        hooks.restore = [this](const Entity& e, const std::string& data) {
+            NodeData d;
+            if (!data.empty()) NodeData::fromJson(data, d);
+            if (d.uid == 0) d.uid = nextUid_++;
+            bindNode(e, d);
+        };
+        hooks.duplicate = [this](const Entity& e, const std::string& data) {
+            NodeData d;
+            if (!data.empty()) NodeData::fromJson(data, d);
+            d.uid = nextUid_++;
+            d.connections.clear();  // Godot drops connections to the original on duplicate
+            bindNode(e, d);
+        };
+        hooks.release = [this](const Entity& e) {
+            auto it = nodes_.find(e);
+            if (it == nodes_.end()) return;
+            auto u = uidToEntity_.find(it->second.uid);
+            if (u != uidToEntity_.end() && u->second == e) uidToEntity_.erase(u);
+            nodes_.erase(it);
+        };
+        session_.hierarchyEditor().setHooks(hooks);
+        session_.viewport().setBoundsProvider([this](const Entity& e, Vec3& mn, Vec3& mx) {
+            return pickBounds(e, mn, mx);
+        });
+        session_.viewport().camera().setOrbit(0.7f, 0.45f, 12.0f);
+        projectNew("New Project");
+        log("info", "editor", std::string(kEditorVersion) + " ready");
+    }
+
+    // ---- identity -----------------------------------------------------------
+    static const char* version() { return kEditorVersion; }
+    std::uint64_t stateVersion() const { return stateVersion_; }
+    bool playing() const { return playState_ != PlayState::Stopped; }
+
+    // ---- logging ------------------------------------------------------------
+    void log(const std::string& level, const std::string& source, const std::string& text) {
+        log_.push_back({++logSeq_, level, source, text});
+        while (log_.size() > 4000) log_.pop_front();
+    }
+    std::string drainLog() {
+        JsonWriter w;
+        w.beginArray();
+        for (const auto& l : log_) {
+            if (l.seq <= drained_) continue;
+            w.beginObject().kv("seq", static_cast<unsigned long long>(l.seq)).kv("level", l.level).kv("source", l.source).kv("text", l.text).endObject();
+        }
+        w.endArray();
+        if (!log_.empty()) drained_ = log_.back().seq;
+        return w.str();
+    }
+
+    // ---- project ------------------------------------------------------------
+    void projectNew(const std::string& name) {
+        stopGame();
+        clearScene();
+        files_.clear();
+        dirs_.clear();
+        registry_.clear();
+        for (const auto& m : session_.assetRegistry().listAssets()) session_.assetRegistry().unregisterAsset(m.id);
+        settings_ = ProjectSettings();
+        settings_.name = name.empty() ? std::string("New Project") : name;
+        recent_.clear();
+        scenePath_.clear();
+        dirs_.insert("res://");
+        dirty_ = false;
+        bump();
+    }
+
+    std::string projectExport() {
+        JsonWriter w;
+        w.beginObject();
+        w.kv("format", "fm-project").kv("version", 1).kv("engine", kEditorVersion);
+        writeSettings(w);
+        w.key("recent").beginArray();
+        for (const auto& r : recent_) w.value(r);
+        w.endArray();
+        w.key("dirs").beginArray();
+        for (const auto& d : dirs_) w.value(d);
+        w.endArray();
+        w.key("files").beginArray();
+        for (const auto& [path, f] : files_) {
+            w.beginObject().kv("path", path).kv("encoding", f.binary ? "base64" : "utf8").kv("data", f.binary ? base64Encode(f.data) : f.data).endObject();
+        }
+        w.endArray();
+        w.kv("open_scene", scenePath_);
+        w.key("editor").beginObject();
+        const auto& cam = session_.viewport().camera();
+        w.kv("yaw", cam.yaw()).kv("pitch", cam.pitch()).kv("distance", cam.distance());
+        w.key("target").vec3(cam.target());
+        w.kv("layout", session_.layout().serialize());
+        w.endObject();
+        w.endObject();
+        return packContainer(kProjectMagic, w.str());
+    }
+
+    bool projectImport(const std::string& data, std::string& err) {
+        std::string payload;
+        if (!unpackContainer(data, kProjectMagic, "project import", payload, err)) return false;
+        JsonValue root;
+        if (!parseJson(payload, root) || root.type() != JsonValue::Type::Object) { err = "project import: payload is not valid JSON"; return false; }
+        auto* fmt = root.find("format");
+        if (!fmt || fmt->type() != JsonValue::Type::String || fmt->asString() != "fm-project") {
+            err = "project import: missing \"format\": \"fm-project\"";
+            return false;
+        }
+        projectNew("");
+        readSettings(root);
+        if (auto* r = root.find("recent"))
+            if (r->type() == JsonValue::Type::Array)
+                for (const auto& x : r->asArray()) if (x.type() == JsonValue::Type::String) recent_.push_back(x.asString());
+        if (auto* d = root.find("dirs"))
+            if (d->type() == JsonValue::Type::Array)
+                for (const auto& x : d->asArray()) if (x.type() == JsonValue::Type::String && validPath(x.asString())) dirs_.insert(x.asString());
+        if (auto* fl = root.find("files")) {
+            if (fl->type() == JsonValue::Type::Array) {
+                for (const auto& f : fl->asArray()) {
+                    if (f.type() != JsonValue::Type::Object) continue;
+                    const JsonValue* p = f.find("path");
+                    const JsonValue* dt = f.find("data");
+                    const JsonValue* enc = f.find("encoding");
+                    if (!p || !dt || p->type() != JsonValue::Type::String || dt->type() != JsonValue::Type::String) continue;
+                    if (!validPath(p->asString())) { log("warning", "project", "skipped invalid path " + p->asString()); continue; }
+                    bool b64 = enc && enc->type() == JsonValue::Type::String && enc->asString() == "base64";
+                    std::string bytes;
+                    if (b64 && !base64Decode(dt->asString(), bytes)) { log("warning", "project", "bad base64 in " + p->asString()); continue; }
+                    writeFile(p->asString(), b64 ? bytes : dt->asString(), b64);
+                }
+            }
+        }
+        if (auto* ed = root.find("editor")) {
+            if (ed->type() == JsonValue::Type::Object) {
+                auto num = [&](const char* k, float def) {
+                    auto* x = ed->find(k);
+                    return x && x->type() == JsonValue::Type::Number ? float(x->asNumber()) : def;
+                };
+                session_.viewport().camera().setOrbit(num("yaw", 0.7f), num("pitch", 0.45f), num("distance", 12.0f));
+                if (auto* t = ed->find("target"))
+                    if (t->type() == JsonValue::Type::Array && t->asArray().size() >= 3)
+                        session_.viewport().camera().setTarget(Vec3(float(t->asArray()[0].asNumber()), float(t->asArray()[1].asNumber()),
+                                                                    float(t->asArray()[2].asNumber())));
+                if (auto* l = ed->find("layout"))
+                    if (l->type() == JsonValue::Type::String) session_.layout().deserialize(l->asString());
+            }
+        }
+        std::string open;
+        if (auto* o = root.find("open_scene")) if (o->type() == JsonValue::Type::String) open = o->asString();
+        if (open.empty()) open = settings_.mainScene;
+        if (!open.empty() && files_.count(open)) {
+            std::string e2;
+            if (!openScene(open, e2)) log("error", "project", e2);
+        }
+        dirty_ = false;
+        log("info", "project", "opened project \"" + settings_.name + "\" (" + std::to_string(files_.size()) + " files)");
+        bump();
+        return true;
+    }
+
+    // ---- scene documents -----------------------------------------------------
+    std::string sceneExport() const { return packContainer(kSceneMagic, sceneJson()); }
+
+    bool sceneImport(const std::string& data, const std::string& path, std::string& err) {
+        std::string payload;
+        if (!unpackContainer(data, kSceneMagic, "scene import", payload, err)) return false;
+        if (!loadSceneJson(payload, err)) return false;
+        scenePath_ = path;
+        if (!path.empty()) {
+            writeFile(path, payload, false);
+            touchRecent(path);
+        }
+        dirty_ = false;
+        bump();
+        return true;
+    }
+
+    // ---- commands ------------------------------------------------------------
+    std::string executeCommand(const std::string& id, const std::string& argsJson) {
+        Args a(argsJson);
+        JsonWriter w;
+        w.beginObject();
+        if (!a.ok()) {
+            w.kv("ok", false).kv("error", "command '" + id + "': arguments are not a JSON object");
+            log("error", "editor", "command '" + id + "': arguments are not a JSON object");
+            w.endObject();
+            return w.str();
+        }
+        std::string err;
+        bool ok = dispatch(id, a, w, err);
+        w.kv("ok", ok);
+        if (!ok) {
+            w.kv("error", err);
+            log("error", "editor", id + ": " + err);
+        }
+        w.endObject();
+        if (!(ok && id == "fs.read")) bump();  // a successful read changes nothing
+        return w.str();
+    }
+
+    std::string paletteJson() const {
+        JsonWriter w;
+        w.beginArray();
+        for (const auto& c : editorCommands()) w.beginObject().kv("id", c[0]).kv("label", c[1]).kv("category", c[2]).endObject();
+        for (const auto& c : session_.palette().all()) {
+            if (overriddenPalette(c.id)) continue;
+            w.beginObject().kv("id", c.id).kv("label", c.displayName).kv("category", c.category).endObject();
+        }
+        w.endArray();
+        return w.str();
+    }
+
+    // ---- per-frame -----------------------------------------------------------
+    void tick(float dt) {
+        if (!(dt > 0.0f) || !std::isfinite(dt)) dt = 0.0f;
+        dt = std::min(dt, 0.25f);
+        fpsAccum_ += dt;
+        ++fpsFrames_;
+        if (fpsAccum_ >= 0.5f) {
+            fps_ = float(fpsFrames_) / fpsAccum_;
+            fpsAccum_ = 0.0f;
+            fpsFrames_ = 0;
+        }
+        session_.tickProfiler();
+        if (playState_ == PlayState::Playing) {
+            runTime_ += dt;
+            stepGame(dt);
+            bump();
+        }
+    }
+
+    // ---- viewport input --------------------------------------------------------
+    void resize(int w, int h) {
+        w = std::max(1, w);
+        h = std::max(1, h);
+        if (w != vw_ || h != vh_) {
+            vw_ = w;
+            vh_ = h;
+            session_.viewport().resize(w, h);
+        }
+    }
+
+    // kind: 0 down, 1 move, 2 up. button: 0 left, 1 middle, 2 right.
+    // mods bit 0 shift, 1 ctrl, 2 alt, 3 meta. Returns true if a redraw or
+    // snapshot refresh is needed.
+    bool pointer(int kind, float x, float y, int button, int mods) {
+        Viewport& vp = session_.viewport();
+        const bool shift = mods & 1, alt = mods & 4;
+        const bool game = mode_ == "game";
+        if (kind == 0) {
+            downX_ = lastX_ = x;
+            downY_ = lastY_ = y;
+            drag_ = Drag::None;
+            if (game) return false;
+            if (button == 0 && !alt) {
+                Entity sel = selectedEntity();
+                if (!playing() && tool_ != "select" && sel.isValid() && mode_ != "script") {
+                    syncGizmo();
+                    auto axis = hitGizmo(x, y);
+                    if (axis) {
+                        beginGizmoDrag(sel, *axis, x, y);
+                        return true;
+                    }
+                }
+                drag_ = Drag::Click;
+                return false;
+            }
+            if (button == 1 || button == 2 || (button == 0 && alt)) {
+                drag_ = (shift || mode_ == "2d") ? Drag::Pan : Drag::Orbit;
+                return false;
+            }
+            return false;
+        }
+        if (kind == 1) {
+            float dx = x - lastX_, dy = y - lastY_;
+            lastX_ = x;
+            lastY_ = y;
+            switch (drag_) {
+                case Drag::Orbit:
+                    vp.orbit(-dx * 0.008f, dy * 0.008f);
+                    return true;
+                case Drag::Pan: {
+                    auto& cam = vp.camera();
+                    float wpp = worldPerPixel();
+                    cam.panBy(cam.right() * (-dx * wpp) + cam.up() * (dy * wpp));
+                    return true;
+                }
+                case Drag::Gizmo:
+                    updateGizmoDrag(x, y);
+                    return true;
+                case Drag::Click:
+                    if (std::fabs(x - downX_) + std::fabs(y - downY_) > 4.0f) drag_ = Drag::None;
+                    return false;
+                case Drag::None: {
+                    if (playing() || tool_ == "select" || !selectedEntity().isValid() || game) return false;
+                    syncGizmo();
+                    auto axis = hitGizmo(x, y);
+                    int h = axis ? int(*axis) : -1;
+                    if (h != hoverAxis_) { hoverAxis_ = h; return true; }
+                    return false;
+                }
+            }
+            return false;
+        }
+        if (kind == 2) {
+            Drag d = drag_;
+            drag_ = Drag::None;
+            if (d == Drag::Gizmo) { endGizmoDrag(); return true; }
+            if (d == Drag::Click && button == 0) {
+                Entity e = vp.pickEntityAt(x, y);
+                if (e.isValid()) select(uidOf(e)); else select(0);
+                bump();
+                return true;
+            }
+        }
+        return false;
+    }
+
+    void wheel(float /*x*/, float /*y*/, float delta) {
+        if (mode_ == "game" || delta == 0.0f) return;
+        session_.viewport().zoom(delta > 0.0f ? 1.12f : 1.0f / 1.12f);
+    }
+
+    void key(int code, bool down) {
+        if (down) keys_.insert(code); else keys_.erase(code);
+    }
+
+    // ---- render ---------------------------------------------------------------
+    // Fills the camera / draw / line buffers for the current mode.
+    int renderPrepare(int w, int h) {
+        resize(w, h);
+        draws_.clear();
+        lines_.clear();
+        overlay_.clear();
+        auto& cam = session_.viewport().camera();
+        cam.updateMatrices(vw_, vh_);
+        Mat4 view = cam.view(), proj = cam.projection();
+        Vec3 eye = cam.position();
+        bool ortho = cam.orthographic();
+        const bool game = mode_ == "game";
+        if (game) {
+            Entity c = activeCamera();
+            if (c.isValid()) {
+                Mat4 world = scene_.worldMatrix(c);
+                Transform t = transformFromMatrix(world);
+                t.scale = Vec3(1, 1, 1);
+                view = t.toMatrix().inverse();
+                const NodeData& d = nodes_[c];
+                float aspect = float(vw_) / float(std::max(1, vh_));
+                proj = Mat4::perspective(std::max(1.0f, std::min(170.0f, d.fov)) * kDeg, aspect, 0.05f, 2000.0f);
+                eye = t.position;
+                ortho = false;
+            }
+        }
+        // Camera buffer.
+        std::fill(std::begin(camera_), std::end(camera_), 0.0f);
+        std::memcpy(camera_, &view.m[0][0], 16 * sizeof(float));
+        std::memcpy(camera_ + 16, &proj.m[0][0], 16 * sizeof(float));
+        camera_[32] = eye.x; camera_[33] = eye.y; camera_[34] = eye.z;
+        camera_[35] = ortho ? 1.0f : 0.0f;
+        Vec3 ldir(0.4f, 0.8f, 0.45f), lcol(1, 1, 1);
+        float energy = 1.0f, hasLight = 0.0f;
+        forEachNode([&](const Entity& e, const NodeData& d) {
+            if (hasLight > 0.0f || d.type != "DirectionalLight3D" || !effectiveVisible(e)) return;
+            Transform t = transformFromMatrix(scene_.worldMatrix(e));
+            ldir = t.rotation.rotate(Vec3(0, 0, 1)).normalized();  // light shines along -Z
+            lcol = d.color;
+            energy = d.energy;
+            hasLight = 1.0f;
+        });
+        if (!(hasLight > 0.0f) && game) energy = 0.85f;
+        camera_[36] = ldir.x; camera_[37] = ldir.y; camera_[38] = ldir.z; camera_[39] = energy;
+        camera_[40] = lcol.x; camera_[41] = lcol.y; camera_[42] = lcol.z; camera_[43] = hasLight;
+        camera_[44] = settings_.clearColor.x; camera_[45] = settings_.clearColor.y; camera_[46] = settings_.clearColor.z; camera_[47] = 1.0f;
+        camera_[48] = 0.32f; camera_[49] = 0.34f; camera_[50] = 0.4f;
+        camera_[51] = game ? 2.0f : (mode_ == "2d" ? 1.0f : 0.0f);
+        camera_[52] = float(vw_); camera_[53] = float(vh_);
+
+        // Draw list.
+        const std::uint64_t sel = selectedUid_;
+        forEachNode([&](const Entity& e, const NodeData& d) {
+            if (d.mesh.empty() || !effectiveVisible(e)) return;
+            int mid = primitiveMeshIndex(d.mesh);
+            if (mid < 0) return;
+            Mat4 m = scene_.worldMatrix(e);
+            std::size_t base = draws_.size();
+            draws_.resize(base + kDrawStride, 0.0f);
+            std::memcpy(&draws_[base], &m.m[0][0], 16 * sizeof(float));
+            draws_[base + 16] = d.color.x; draws_[base + 17] = d.color.y; draws_[base + 18] = d.color.z; draws_[base + 19] = 1.0f;
+            draws_[base + 20] = float(mid);
+            draws_[base + 21] = (!game && d.uid == sel) ? 1.0f : 0.0f;
+            draws_[base + 22] = d.type == "Sprite2D" ? 1.0f : 0.0f;  // unshaded
+        });
+        if (!game) {
+            buildGrid();
+            buildNodeIcons();
+            Entity s = selectedEntity();
+            if (s.isValid()) {
+                buildSelectionBox(s);
+                if (!playing() && tool_ != "select" && mode_ != "script") buildGizmo();
+            }
+        }
+        return int(draws_.size() / kDrawStride);
+    }
+
+    const float* cameraBuffer() const { return camera_; }
+    const float* drawBuffer() const { return draws_.data(); }
+    int drawCount() const { return int(draws_.size() / kDrawStride); }
+    const float* lineBuffer() const { return lines_.data(); }
+    int lineVertexCount() const { return int(lines_.size() / kLineStride); }
+    const float* overlayBuffer() const { return overlay_.data(); }
+    int overlayVertexCount() const { return int(overlay_.size() / kLineStride); }
+
+    int meshCount() const { return int(meshes_.size()); }
+    const PrimitiveMeshData* mesh(int i) const { return i >= 0 && i < meshCount() ? &meshes_[i] : nullptr; }
+
+    // ---- snapshot ----------------------------------------------------------------
+    std::string snapshot() {
+        JsonWriter w;
+        w.beginObject();
+        w.kv("version", static_cast<unsigned long long>(stateVersion_)).kv("engine", kEditorVersion);
+        w.kv("mode", mode_).kv("tool", tool_).kv("localSpace", localSpace_).kv("snap", snap_);
+        w.kv("snapTranslate", snapTranslate_).kv("snapRotate", snapRotate_).kv("snapScale", snapScale_);
+        w.kv("playState", playState_ == PlayState::Playing ? "playing" : playState_ == PlayState::Paused ? "paused" : "stopped");
+        w.kv("runTime", runTime_);
+        w.kv("scenePath", scenePath_).kv("sceneTitle", sceneTitle()).kv("dirty", dirty_);
+        w.kv("selection", static_cast<unsigned long long>(selectedUid_));
+        w.kv("selectedFile", selectedFile_);
+        // Scene tree (pre-order).
+        w.key("nodes").beginArray();
+        HierarchyView hv(&scene_);
+        hv.setOrderKey([this](const Entity& e) { auto it = nodes_.find(e); return it == nodes_.end() ? 0ull : static_cast<unsigned long long>(it->second.uid); });
+        for (const auto& f : hv.flatList()) {
+            auto it = nodes_.find(f.entity);
+            if (it == nodes_.end()) continue;
+            const NodeData& d = it->second;
+            Entity p = scene_.getHierarchy(f.entity).parent;
+            w.beginObject();
+            w.kv("id", static_cast<unsigned long long>(d.uid)).kv("name", f.name).kv("type", d.type).kv("depth", f.depth);
+            w.kv("parent", static_cast<unsigned long long>(p.isValid() && scene_.isAlive(p) ? uidOf(p) : 0));
+            w.kv("visible", d.visible).kv("script", !d.script.empty()).kv("groups", int(d.groups.size()));
+            w.kv("signals", int(d.connections.size()));
+            w.kv("children", int(session_.hierarchyEditor().children(f.entity).size()));
+            w.endObject();
+        }
+        w.endArray();
+        writeInspector(w);
+        // History (Godot History dock).
+        w.key("history").beginObject();
+        w.key("undo").beginArray();
+        for (const auto& l : scene_.undoLabels()) w.value(l);
+        w.endArray();
+        w.key("redo").beginArray();
+        for (const auto& l : scene_.redoLabels()) w.value(l);
+        w.endArray();
+        w.endObject();
+        // Panel layout (PanelLayout from Studio.h).
+        w.key("layout").beginArray();
+        for (const auto& p : session_.layout().panels())
+            w.beginObject().kv("name", p.id.name).kv("display", p.id.displayName).kv("visible", p.visible).kv("order", p.order).endObject();
+        w.endArray();
+        // File system dock (AssetRegistry).
+        w.key("files").beginArray();
+        for (const auto& d : dirs_) w.beginObject().kv("path", d).kv("dir", true).endObject();
+        for (const auto& [path, f] : files_) {
+            const AssetMeta* meta = registryMeta(path);
+            w.beginObject().kv("path", path).kv("dir", false).kv("size", static_cast<unsigned long long>(f.data.size()));
+            w.kv("type", meta ? assetTypeName(meta->type) : std::string("Unknown"));
+            w.kv("assetId", meta ? meta->id : 0u).endObject();
+        }
+        w.endArray();
+        // Camera + navigation gizmo (view-space axes).
+        const auto& cam = session_.viewport().camera();
+        w.key("camera").beginObject();
+        w.kv("yaw", cam.yaw()).kv("pitch", cam.pitch()).kv("distance", cam.distance()).kv("ortho", cam.orthographic());
+        w.key("target").vec3(cam.target());
+        Mat4 v = cam.view();
+        w.key("axes").beginArray();
+        for (int i = 0; i < 3; ++i) w.vec3(Vec3(v.m[i][0], v.m[i][1], v.m[i][2]));
+        w.endArray();
+        w.endObject();
+        w.key("display").beginObject();
+        w.kv("grid", session_.viewport().display().showGrid).kv("gizmos", session_.viewport().display().showGizmos);
+        w.endObject();
+        // Project.
+        w.key("project").beginObject();
+        writeSettings(w);
+        w.key("recent").beginArray();
+        for (const auto& r : recent_) w.value(r);
+        w.endArray();
+        w.endObject();
+        // Node catalog (Create New Node dialog).
+        w.key("nodeTypes").beginArray();
+        for (const auto& t : nodeTypes())
+            w.beginObject().kv("type", t.type).kv("base", t.base).kv("category", t.category).kv("description", t.description).endObject();
+        w.endArray();
+        w.key("meshes").beginArray();
+        for (const auto& n : primitiveMeshNames()) w.value(n);
+        w.endArray();
+        // Stats / debugger.
+        w.key("stats").beginObject();
+        w.kv("nodes", static_cast<unsigned long long>(nodes_.size())).kv("draws", drawCount()).kv("fps", fps_);
+        w.kv("bodies", runWorld_ ? static_cast<unsigned long long>(runWorld_->bodyCount()) : 0ull);
+        w.kv("scripts", int(runScripts_.size())).kv("undo", static_cast<unsigned long long>(scene_.undoCount()));
+        w.endObject();
+        w.kv("profiler", session_.formatProfiler());
+        w.kv("physicsDebug", runWorld_ ? std::string("bodies: ") + std::to_string(runWorld_->bodyCount()) : std::string("not running"));
+        w.endObject();
+        return w.str();
+    }
+
+    // ---- test / bridge accessors ---------------------------------------------------
+    Scene& scene() { return scene_; }
+    EditorSession& session() { return session_; }
+    Entity entityOf(std::uint64_t uid) const {
+        auto it = uidToEntity_.find(uid);
+        return it == uidToEntity_.end() ? nullEntity : it->second;
+    }
+    std::uint64_t uidOf(const Entity& e) const {
+        auto it = nodes_.find(e);
+        return it == nodes_.end() ? 0 : it->second.uid;
+    }
+    const NodeData* nodeData(std::uint64_t uid) const {
+        auto it = nodes_.find(entityOf(uid));
+        return it == nodes_.end() ? nullptr : &it->second;
+    }
+    std::uint64_t selection() const { return selectedUid_; }
+    const std::map<std::string, FileEntry>& files() const { return files_; }
+    std::string sceneJson() const {
+        JsonWriter w;
+        w.beginObject();
+        w.kv("format", "fm-scene").kv("version", 1).kv("engine", kEditorVersion);
+        w.key("nodes").beginArray();
+        HierarchyView hv(&scene_);
+        hv.setOrderKey([this](const Entity& e) { auto it = nodes_.find(e); return it == nodes_.end() ? 0ull : static_cast<unsigned long long>(it->second.uid); });
+        for (const auto& f : hv.flatList()) {
+            auto it = nodes_.find(f.entity);
+            if (it == nodes_.end()) continue;
+            const Transform& t = scene_.getTransform(f.entity);
+            Entity p = scene_.getHierarchy(f.entity).parent;
+            w.beginObject();
+            w.kv("name", f.name).kv("parent", static_cast<unsigned long long>(p.isValid() && scene_.isAlive(p) ? uidOf(p) : 0));
+            w.key("position").vec3(t.position);
+            w.key("rotation").beginArray().value(t.rotation.x).value(t.rotation.y).value(t.rotation.z).value(t.rotation.w).endArray();
+            w.key("scale").vec3(t.scale);
+            w.key("data");
+            it->second.write(w);
+            w.endObject();
+        }
+        w.endArray();
+        w.endObject();
+        return w.str();
+    }
+
+private:
+    enum class PlayState { Stopped, Playing, Paused };
+    enum class Drag { None, Click, Orbit, Pan, Gizmo };
+
+    struct ProjectSettings {
+        std::string name = "New Project";
+        std::string mainScene;
+        float gravity = 9.8f;
+        int physicsFps = 60;
+        Vec3 clearColor{0.17f, 0.18f, 0.21f};
+    };
+
+    // Runtime script binding for one node.
+    class RuntimeHost : public ScriptHost {
+    public:
+        RuntimeHost(WebEditorHost& ed, std::uint64_t self) : ed_(ed), self_(self) {}
+        bool createNode(const std::string& name) override {
+            Entity e = ed_.runtimeCreateNode(name);
+            if (!e.isValid()) return false;
+            aliases_[name] = ed_.uidOf(e);
+            return true;
+        }
+        bool getNode(const std::string& name) override { return resolve(name).isValid(); }
+        void setProperty(const std::string& node, const std::string& prop, const Vec3& v) override {
+            Entity e = resolve(node);
+            if (!e.isValid()) return;
+            ed_.runtimeSetProperty(e, prop, v);
+        }
+        void print(const std::string& line) override {
+            const NodeData* d = ed_.nodeData(self_);
+            ed_.log("info", "script", (d ? ed_.scene_.getName(ed_.entityOf(self_)) : std::string("?")) + ": " + line);
+        }
+        Entity resolve(const std::string& name) const {
+            auto a = aliases_.find(name);
+            if (a != aliases_.end()) { Entity e = ed_.entityOf(a->second); if (e.isValid()) return e; }
+            if (name == "self") return ed_.entityOf(self_);
+            return ed_.scene_.hasName(name) ? ed_.scene_.getEntityByName(name) : nullEntity;
+        }
+
+    private:
+        WebEditorHost& ed_;
+        std::uint64_t self_;
+        std::unordered_map<std::string, std::uint64_t> aliases_;
+    };
+
+    struct RunScript {
+        std::uint64_t uid = 0;
+        std::unique_ptr<ScriptInterpreter> interp;
+        std::unique_ptr<RuntimeHost> host;
+        bool failed = false;
+        bool hasUpdate = false;
+    };
+
+    struct PlayBackup {
+        Transform transform;
+        NodeData data;
+        bool visible = true;
+    };
+
+    // ---- core state ----
+    Scene scene_;
+    PhysicsWorld editWorld_;
+    EditorSession session_;
+    std::unordered_map<Entity, NodeData, EntityHash> nodes_;
+    std::unordered_map<std::uint64_t, Entity> uidToEntity_;
+    std::uint64_t nextUid_ = 1;
+    std::uint64_t selectedUid_ = 0;
+    std::string selectedFile_;
+    std::map<std::uint64_t, std::vector<ScriptError>> scriptErrors_;
+
+    // project / files
+    ProjectSettings settings_;
+    std::map<std::string, FileEntry> files_;
+    std::set<std::string> dirs_;
+    std::map<std::string, std::uint32_t> registry_;  // path -> asset id
+    std::vector<std::string> recent_;
+    std::string scenePath_;
+    bool dirty_ = false;
+
+    // editor state
+    std::string mode_ = "3d";
+    std::string tool_ = "select";
+    bool localSpace_ = false;
+    bool snap_ = false;
+    float snapTranslate_ = 1.0f, snapRotate_ = 15.0f, snapScale_ = 0.1f;
+    struct SavedCam { float yaw = 0.7f, pitch = 0.45f, distance = 12.0f; Vec3 target{0, 0, 0}; bool ortho = false; };
+    SavedCam saved3d_, saved2d_{0.0f, 0.0f, 12.0f, Vec3(0, 0, 0), true};
+    int vw_ = 1280, vh_ = 720;
+
+    // pointer / gizmo
+    Drag drag_ = Drag::None;
+    float downX_ = 0, downY_ = 0, lastX_ = 0, lastY_ = 0;
+    int hoverAxis_ = -1;
+    int dragAxis_ = -1;
+    std::uint64_t dragUid_ = 0;
+    Transform dragBefore_;
+    Vec3 dragOrigin_;
+    Quat dragWorldRot_ = Quat::identity();
+    Vec3 dragAxisDir_{1, 0, 0};
+    Ray dragStartRay_;
+
+    // run
+    PlayState playState_ = PlayState::Stopped;
+    std::unique_ptr<PhysicsWorld> runWorld_;
+    std::unordered_map<std::uint64_t, std::uint32_t> runBodies_;     // uid -> body
+    std::unordered_map<std::uint32_t, std::uint64_t> runBodyOwner_;  // body -> uid
+    std::unordered_map<std::uint64_t, Vec3> runVelocity_;            // non-body velocity
+    std::vector<RunScript> runScripts_;
+    std::unordered_map<std::uint64_t, PlayBackup> playBackup_;
+    std::vector<std::uint64_t> runCreated_;
+    std::set<std::pair<std::uint32_t, std::uint32_t>> contacts_, contactsNow_;
+    float runTime_ = 0.0f, physicsAccum_ = 0.0f;
+    std::set<int> keys_;
+    float fps_ = 0.0f, fpsAccum_ = 0.0f;
+    int fpsFrames_ = 0;
+
+    // logging / versions
+    std::deque<LogLine> log_;
+    std::uint64_t logSeq_ = 0, drained_ = 0;
+    std::uint64_t stateVersion_ = 1;
+
+    // render
+    std::vector<PrimitiveMeshData> meshes_;
+    float camera_[kCameraFloats] = {};
+    std::vector<float> draws_, lines_, overlay_;
+
+    void bump() { ++stateVersion_; }
+
+    // ---- node bookkeeping ----
+    void bindNode(const Entity& e, const NodeData& d) {
+        nodes_[e] = d;
+        uidToEntity_[d.uid] = e;
+        if (d.uid >= nextUid_) nextUid_ = d.uid + 1;
+    }
+    template <class Fn> void forEachNode(Fn fn) {
+        for (auto& [e, d] : nodes_)
+            if (scene_.isAlive(e)) fn(e, d);
+    }
+    Entity selectedEntity() const { return selectedUid_ ? entityOf(selectedUid_) : nullEntity; }
+    void select(std::uint64_t uid) {
+        Entity e = entityOf(uid);
+        selectedUid_ = e.isValid() ? uid : 0;
+        if (e.isValid()) session_.selectEntity(e); else session_.clearSelection();
+        if (e.isValid()) selectedFile_.clear();
+        hoverAxis_ = -1;
+    }
+    bool effectiveVisible(const Entity& e) const {
+        Entity cur = e;
+        for (int guard = 0; guard < 4096 && cur.isValid() && scene_.isAlive(cur); ++guard) {
+            auto it = nodes_.find(cur);
+            if (it != nodes_.end() && !it->second.visible) return false;
+            cur = scene_.getHierarchy(cur).parent;
+        }
+        return true;
+    }
+    bool pickBounds(const Entity& e, Vec3& mn, Vec3& mx) const {
+        auto it = nodes_.find(e);
+        if (it == nodes_.end() || !effectiveVisible(e)) return false;
+        const NodeData& d = it->second;
+        if (mode_ == "2d" && !nodeTypeIs(d.type, "Node2D")) return false;
+        if (mode_ == "3d" && nodeTypeIs(d.type, "Node2D")) return false;
+        int mid = primitiveMeshIndex(d.mesh);
+        if (mid >= 0) {
+            mn = meshes_[mid].boundsMin;
+            mx = meshes_[mid].boundsMax;
+            const float pad = 0.02f;  // planes / quads have zero thickness
+            mn = mn - Vec3(pad, pad, pad);
+            mx = mx + Vec3(pad, pad, pad);
+            return true;
+        }
+        if (d.type == "Node") return false;
+        mn = Vec3(-0.25f, -0.25f, -0.25f);
+        mx = Vec3(0.25f, 0.25f, 0.25f);
+        return true;
+    }
+    Entity activeCamera() {
+        Entity found = nullEntity;
+        std::uint64_t best = ~0ull;
+        forEachNode([&](const Entity& e, const NodeData& d) {
+            if (d.type == "Camera3D" && effectiveVisible(e) && d.uid < best) { best = d.uid; found = e; }
+        });
+        return found;
+    }
+    std::string sceneTitle() const {
+        if (!scenePath_.empty()) {
+            auto slash = scenePath_.find_last_of('/');
+            return slash == std::string::npos ? scenePath_ : scenePath_.substr(slash + 1);
+        }
+        HierarchyView hv(&scene_);
+        auto tree = hv.buildTree();
+        if (tree.empty()) return "[empty]";
+        return tree[0].name.empty() ? std::string("[unsaved]") : tree[0].name;
+    }
+
+    void clearScene() {
+        selectedUid_ = 0;
+        session_.clearSelection();
+        std::vector<Entity> all;
+        scene_.forEachEntity([&](const Entity& e, const Transform&) { all.push_back(e); });
+        for (const Entity& e : all) scene_.destroyEntity(e);
+        scene_.clearUndo();
+        scene_.clearRedo();
+        nodes_.clear();
+        uidToEntity_.clear();
+        scriptErrors_.clear();
+    }
+
+    // ---- files ----
+    static bool validPath(const std::string& p) {
+        if (p.rfind("res://", 0) != 0 || p.size() > 512) return false;
+        if (p.find("..") != std::string::npos || p.find('\\') != std::string::npos) return false;
+        for (unsigned char c : p) if (c < 0x20) return false;
+        return true;
+    }
+    static AssetType typeForPath(const std::string& p) {
+        auto dot = p.find_last_of('.');
+        std::string ext = dot == std::string::npos ? "" : p.substr(dot + 1);
+        for (auto& c : ext) c = char(std::tolower(static_cast<unsigned char>(c)));
+        if (ext == "fm" || ext == "tscn" || ext == "scn") return AssetType::Scene;
+        if (ext == "fms" || ext == "gd") return AssetType::ScriptProgram;
+        if (ext == "png" || ext == "jpg" || ext == "jpeg" || ext == "webp" || ext == "svg") return AssetType::Texture;
+        if (ext == "wav" || ext == "ogg" || ext == "mp3") return AssetType::AudioClip;
+        if (ext == "flow") return AssetType::FlowGraph;
+        if (ext == "mat" || ext == "tres") return AssetType::Material;
+        if (ext == "glsl" || ext == "wgsl" || ext == "gdshader") return AssetType::Shader;
+        if (ext == "bin") return AssetType::Buffer;
+        return AssetType::Custom;
+    }
+    const AssetMeta* registryMeta(const std::string& path) {
+        auto it = registry_.find(path);
+        return it == registry_.end() ? nullptr : session_.assetRegistry().findById(it->second);
+    }
+    void ensureDirs(const std::string& path) {
+        std::size_t pos = 6;  // after res://
+        while ((pos = path.find('/', pos)) != std::string::npos) {
+            dirs_.insert(path.substr(0, pos + 1));
+            ++pos;
+        }
+    }
+    void writeFile(const std::string& path, const std::string& data, bool binary) {
+        files_[path] = FileEntry{data, binary};
+        ensureDirs(path);
+        auto& reg = session_.assetRegistry();
+        auto it = registry_.find(path);
+        if (it != registry_.end()) reg.unregisterAsset(it->second);
+        registry_[path] = session_.assetBrowser().pipeline().import(path, typeForPath(path), data.size(), path,
+                                                                     binary ? "binary" : "text");
+    }
+    bool removeFile(const std::string& path) {
+        auto it = files_.find(path);
+        if (it == files_.end()) return false;
+        files_.erase(it);
+        auto r = registry_.find(path);
+        if (r != registry_.end()) {
+            session_.assetRegistry().unregisterAsset(r->second);
+            registry_.erase(r);
+        }
+        return true;
+    }
+    void touchRecent(const std::string& path) {
+        recent_.erase(std::remove(recent_.begin(), recent_.end(), path), recent_.end());
+        recent_.insert(recent_.begin(), path);
+        if (recent_.size() > 10) recent_.resize(10);
+    }
+
+    void writeSettings(JsonWriter& w) const {
+        w.kv("name", settings_.name);
+        w.key("settings").beginObject();
+        w.kv("application/config/name", settings_.name).kv("application/run/main_scene", settings_.mainScene);
+        w.kv("physics/3d/default_gravity", settings_.gravity).kv("physics/common/physics_ticks_per_second", settings_.physicsFps);
+        w.key("rendering/environment/default_clear_color").vec3(settings_.clearColor);
+        w.endObject();
+    }
+    void readSettings(const JsonValue& root) {
+        if (auto* n = root.find("name")) if (n->type() == JsonValue::Type::String) settings_.name = n->asString();
+        auto* s = root.find("settings");
+        if (!s || s->type() != JsonValue::Type::Object) return;
+        for (const auto& [k, v] : s->asObject()) {
+            std::string err;
+            setSetting(k, v, err);
+        }
+    }
+    bool setSetting(const std::string& key, const JsonValue& v, std::string& err) {
+        auto number = [&](double lo, double hi, double& out) {
+            if (v.type() != JsonValue::Type::Number || !std::isfinite(v.asNumber())) { err = key + " expects a number"; return false; }
+            if (v.asNumber() < lo || v.asNumber() > hi) { err = key + " out of range"; return false; }
+            out = v.asNumber();
+            return true;
+        };
+        if (key == "application/config/name") {
+            if (v.type() != JsonValue::Type::String || v.asString().empty()) { err = "project name must be a non-empty string"; return false; }
+            settings_.name = v.asString();
+            return true;
+        }
+        if (key == "application/run/main_scene") {
+            if (v.type() != JsonValue::Type::String) { err = "main scene must be a res:// path"; return false; }
+            if (!v.asString().empty() && !validPath(v.asString())) { err = "main scene must be a res:// path"; return false; }
+            settings_.mainScene = v.asString();
+            return true;
+        }
+        double d = 0;
+        if (key == "physics/3d/default_gravity") { if (!number(-1000, 1000, d)) return false; settings_.gravity = float(d); return true; }
+        if (key == "physics/common/physics_ticks_per_second") { if (!number(10, 240, d)) return false; settings_.physicsFps = int(d); return true; }
+        if (key == "rendering/environment/default_clear_color") {
+            if (v.type() != JsonValue::Type::Array || v.asArray().size() < 3) { err = key + " expects [r,g,b]"; return false; }
+            const auto& a = v.asArray();
+            settings_.clearColor = Vec3(float(a[0].asNumber()), float(a[1].asNumber()), float(a[2].asNumber()));
+            return true;
+        }
+        err = "unknown project setting '" + key + "'";
+        return false;
+    }
+
+    // ---- scene load ----
+    bool loadSceneJson(const std::string& json, std::string& err) {
+        JsonValue root;
+        if (!parseJson(json, root) || root.type() != JsonValue::Type::Object) { err = "scene: payload is not valid JSON"; return false; }
+        auto* fmt = root.find("format");
+        if (!fmt || fmt->type() != JsonValue::Type::String || fmt->asString() != "fm-scene") { err = "scene: missing \"format\": \"fm-scene\""; return false; }
+        auto* list = root.find("nodes");
+        if (!list || list->type() != JsonValue::Type::Array) { err = "scene: missing \"nodes\" array"; return false; }
+        stopGame();
+        clearScene();
+        std::unordered_map<std::uint64_t, Entity> made;
+        std::vector<std::pair<Entity, std::uint64_t>> parents;
+        for (const auto& n : list->asArray()) {
+            if (n.type() != JsonValue::Type::Object) continue;
+            NodeData d;
+            if (auto* x = n.find("data")) NodeData::fromValue(*x, d);
+            if (d.uid == 0 || uidToEntity_.count(d.uid)) d.uid = nextUid_++;
+            Entity e = scene_.createEntity();
+            std::string name;
+            if (auto* x = n.find("name")) if (x->type() == JsonValue::Type::String) name = x->asString();
+            name = session_.hierarchyEditor().uniqueName(name.empty() ? d.type : name);
+            scene_.setName(e, name);
+            Transform t;
+            auto vec = [&](const char* k, Vec3& out) {
+                auto* x = n.find(k);
+                if (x && x->type() == JsonValue::Type::Array && x->asArray().size() >= 3)
+                    out = Vec3(float(x->asArray()[0].asNumber()), float(x->asArray()[1].asNumber()), float(x->asArray()[2].asNumber()));
+            };
+            vec("position", t.position);
+            vec("scale", t.scale);
+            if (auto* x = n.find("rotation"))
+                if (x->type() == JsonValue::Type::Array && x->asArray().size() >= 4) {
+                    const auto& a = x->asArray();
+                    t.rotation = Quat(float(a[0].asNumber()), float(a[1].asNumber()), float(a[2].asNumber()), float(a[3].asNumber())).normalized();
+                }
+            scene_.getTransform(e) = t;
+            bindNode(e, d);
+            made[d.uid] = e;
+            std::uint64_t parent = 0;
+            if (auto* x = n.find("parent")) if (x->type() == JsonValue::Type::Number && x->asNumber() > 0) parent = std::uint64_t(x->asNumber());
+            parents.push_back({e, parent});
+        }
+        for (const auto& [e, p] : parents) {
+            auto it = made.find(p);
+            if (p && it != made.end() && it->second != e) scene_.getHierarchy(e).parent = it->second;
+        }
+        // Break any parent cycle from a hand-edited file.
+        for (const auto& [e, p] : parents) {
+            (void)p;
+            Entity cur = scene_.getHierarchy(e).parent;
+            for (int guard = 0; guard < 4096 && cur.isValid(); ++guard) {
+                if (cur == e) { scene_.getHierarchy(e).parent = nullEntity; break; }
+                cur = scene_.getHierarchy(cur).parent;
+            }
+        }
+        for (auto& [e, d] : nodes_) if (!d.script.empty()) compileNodeScript(d.uid, d.script);
+        return true;
+    }
+    bool openScene(const std::string& path, std::string& err) {
+        auto it = files_.find(path);
+        if (it == files_.end()) { err = "file not found: " + path; return false; }
+        std::string payload;
+        if (!unpackContainer(it->second.data, kSceneMagic, path.c_str(), payload, err)) return false;
+        if (!loadSceneJson(payload, err)) { err = path + ": " + err; return false; }
+        scenePath_ = path;
+        touchRecent(path);
+        dirty_ = false;
+        log("info", "editor", "opened " + path);
+        return true;
+    }
+
+    // ---- scripts ----
+    void compileNodeScript(std::uint64_t uid, const std::string& src) {
+        auto& si = session_.scriptInspector();
+        std::vector<ScriptError> errs;
+        if (!src.empty() && !si.compile(src))
+            for (const auto& e : si.errorList()) errs.push_back({e.line, e.message});
+        scriptErrors_[uid] = errs;
+    }
+
+    // ---- inspector ----
+    void writeInspector(JsonWriter& w) {
+        w.key("inspector");
+        Entity e = selectedEntity();
+        if (!e.isValid()) {
+            if (!selectedFile_.empty() && files_.count(selectedFile_)) {
+                const AssetMeta* meta = registryMeta(selectedFile_);
+                w.beginObject().kv("kind", "file").kv("path", selectedFile_);
+                w.kv("size", static_cast<unsigned long long>(files_[selectedFile_].data.size()));
+                w.kv("type", meta ? assetTypeName(meta->type) : std::string("Unknown"));
+                w.kv("refCount", meta ? meta->refCount : 0).kv("assetId", meta ? meta->id : 0u);
+                bool text = !files_[selectedFile_].binary;
+                w.kv("text", text && files_[selectedFile_].data.size() < 200000 ? files_[selectedFile_].data : std::string());
+                w.endObject();
+            } else {
+                w.null();
+            }
+            return;
+        }
+        const NodeData& d = nodes_[e];
+        const Transform& t = scene_.getTransform(e);
+        w.beginObject();
+        w.kv("kind", "node").kv("id", static_cast<unsigned long long>(d.uid)).kv("name", scene_.getName(e)).kv("type", d.type);
+        w.key("inherits").beginArray();
+        for (const NodeTypeInfo* i = findNodeType(d.type); i; i = (*i->base ? findNodeType(i->base) : nullptr)) w.value(i->type);
+        w.endArray();
+        w.kv("visible", d.visible);
+        w.key("position").vec3(t.position);
+        w.key("rotation").vec3(eulerYXZFromQuat(t.rotation));
+        w.key("scale").vec3(t.scale);
+        w.kv("mesh", d.mesh);
+        w.key("color").vec3(d.color);
+        w.kv("body", d.body).kv("mass", d.mass).kv("restitution", d.restitution).kv("friction", d.friction);
+        w.kv("fov", d.fov).kv("energy", d.energy);
+        w.kv("script", d.script);
+        w.key("scriptErrors").beginArray();
+        for (const auto& er : scriptErrors_[d.uid]) w.beginObject().kv("line", static_cast<unsigned long long>(er.line)).kv("message", er.message).endObject();
+        w.endArray();
+        if (!d.script.empty()) {
+            auto& si = session_.scriptInspector();
+            si.compile(d.script);
+            w.key("scriptStats").beginObject().kv("functions", int(si.listFunctions().size())).kv("compiled", !si.hasErrors()).endObject();
+        }
+        w.key("groups").beginArray();
+        for (const auto& g : d.groups) w.value(g);
+        w.endArray();
+        w.key("signals").beginArray();
+        for (const auto& s : nodeSignals(d.type)) w.value(s);
+        w.endArray();
+        w.key("connections").beginArray();
+        for (const auto& c : d.connections) {
+            Entity te = entityOf(c.target);
+            w.beginObject().kv("signal", c.signal).kv("target", static_cast<unsigned long long>(c.target));
+            w.kv("targetName", te.isValid() ? scene_.getName(te) : std::string("<missing>")).kv("method", c.method).endObject();
+        }
+        w.endArray();
+        // Runtime physics state (PhysicsInspector-style) while playing.
+        auto b = runBodies_.find(d.uid);
+        if (runWorld_ && b != runBodies_.end()) {
+            if (const RigidBody* rb = runWorld_->body(b->second)) {
+                w.key("runtime").beginObject();
+                w.kv("body", static_cast<unsigned long long>(b->second));
+                w.key("velocity").vec3(rb->velocity);
+                w.key("angularVelocity").vec3(rb->angularVelocity);
+                w.kv("sleeping", rb->sleeping);
+                w.endObject();
+            }
+        }
+        w.endObject();
+    }
+
+    // ---- command dispatch ----
+    static const std::vector<std::array<const char*, 3>>& editorCommands() {
+        static const std::vector<std::array<const char*, 3>> cmds = {
+            {"scene.new", "New Scene", "Scene"},            {"scene.save", "Save Scene", "Scene"},
+            {"scene.save_as", "Save Scene As...", "Scene"}, {"scene.open", "Open Scene", "Scene"},
+            {"scene.close", "Close Scene", "Scene"},        {"scene.create_root", "Create Root Node", "Scene"},
+            {"node.create", "Add Child Node", "Scene"},     {"node.delete", "Delete Node", "Scene"},
+            {"node.rename", "Rename Node", "Scene"},        {"node.reparent", "Reparent Node", "Scene"},
+            {"node.duplicate", "Duplicate Node", "Scene"},  {"node.select", "Select Node", "Scene"},
+            {"node.set_transform", "Set Transform", "Inspector"}, {"node.set_property", "Set Property", "Inspector"},
+            {"node.add_group", "Add to Group", "Groups"},   {"node.remove_group", "Remove from Group", "Groups"},
+            {"node.connect", "Connect Signal", "Signals"},  {"node.disconnect", "Disconnect Signal", "Signals"},
+            {"edit.undo", "Undo", "Edit"},                  {"edit.redo", "Redo", "Edit"},
+            {"edit.history_goto", "Go to History Step", "Edit"},
+            {"mode.2d", "2D Workspace", "Editor"},          {"mode.3d", "3D Workspace", "Editor"},
+            {"mode.script", "Script Workspace", "Editor"},  {"mode.game", "Game Workspace", "Editor"},
+            {"tool.select", "Select Mode (Q)", "Viewport"}, {"tool.move", "Move Mode (W)", "Viewport"},
+            {"tool.rotate", "Rotate Mode (E)", "Viewport"}, {"tool.scale", "Scale Mode (R)", "Viewport"},
+            {"tool.local_space", "Use Local Space (T)", "Viewport"}, {"tool.snap", "Use Snap (Y)", "Viewport"},
+            {"view.align", "Align View to Axis", "Viewport"}, {"view.ortho", "Toggle Orthogonal", "Viewport"},
+            {"view.focus", "Focus Selection (F)", "Viewport"},
+            {"game.play", "Run Project (F5)", "Run"},       {"game.play_current", "Run Current Scene (F6)", "Run"},
+            {"game.pause", "Pause Running Project (F7)", "Run"}, {"game.stop", "Stop Running Project (F8)", "Run"},
+            {"game.step", "Step One Physics Frame", "Run"},
+            {"script.compile", "Compile Script", "Script"}, {"script.save_file", "Save Script File", "Script"},
+            {"project.set", "Set Project Setting", "Project"}, {"project.rename", "Rename Project", "Project"},
+            {"fs.write", "Write File", "FileSystem"},       {"fs.delete", "Delete File", "FileSystem"},
+            {"fs.rename", "Rename / Move File", "FileSystem"}, {"fs.mkdir", "New Folder", "FileSystem"},
+            {"fs.select", "Select File", "FileSystem"},     {"panel.toggle", "Toggle Panel", "View"},
+            {"fs.read", "Read Text File", "FileSystem"},
+        };
+        return cmds;
+    }
+    static bool overriddenPalette(const std::string& id) {
+        return id == "play" || id == "pause" || id == "stop" || id == "step" || id == "action.undo" || id == "action.redo" ||
+               id == "selection.clear" || id == "selection.entity" || id == "script.compile";
+    }
+
+    bool requireEditable(std::string& err) {
+        if (playing()) { err = "the scene is running; stop it (F8) before editing"; return false; }
+        return true;
+    }
+    bool requireNode(const Args& a, Entity& e, NodeData*& d, std::string& err, const char* key = "id") {
+        std::uint64_t uid = a.id(key);
+        e = entityOf(uid);
+        if (!uid || !e.isValid() || !scene_.isAlive(e)) { err = std::string("no node with id ") + std::to_string(uid); return false; }
+        d = &nodes_[e];
+        return true;
+    }
+
+    Entity createNode(const std::string& type, const std::string& name, const Entity& parent) {
+        const NodeTypeInfo* info = findNodeType(type);
+        auto& he = session_.hierarchyEditor();
+        Entity e = he.createNode(he.uniqueName(name.empty() ? std::string(info->type) : name), parent);
+        NodeData d;
+        d.uid = nextUid_++;
+        d.type = info->type;
+        d.mesh = info->mesh;
+        d.body = info->body;
+        if (d.type == "StaticBody3D") d.color = Vec3(0.55f, 0.57f, 0.6f);
+        if (d.type == "RigidBody3D") d.color = Vec3(0.9f, 0.45f, 0.25f);
+        if (d.type == "DirectionalLight3D") d.color = Vec3(1.0f, 0.96f, 0.88f);
+        if (d.type == "Sprite2D") d.color = Vec3(0.35f, 0.6f, 0.95f);
+        bindNode(e, d);
+        Transform& t = scene_.getTransform(e);
+        if (d.type == "Camera3D") t.position = Vec3(0, 2, 6);
+        if (d.type == "DirectionalLight3D") {
+            t.position = Vec3(0, 4, 0);
+            t.rotation = quatFromEulerYXZ(Vec3(-50, -30, 0));
+        }
+        return e;
+    }
+
+    bool dispatch(const std::string& id, const Args& a, JsonWriter& w, std::string& err) {
+        auto& he = session_.hierarchyEditor();
+        // ---------------- scene ----------------
+        if (id == "scene.new" || id == "scene.close") {
+            if (!requireEditable(err)) return false;
+            clearScene();
+            scenePath_.clear();
+            dirty_ = false;
+            log("info", "editor", "new scene");
+            return true;
+        }
+        if (id == "scene.create_root") {
+            if (!requireEditable(err)) return false;
+            if (!nodes_.empty()) { err = "the scene already has a root node"; return false; }
+            std::string type = a.str("type", "Node3D");
+            if (!findNodeType(type)) { err = "unknown node type '" + type + "'"; return false; }
+            Entity e = createNode(type, a.str("name"), nullEntity);
+            select(uidOf(e));
+            dirty_ = true;
+            w.kv("id", static_cast<unsigned long long>(uidOf(e)));
+            return true;
+        }
+        if (id == "scene.save" || id == "scene.save_as") {
+            if (!requireEditable(err)) return false;
+            std::string path = a.str("path", id == "scene.save" ? scenePath_ : std::string());
+            if (path.empty()) {
+                std::string base = sceneTitle();
+                if (base == "[empty]" || base == "[unsaved]") base = "main";
+                for (auto& c : base) if (c == ' ' || c == '/') c = '_';
+                path = "res://" + base + ".fm";
+            }
+            if (path.size() < 4 || path.substr(path.size() - 3) != ".fm") path += ".fm";
+            if (!validPath(path)) { err = "invalid path '" + path + "' (must start with res://)"; return false; }
+            if (nodes_.empty()) { err = "cannot save an empty scene; create a root node first"; return false; }
+            writeFile(path, packContainer(kSceneMagic, sceneJson()), true);
+            scenePath_ = path;
+            touchRecent(path);
+            if (settings_.mainScene.empty()) settings_.mainScene = path;
+            dirty_ = false;
+            log("info", "editor", "saved " + path + " (" + std::to_string(files_[path].data.size()) + " bytes)");
+            w.kv("path", path);
+            return true;
+        }
+        if (id == "scene.open") {
+            if (!requireEditable(err)) return false;
+            return openScene(a.str("path"), err);
+        }
+        // ---------------- nodes ----------------
+        if (id == "node.create") {
+            if (!requireEditable(err)) return false;
+            std::string type = a.str("type", "Node3D");
+            if (!findNodeType(type)) { err = "unknown node type '" + type + "'"; return false; }
+            Entity parent = nullEntity;
+            if (a.id("parent")) {
+                parent = entityOf(a.id("parent"));
+                if (!parent.isValid()) { err = "parent node not found"; return false; }
+            } else if (!nodes_.empty()) {
+                // Godot adds to the selected node, else to the scene root.
+                parent = selectedEntity();
+                if (!parent.isValid()) {
+                    HierarchyView hv(&scene_);
+                    auto tree = hv.buildTree();
+                    if (!tree.empty()) parent = tree[0].entity;
+                }
+            }
+            Entity e = createNode(type, a.str("name"), parent);
+            Vec3 pos;
+            if (a.vec3("position", pos)) scene_.getTransform(e).position = pos;
+            select(uidOf(e));
+            dirty_ = true;
+            w.kv("id", static_cast<unsigned long long>(uidOf(e)));
+            return true;
+        }
+        if (id == "node.delete") {
+            if (!requireEditable(err)) return false;
+            Entity e; NodeData* d;
+            if (!requireNode(a, e, d, err)) return false;
+            std::uint64_t uid = d->uid;
+            if (!he.deleteNode(e)) { err = "delete failed"; return false; }
+            if (selectedUid_ && !entityOf(selectedUid_).isValid()) select(0);
+            (void)uid;
+            dirty_ = true;
+            return true;
+        }
+        if (id == "node.rename") {
+            if (!requireEditable(err)) return false;
+            Entity e; NodeData* d;
+            if (!requireNode(a, e, d, err)) return false;
+            std::string name = a.str("name");
+            // Godot: names may not contain . : @ / " %
+            if (name.empty() || name.find_first_of(".:@/\"%") != std::string::npos) {
+                err = "invalid node name (empty, or contains . : @ / \" %)";
+                return false;
+            }
+            if (scene_.getName(e) == name) return true;
+            if (scene_.hasName(name)) name = he.uniqueName(name);
+            if (!he.renameNode(e, name)) { err = "rename failed"; return false; }
+            dirty_ = true;
+            w.kv("name", name);
+            return true;
+        }
+        if (id == "node.reparent") {
+            if (!requireEditable(err)) return false;
+            Entity e; NodeData* d;
+            if (!requireNode(a, e, d, err)) return false;
+            Entity p = nullEntity;
+            if (a.id("parent")) {
+                p = entityOf(a.id("parent"));
+                if (!p.isValid()) { err = "new parent not found"; return false; }
+            }
+            if (!p.isValid()) {
+                HierarchyView hv(&scene_);
+                auto tree = hv.buildTree();
+                if (!tree.empty() && tree[0].entity == e) { err = "the scene root cannot be reparented"; return false; }
+                if (!tree.empty()) p = tree[0].entity;  // Godot: drop on root
+            }
+            if (!he.reparentNode(e, p, a.boolean("keepGlobal", true))) {
+                err = "cannot reparent (same parent, or the target is the node itself or one of its children)";
+                return false;
+            }
+            dirty_ = true;
+            return true;
+        }
+        if (id == "node.duplicate") {
+            if (!requireEditable(err)) return false;
+            Entity e; NodeData* d;
+            if (!requireNode(a, e, d, err)) return false;
+            if (!scene_.getHierarchy(e).parent.isValid()) { err = "the scene root cannot be duplicated"; return false; }
+            Entity copy = he.duplicateNode(e);
+            if (!copy.isValid()) { err = "duplicate failed"; return false; }
+            select(uidOf(copy));
+            dirty_ = true;
+            w.kv("id", static_cast<unsigned long long>(uidOf(copy)));
+            return true;
+        }
+        if (id == "node.select") {
+            std::uint64_t uid = a.id("id");
+            if (uid && !entityOf(uid).isValid()) { err = "no node with id " + std::to_string(uid); return false; }
+            select(uid);
+            return true;
+        }
+        if (id == "node.set_transform") {
+            if (!requireEditable(err)) return false;
+            Entity e; NodeData* d;
+            if (!requireNode(a, e, d, err)) return false;
+            Transform t = scene_.getTransform(e);
+            Vec3 v;
+            bool any = false;
+            if (a.vec3("position", v)) { t.position = v; any = true; }
+            if (a.vec3("rotation", v)) { t.rotation = quatFromEulerYXZ(v); any = true; }
+            if (a.vec3("scale", v)) { t.scale = v; any = true; }
+            if (!any) { err = "expected position / rotation / scale as [x,y,z]"; return false; }
+            he.setTransform(e, t, "Set Transform");
+            dirty_ = true;
+            return true;
+        }
+        if (id == "node.set_property") {
+            if (!requireEditable(err)) return false;
+            Entity e; NodeData* d;
+            if (!requireNode(a, e, d, err)) return false;
+            return setProperty(e, a, err);
+        }
+        if (id == "node.add_group" || id == "node.remove_group") {
+            if (!requireEditable(err)) return false;
+            Entity e; NodeData* d;
+            if (!requireNode(a, e, d, err)) return false;
+            std::string g = a.str("group");
+            if (g.empty()) { err = "group name is empty"; return false; }
+            bool add = id == "node.add_group";
+            bool has = std::find(d->groups.begin(), d->groups.end(), g) != d->groups.end();
+            if (add == has) { err = add ? "already in group '" + g + "'" : "not in group '" + g + "'"; return false; }
+            he.editComponents(e, add ? "Add to Group '" + g + "'" : "Remove from Group '" + g + "'", [&] {
+                NodeData& nd = nodes_[e];
+                if (add) nd.groups.push_back(g);
+                else nd.groups.erase(std::remove(nd.groups.begin(), nd.groups.end(), g), nd.groups.end());
+            });
+            dirty_ = true;
+            return true;
+        }
+        if (id == "node.connect" || id == "node.disconnect") {
+            if (!requireEditable(err)) return false;
+            Entity e; NodeData* d;
+            if (!requireNode(a, e, d, err)) return false;
+            SignalConnection c;
+            c.signal = a.str("signal");
+            c.target = a.id("target");
+            c.method = a.str("method");
+            auto sigs = nodeSignals(d->type);
+            if (std::find(sigs.begin(), sigs.end(), c.signal) == sigs.end()) { err = d->type + " has no signal '" + c.signal + "'"; return false; }
+            if (!entityOf(c.target).isValid()) { err = "target node not found"; return false; }
+            if (c.method.empty()) { err = "method name is empty"; return false; }
+            auto same = [&](const SignalConnection& x) { return x.signal == c.signal && x.target == c.target && x.method == c.method; };
+            bool exists = std::any_of(d->connections.begin(), d->connections.end(), same);
+            bool connect = id == "node.connect";
+            if (connect == exists) { err = connect ? "already connected" : "no such connection"; return false; }
+            he.editComponents(e, connect ? "Connect Signal '" + c.signal + "'" : "Disconnect Signal '" + c.signal + "'", [&] {
+                NodeData& nd = nodes_[e];
+                if (connect) nd.connections.push_back(c);
+                else nd.connections.erase(std::remove_if(nd.connections.begin(), nd.connections.end(), same), nd.connections.end());
+            });
+            dirty_ = true;
+            return true;
+        }
+        // ---------------- edit ----------------
+        if (id == "edit.undo" || id == "edit.redo") {
+            if (!requireEditable(err)) return false;
+            bool undo = id == "edit.undo";
+            if (undo ? !scene_.canUndo() : !scene_.canRedo()) { err = undo ? "nothing to undo" : "nothing to redo"; return false; }
+            std::string label = undo ? scene_.undoLabels().back() : scene_.redoLabels().front();
+            if (undo) he.undo(); else he.redo();
+            if (selectedUid_ && !entityOf(selectedUid_).isValid()) select(0);
+            dirty_ = true;
+            log("info", "editor", std::string(undo ? "Undo: " : "Redo: ") + label);
+            return true;
+        }
+        if (id == "edit.history_goto") {
+            if (!requireEditable(err)) return false;
+            // index = number of actions that should remain applied.
+            long target = long(a.num("index", -1));
+            long cur = long(scene_.undoCount());
+            long total = cur + long(scene_.redoCount());
+            if (target < 0 || target > total) { err = "history index out of range"; return false; }
+            while (cur > target) { he.undo(); --cur; }
+            while (cur < target) { he.redo(); ++cur; }
+            if (selectedUid_ && !entityOf(selectedUid_).isValid()) select(0);
+            dirty_ = true;
+            return true;
+        }
+        // ---------------- workspace / viewport ----------------
+        if (id.rfind("mode.", 0) == 0) {
+            std::string m = id.substr(5);
+            if (m != "2d" && m != "3d" && m != "script" && m != "game") { err = "unknown mode"; return false; }
+            setMode(m);
+            return true;
+        }
+        if (id.rfind("tool.", 0) == 0) {
+            std::string t = id.substr(5);
+            if (t == "local_space") { localSpace_ = !localSpace_; return true; }
+            if (t == "snap") {
+                if (a.has("translate")) snapTranslate_ = float(std::max(0.001, a.num("translate")));
+                if (a.has("rotate")) snapRotate_ = float(std::max(0.1, a.num("rotate")));
+                if (a.has("scale")) snapScale_ = float(std::max(0.001, a.num("scale")));
+                if (!a.has("translate") && !a.has("rotate") && !a.has("scale")) snap_ = !snap_;
+                return true;
+            }
+            if (t != "select" && t != "move" && t != "rotate" && t != "scale") { err = "unknown tool"; return false; }
+            tool_ = t;
+            hoverAxis_ = -1;
+            return true;
+        }
+        if (id == "view.align") {
+            std::string ax = a.str("axis");
+            auto& cam = session_.viewport().camera();
+            float d = cam.distance();
+            if (mode_ == "2d") { err = "view axis is fixed in 2D"; return false; }
+            if (ax == "+x") cam.setOrbit(kPi / 2, 0, d);
+            else if (ax == "-x") cam.setOrbit(-kPi / 2, 0, d);
+            else if (ax == "+y") cam.setOrbit(0, 1.5607f, d);
+            else if (ax == "-y") cam.setOrbit(0, -1.5607f, d);
+            else if (ax == "+z") cam.setOrbit(0, 0, d);
+            else if (ax == "-z") cam.setOrbit(kPi, 0, d);
+            else { err = "axis must be one of +x -x +y -y +z -z"; return false; }
+            return true;
+        }
+        if (id == "view.ortho") {
+            if (mode_ == "2d") { err = "the 2D view is always orthogonal"; return false; }
+            auto& cam = session_.viewport().camera();
+            cam.setOrthographic(!cam.orthographic());
+            return true;
+        }
+        if (id == "view.focus") {
+            Entity s = selectedEntity();
+            if (s.isValid()) session_.viewport().frameEntity(s); else session_.viewport().frameScene();
+            return true;
+        }
+        if (id == "panel.toggle") {
+            std::string name = a.str("name");
+            for (auto& p : session_.layout().panels()) {
+                if (p.id.name == name) {
+                    if (a.has("visible")) session_.layout().setPanelVisible(p.id, a.boolean("visible"));
+                    else session_.layout().togglePanel(p.id);
+                    return true;
+                }
+            }
+            err = "unknown panel '" + name + "'";
+            return false;
+        }
+        // ---------------- run ----------------
+        if (id == "game.play" || id == "game.play_current") {
+            if (playState_ == PlayState::Paused) { playState_ = PlayState::Playing; log("info", "editor", "resumed"); return true; }
+            if (playing()) { err = "already running"; return false; }
+            if (id == "game.play" && !settings_.mainScene.empty() && settings_.mainScene != scenePath_) {
+                if (!openScene(settings_.mainScene, err)) return false;
+            }
+            if (nodes_.empty()) {
+                err = id == "game.play" ? "no main scene defined and the current scene is empty (Project Settings > application/run/main_scene)"
+                                        : "the current scene is empty";
+                return false;
+            }
+            return startGame(err);
+        }
+        if (id == "game.pause") {
+            if (!playing()) { err = "not running"; return false; }
+            playState_ = playState_ == PlayState::Paused ? PlayState::Playing : PlayState::Paused;
+            log("info", "editor", playState_ == PlayState::Paused ? "paused" : "resumed");
+            return true;
+        }
+        if (id == "game.step") {
+            if (playState_ != PlayState::Paused) { err = "pause the running scene first"; return false; }
+            stepGame(1.0f / float(settings_.physicsFps));
+            return true;
+        }
+        if (id == "game.stop") {
+            if (!playing()) { err = "not running"; return false; }
+            stopGame();
+            return true;
+        }
+        // ---------------- script ----------------
+        if (id == "script.compile") {
+            std::string src = a.str("source");
+            auto& si = session_.scriptInspector();
+            bool ok = si.compile(src);
+            w.key("errors").beginArray();
+            for (const auto& e : si.errorList()) {
+                w.beginObject().kv("line", static_cast<unsigned long long>(e.line)).kv("message", e.message).endObject();
+                log("error", "script", "line " + std::to_string(e.line) + ": " + e.message);
+            }
+            w.endArray();
+            w.key("functions").beginArray();
+            for (const auto& f : si.listFunctions()) w.value(f.name);
+            w.endArray();
+            if (ok) log("info", "script", "compiled OK (" + std::to_string(si.listFunctions().size()) + " functions)");
+            return true;  // compile errors are data, not a command failure
+        }
+        if (id == "script.save_file") {
+            std::string path = a.str("path");
+            if (!validPath(path)) { err = "invalid path '" + path + "'"; return false; }
+            writeFile(path, a.str("source"), false);
+            return true;
+        }
+        // ---------------- project ----------------
+        if (id == "project.set") {
+            std::string key = a.str("key");
+            const JsonValue* v = a.get("value");
+            if (!v) { err = "missing value"; return false; }
+            if (!setSetting(key, *v, err)) return false;
+            dirty_ = true;
+            return true;
+        }
+        if (id == "project.rename") {
+            std::string name = a.str("name");
+            if (name.empty()) { err = "project name is empty"; return false; }
+            settings_.name = name;
+            return true;
+        }
+        // ---------------- file system ----------------
+        if (id == "fs.write") {
+            std::string path = a.str("path");
+            if (!validPath(path)) { err = "invalid path '" + path + "' (must start with res://)"; return false; }
+            std::string data;
+            bool binary = a.has("base64");
+            if (binary) {
+                if (!base64Decode(a.str("base64"), data)) { err = "invalid base64 data"; return false; }
+            } else {
+                data = a.str("text");
+            }
+            writeFile(path, data, binary);
+            log("info", "project", "imported " + path + " (" + std::to_string(data.size()) + " bytes)");
+            return true;
+        }
+        if (id == "fs.delete") {
+            std::string path = a.str("path");
+            if (dirs_.count(path)) {
+                if (path == "res://") { err = "cannot delete res://"; return false; }
+                std::vector<std::string> gone;
+                for (const auto& [p, f] : files_) if (p.rfind(path, 0) == 0) gone.push_back(p);
+                for (const auto& p : gone) removeFile(p);
+                for (auto it = dirs_.begin(); it != dirs_.end();) it = it->rfind(path, 0) == 0 ? dirs_.erase(it) : std::next(it);
+                return true;
+            }
+            if (!removeFile(path)) { err = "file not found: " + path; return false; }
+            if (selectedFile_ == path) selectedFile_.clear();
+            if (scenePath_ == path) scenePath_.clear();
+            return true;
+        }
+        if (id == "fs.rename") {
+            std::string from = a.str("from"), to = a.str("to");
+            if (!validPath(to)) { err = "invalid destination '" + to + "'"; return false; }
+            auto it = files_.find(from);
+            if (it == files_.end()) { err = "file not found: " + from; return false; }
+            if (files_.count(to)) { err = "destination exists: " + to; return false; }
+            FileEntry f = it->second;
+            removeFile(from);
+            writeFile(to, f.data, f.binary);
+            if (scenePath_ == from) scenePath_ = to;
+            if (settings_.mainScene == from) settings_.mainScene = to;
+            if (selectedFile_ == from) selectedFile_ = to;
+            for (auto& r : recent_) if (r == from) r = to;
+            return true;
+        }
+        if (id == "fs.mkdir") {
+            std::string path = a.str("path");
+            if (path.empty() || path.back() != '/') path += '/';
+            if (!validPath(path)) { err = "invalid folder '" + path + "'"; return false; }
+            dirs_.insert(path);
+            ensureDirs(path);
+            return true;
+        }
+        if (id == "fs.read") {  // read-only: no selection / history side effects
+            std::string path = a.str("path");
+            auto it = files_.find(path);
+            if (it == files_.end()) { err = "file not found: " + path; return false; }
+            if (it->second.binary) { err = "binary file: " + path; return false; }
+            w.kv("path", path).kv("text", it->second.data);
+            return true;
+        }
+        if (id == "fs.select") {
+            std::string path = a.str("path");
+            if (!path.empty() && !files_.count(path)) { err = "file not found: " + path; return false; }
+            selectedFile_ = path;
+            if (!path.empty()) { selectedUid_ = 0; session_.clearSelection(); }
+            return true;
+        }
+        // ---------------- legacy palette ids ----------------
+        if (id == "play") return dispatch("game.play_current", a, w, err);
+        if (id == "pause") return dispatch("game.pause", a, w, err);
+        if (id == "stop") return dispatch("game.stop", a, w, err);
+        if (id == "step") return dispatch("game.step", a, w, err);
+        if (id == "action.undo") return dispatch("edit.undo", a, w, err);
+        if (id == "action.redo") return dispatch("edit.redo", a, w, err);
+        if (id == "selection.clear") { select(0); return true; }
+        if (session_.palette().hasCommand(id)) {
+            session_.palette().execute(id);
+            log("info", "editor", "palette: " + id);
+            return true;
+        }
+        err = "unknown command '" + id + "'";
+        return false;
+    }
+
+    bool setProperty(const Entity& e, const Args& a, std::string& err) {
+        auto& he = session_.hierarchyEditor();
+        std::string key = a.str("key");
+        const JsonValue* v = a.get("value");
+        if (!v) { err = "missing value"; return false; }
+        NodeData next = nodes_[e];
+        auto num = [&](float lo, float hi, float& out) {
+            if (v->type() != JsonValue::Type::Number || !std::isfinite(v->asNumber())) { err = key + " expects a number"; return false; }
+            out = float(std::max<double>(lo, std::min<double>(hi, v->asNumber())));
+            return true;
+        };
+        if (key == "mesh") {
+            std::string m = v->type() == JsonValue::Type::String ? v->asString() : "";
+            if (!m.empty() && primitiveMeshIndex(m) < 0) { err = "unknown mesh '" + m + "'"; return false; }
+            next.mesh = m;
+        } else if (key == "color") {
+            if (v->type() != JsonValue::Type::Array || v->asArray().size() < 3) { err = "color expects [r,g,b]"; return false; }
+            const auto& c = v->asArray();
+            next.color = Vec3(float(c[0].asNumber()), float(c[1].asNumber()), float(c[2].asNumber()));
+        } else if (key == "body") {
+            std::string b = v->type() == JsonValue::Type::String ? v->asString() : "";
+            if (b != "none" && b != "static" && b != "rigid") { err = "body must be none, static or rigid"; return false; }
+            next.body = b;
+        } else if (key == "mass") {
+            if (!num(0.001f, 100000.0f, next.mass)) return false;
+        } else if (key == "restitution") {
+            if (!num(0.0f, 1.0f, next.restitution)) return false;
+        } else if (key == "friction") {
+            if (!num(0.0f, 1.0f, next.friction)) return false;
+        } else if (key == "fov") {
+            if (!num(1.0f, 179.0f, next.fov)) return false;
+        } else if (key == "energy") {
+            if (!num(0.0f, 16.0f, next.energy)) return false;
+        } else if (key == "visible") {
+            if (v->type() != JsonValue::Type::Bool) { err = "visible expects true/false"; return false; }
+            next.visible = v->asBool();
+        } else if (key == "script") {
+            if (v->type() != JsonValue::Type::String) { err = "script expects source text"; return false; }
+            next.script = v->asString();
+        } else {
+            err = "unknown property '" + key + "'";
+            return false;
+        }
+        std::string label = "Set " + key;
+        bool changed = he.editComponents(e, label, [&] { nodes_[e] = next; });
+        if (key == "script") {
+            compileNodeScript(next.uid, next.script);
+            for (const auto& er : scriptErrors_[next.uid])
+                log("error", "script", scene_.getName(e) + ":" + std::to_string(er.line) + ": " + er.message);
+        }
+        if (changed) dirty_ = true;
+        return true;
+    }
+
+    void setMode(const std::string& m) {
+        auto& cam = session_.viewport().camera();
+        auto save = [&](SavedCam& s) { s = SavedCam{cam.yaw(), cam.pitch(), cam.distance(), cam.target(), cam.orthographic()}; };
+        auto load = [&](const SavedCam& s) {
+            cam.setOrthographic(s.ortho);
+            cam.setOrbit(s.yaw, s.pitch, s.distance);
+            cam.setTarget(s.target);
+        };
+        bool was2d = mode_ == "2d", is2d = m == "2d";
+        if (was2d && !is2d) { save(saved2d_); load(saved3d_); }
+        if (!was2d && is2d) { save(saved3d_); load(saved2d_); cam.setOrbit(0.0f, 0.0f, cam.distance()); cam.setOrthographic(true); }
+        mode_ = m;
+        drag_ = Drag::None;
+        hoverAxis_ = -1;
+    }
+
+    // ---- gizmo ----
+    float worldPerPixel() const {
+        const auto& cam = session_.viewport().camera();
+        float h = 2.0f * cam.distance() * std::tan(cam.fov() * kDeg * 0.5f);
+        return h / float(std::max(1, vh_));
+    }
+    void syncGizmo() {
+        Entity s = selectedEntity();
+        if (!s.isValid()) return;
+        Transform wt = transformFromMatrix(scene_.worldMatrix(s));
+        session_.viewport().setGizmoTransform(wt.position, (localSpace_ || tool_ == "scale") ? wt.rotation : Quat::identity());
+    }
+    std::optional<GizmoAxis> hitGizmo(float x, float y) {
+        Viewport& vp = session_.viewport();
+        if (tool_ != "rotate") {
+            auto hit = vp.hitTestGizmo(x, y, 9.0f);
+            if (hit && mode_ == "2d" && *hit == GizmoAxis::Z) return std::nullopt;
+            return hit;
+        }
+        // Rotation rings: distance to the projected circle of each axis.
+        const auto& g = vp.gizmo();
+        float r = vp.gizmoHandleLength();
+        Mat4 m = vp.camera().viewProjection();
+        int best = -1;
+        float bestD = 9.0f;
+        for (int ax = (mode_ == "2d" ? 2 : 0); ax < 3; ++ax) {
+            Vec3 u, v;
+            ringBasis(ax, g.rotation(), u, v);
+            float px = 0, py = 0;
+            bool have = false;
+            for (int i = 0; i <= 64; ++i) {
+                float t = float(i) / 64.0f * 2.0f * kPi;
+                Vec3 p = g.position() + (u * std::cos(t) + v * std::sin(t)) * r;
+                float sx, sy;
+                if (!RayPicker::worldToScreen(p, m, vw_, vh_, sx, sy)) { have = false; continue; }
+                if (have) {
+                    float d = distToSegment(x, y, px, py, sx, sy);
+                    if (d < bestD) { bestD = d; best = ax; }
+                }
+                px = sx; py = sy; have = true;
+            }
+        }
+        if (best < 0) return std::nullopt;
+        return static_cast<GizmoAxis>(best);
+    }
+    static float distToSegment(float x, float y, float ax, float ay, float bx, float by) {
+        float vx = bx - ax, vy = by - ay, l2 = vx * vx + vy * vy;
+        float t = l2 > 1e-9f ? std::max(0.0f, std::min(1.0f, ((x - ax) * vx + (y - ay) * vy) / l2)) : 0.0f;
+        float dx = x - (ax + vx * t), dy = y - (ay + vy * t);
+        return std::sqrt(dx * dx + dy * dy);
+    }
+    static void ringBasis(int axis, const Quat& rot, Vec3& u, Vec3& v) {
+        Vec3 a = axis == 0 ? Vec3(0, 1, 0) : axis == 1 ? Vec3(0, 0, 1) : Vec3(1, 0, 0);
+        Vec3 b = axis == 0 ? Vec3(0, 0, 1) : axis == 1 ? Vec3(1, 0, 0) : Vec3(0, 1, 0);
+        u = rot.rotate(a);
+        v = rot.rotate(b);
+    }
+    Vec3 axisDirection(int axis) const {
+        return session_.viewport().gizmo().rotation().rotate(gizmoAxisDirection(static_cast<GizmoAxis>(axis))).normalized();
+    }
+    void beginGizmoDrag(const Entity& e, GizmoAxis axis, float x, float y) {
+        drag_ = Drag::Gizmo;
+        dragAxis_ = int(axis);
+        dragUid_ = uidOf(e);
+        dragBefore_ = scene_.getTransform(e);
+        Transform wt = transformFromMatrix(scene_.worldMatrix(e));
+        dragOrigin_ = wt.position;
+        dragWorldRot_ = wt.rotation;
+        dragAxisDir_ = axisDirection(dragAxis_);
+        dragStartRay_ = session_.viewport().pickRay(x, y);
+    }
+    void updateGizmoDrag(float x, float y) {
+        Entity e = entityOf(dragUid_);
+        if (!e.isValid()) { drag_ = Drag::None; return; }
+        Ray ray = session_.viewport().pickRay(x, y);
+        Entity parent = scene_.getHierarchy(e).parent;
+        Mat4 parentWorld = (parent.isValid() && scene_.isAlive(parent)) ? scene_.worldMatrix(parent) : Mat4::identity();
+        Transform t = dragBefore_;
+        if (tool_ == "move") {
+            Vec3 delta = TransformGizmo::computeDragDelta(dragStartRay_, ray, dragOrigin_, dragAxisDir_);
+            float along = delta.dot(dragAxisDir_);
+            if (snap_) along = std::round(along / snapTranslate_) * snapTranslate_;
+            Vec3 world = dragOrigin_ + dragAxisDir_ * along;
+            Vec4 local = parentWorld.inverse() * Vec4(world.x, world.y, world.z, 1.0f);
+            t.position = Vec3(local.x, local.y, local.z);
+        } else if (tool_ == "rotate") {
+            float ang = TransformGizmo::computeDragAngle(dragStartRay_, ray, dragOrigin_, dragAxisDir_);
+            if (snap_) ang = std::round(ang / (snapRotate_ * kDeg)) * snapRotate_ * kDeg;
+            Quat worldRot = (Quat::fromAxisAngle(dragAxisDir_, ang) * dragWorldRot_).normalized();
+            Quat parentRot = transformFromMatrix(parentWorld).rotation;
+            t.rotation = (parentRot.conjugate() * worldRot).normalized();
+        } else if (tool_ == "scale") {
+            float f = TransformGizmo::computeDragScale(dragStartRay_, ray, dragOrigin_, dragAxisDir_);
+            if (snap_) f = std::max(snapScale_, std::round(f / snapScale_) * snapScale_);
+            if (!std::isfinite(f)) f = 1.0f;
+            f = std::max(-1000.0f, std::min(1000.0f, f));
+            if (dragAxis_ == 0) t.scale.x *= f;
+            if (dragAxis_ == 1) t.scale.y *= f;
+            if (dragAxis_ == 2) t.scale.z *= f;
+        }
+        scene_.getTransform(e) = t;
+        bump();
+    }
+    void endGizmoDrag() {
+        Entity e = entityOf(dragUid_);
+        if (!e.isValid()) return;
+        const Transform& now = scene_.getTransform(e);
+        bool moved = !(now.position == dragBefore_.position) || !(now.scale == dragBefore_.scale) ||
+                     now.rotation.x != dragBefore_.rotation.x || now.rotation.y != dragBefore_.rotation.y ||
+                     now.rotation.z != dragBefore_.rotation.z || now.rotation.w != dragBefore_.rotation.w;
+        if (moved) {
+            session_.hierarchyEditor().commitTransform(e, dragBefore_, tool_ == "move" ? "Move Node" : tool_ == "rotate" ? "Rotate Node" : "Scale Node");
+            dirty_ = true;
+        }
+        dragUid_ = 0;
+        dragAxis_ = -1;
+        bump();
+    }
+
+    // ---- line geometry ----
+    static void pushLine(std::vector<float>& buf, const Vec3& a, const Vec3& b, const Vec3& c, float alpha = 1.0f) {
+        buf.insert(buf.end(), {a.x, a.y, a.z, c.x, c.y, c.z, alpha, b.x, b.y, b.z, c.x, c.y, c.z, alpha});
+    }
+    void buildGrid() {
+        if (!session_.viewport().display().showGrid) return;
+        const auto& cam = session_.viewport().camera();
+        float dist = std::max(1.0f, cam.distance());
+        float spacing = std::pow(10.0f, std::floor(std::log10(dist / 4.0f)));
+        spacing = std::max(spacing, 0.01f);
+        int half = 60;
+        bool flat2d = mode_ == "2d";
+        Vec3 c = cam.target();
+        float cx = std::round((flat2d ? c.x : c.x) / spacing) * spacing;
+        float cz = std::round((flat2d ? c.y : c.z) / spacing) * spacing;
+        float ext = half * spacing;
+        Vec3 minor(0.33f, 0.35f, 0.4f), major(0.45f, 0.47f, 0.52f);
+        auto P = [&](float a, float b) { return flat2d ? Vec3(a, b, 0.0f) : Vec3(a, 0.0f, b); };
+        for (int i = -half; i <= half; ++i) {
+            float x = cx + i * spacing, z = cz + i * spacing;
+            long gi = std::lround(x / spacing), gj = std::lround(z / spacing);
+            float fade = 1.0f - float(std::abs(i)) / float(half + 1);
+            if (gi != 0) pushLine(lines_, P(x, cz - ext), P(x, cz + ext), gi % 10 == 0 ? major : minor, 0.55f * fade);
+            if (gj != 0) pushLine(lines_, P(cx - ext, z), P(cx + ext, z), gj % 10 == 0 ? major : minor, 0.55f * fade);
+        }
+        // Axes (Godot colours): X red; Z blue in 3D, Y green in 2D.
+        pushLine(lines_, P(cx - ext, 0), P(cx + ext, 0), Vec3(0.96f, 0.2f, 0.32f), 0.9f);
+        pushLine(lines_, P(0, cz - ext), P(0, cz + ext), flat2d ? Vec3(0.53f, 0.84f, 0.01f) : Vec3(0.16f, 0.55f, 0.96f), 0.9f);
+        if (!flat2d) pushLine(lines_, Vec3(0, 0, 0), Vec3(0, ext * 0.25f, 0), Vec3(0.53f, 0.84f, 0.01f), 0.6f);
+    }
+    void buildSelectionBox(const Entity& e) {
+        Vec3 mn, mx;
+        if (!pickBounds(e, mn, mx)) return;
+        Mat4 m = scene_.worldMatrix(e);
+        Vec3 c[8];
+        for (int i = 0; i < 8; ++i) {
+            Vec4 p = m * Vec4((i & 1) ? mx.x : mn.x, (i & 2) ? mx.y : mn.y, (i & 4) ? mx.z : mn.z, 1.0f);
+            c[i] = Vec3(p.x, p.y, p.z);
+        }
+        static const int edges[12][2] = {{0, 1}, {2, 3}, {4, 5}, {6, 7}, {0, 2}, {1, 3}, {4, 6}, {5, 7}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
+        for (const auto& ed : edges) pushLine(overlay_, c[ed[0]], c[ed[1]], Vec3(1.0f, 0.62f, 0.2f), 0.9f);
+    }
+    void buildNodeIcons() {
+        forEachNode([&](const Entity& e, const NodeData& d) {
+            if (!effectiveVisible(e)) return;
+            Mat4 m = scene_.worldMatrix(e);
+            auto X = [&](const Vec3& p) { Vec4 r = m * Vec4(p.x, p.y, p.z, 1.0f); return Vec3(r.x, r.y, r.z); };
+            if (d.type == "Camera3D") {
+                // Godot draws a frustum pyramid for cameras.
+                float a = std::tan(d.fov * kDeg * 0.5f) * 0.8f;
+                Vec3 o = X(Vec3(0, 0, 0));
+                Vec3 q[4] = {X(Vec3(-a, -a * 0.6f, -0.8f)), X(Vec3(a, -a * 0.6f, -0.8f)), X(Vec3(a, a * 0.6f, -0.8f)), X(Vec3(-a, a * 0.6f, -0.8f))};
+                Vec3 col(0.75f, 0.6f, 1.0f);
+                for (int i = 0; i < 4; ++i) { pushLine(lines_, o, q[i], col); pushLine(lines_, q[i], q[(i + 1) % 4], col); }
+                pushLine(lines_, X(Vec3(-a * 0.4f, a * 0.7f, -0.8f)), X(Vec3(0, a * 1.1f, -0.8f)), col);
+                pushLine(lines_, X(Vec3(0, a * 1.1f, -0.8f)), X(Vec3(a * 0.4f, a * 0.7f, -0.8f)), col);
+            } else if (d.type == "DirectionalLight3D") {
+                Vec3 col(1.0f, 0.85f, 0.35f);
+                for (int i = 0; i < 8; ++i) {
+                    float t = float(i) / 8.0f * 2.0f * kPi;
+                    pushLine(lines_, X(Vec3(std::cos(t) * 0.18f, std::sin(t) * 0.18f, 0)), X(Vec3(std::cos(t) * 0.32f, std::sin(t) * 0.32f, 0)), col);
+                }
+                pushLine(lines_, X(Vec3(0, 0, 0)), X(Vec3(0, 0, -1.2f)), col);
+            } else if (d.mesh.empty() && d.type != "Node") {
+                Vec3 col = nodeTypeIs(d.type, "Node2D") ? Vec3(0.55f, 0.65f, 1.0f) : Vec3(0.95f, 0.45f, 0.45f);
+                pushLine(lines_, X(Vec3(-0.2f, 0, 0)), X(Vec3(0.2f, 0, 0)), col);
+                pushLine(lines_, X(Vec3(0, -0.2f, 0)), X(Vec3(0, 0.2f, 0)), col);
+                pushLine(lines_, X(Vec3(0, 0, -0.2f)), X(Vec3(0, 0, 0.2f)), col);
+            }
+        });
+    }
+    void buildGizmo() {
+        if (!session_.viewport().display().showGizmos) return;
+        syncGizmo();
+        Viewport& vp = session_.viewport();
+        const auto& g = vp.gizmo();
+        float len = vp.gizmoHandleLength();
+        static const Vec3 cols[3] = {Vec3(0.96f, 0.2f, 0.32f), Vec3(0.53f, 0.84f, 0.01f), Vec3(0.16f, 0.55f, 0.96f)};
+        int active = drag_ == Drag::Gizmo ? dragAxis_ : hoverAxis_;
+        for (int ax = 0; ax < 3; ++ax) {
+            if (mode_ == "2d" && ax == 2 && tool_ != "rotate") continue;
+            if (mode_ == "2d" && ax != 2 && tool_ == "rotate") continue;
+            Vec3 col = ax == active ? Vec3(1.0f, 0.9f, 0.3f) : cols[ax];
+            if (tool_ == "rotate") {
+                Vec3 u, v;
+                ringBasis(ax, g.rotation(), u, v);
+                for (int i = 0; i < 64; ++i) {
+                    float t0 = float(i) / 64.0f * 2.0f * kPi, t1 = float(i + 1) / 64.0f * 2.0f * kPi;
+                    pushLine(overlay_, g.position() + (u * std::cos(t0) + v * std::sin(t0)) * len,
+                             g.position() + (u * std::cos(t1) + v * std::sin(t1)) * len, col);
+                }
+                continue;
+            }
+            Vec3 dir = axisDirection(ax);
+            Vec3 tip = g.position() + dir * len;
+            pushLine(overlay_, g.position(), tip, col);
+            // Arrow head (move) or cube end (scale), built from the camera basis.
+            Vec3 side = dir.cross(vp.camera().forward());
+            if (side.length() < 1e-4f) side = dir.cross(Vec3(0, 1, 0));
+            if (side.length() < 1e-4f) side = Vec3(1, 0, 0);
+            side = side.normalized() * (len * 0.08f);
+            if (tool_ == "move") {
+                Vec3 back = tip - dir * (len * 0.2f);
+                pushLine(overlay_, tip, back + side, col);
+                pushLine(overlay_, tip, back - side, col);
+                pushLine(overlay_, back + side, back - side, col);
+            } else {
+                Vec3 up = dir.cross(side).normalized() * (len * 0.08f);
+                Vec3 q[4] = {tip + side + up, tip - side + up, tip - side - up, tip + side - up};
+                for (int i = 0; i < 4; ++i) pushLine(overlay_, q[i], q[(i + 1) % 4], col);
+            }
+        }
+    }
+
+    // ---- runtime ----
+    bool startGame(std::string& err) {
+        (void)err;
+        playBackup_.clear();
+        runCreated_.clear();
+        runBodies_.clear();
+        runBodyOwner_.clear();
+        runVelocity_.clear();
+        runScripts_.clear();
+        contacts_.clear();
+        for (const auto& [e, d] : nodes_) {
+            if (!scene_.isAlive(e)) continue;
+            playBackup_[d.uid] = PlayBackup{scene_.getTransform(e), d, d.visible};
+        }
+        runWorld_ = std::make_unique<PhysicsWorld>();
+        runWorld_->setGravity(Vec3(0.0f, -settings_.gravity, 0.0f));
+        runWorld_->onContact = [this](RigidBody& a, RigidBody& b, const Contact&) {
+            contactsNow_.insert({std::min(a.id, b.id), std::max(a.id, b.id)});
+        };
+        for (auto& [e, d] : nodes_) {
+            if (!scene_.isAlive(e) || d.body == "none") continue;
+            createRuntimeBody(e, d);
+        }
+        playState_ = PlayState::Playing;
+        runTime_ = 0.0f;
+        physicsAccum_ = 0.0f;
+        log("info", "editor", "running scene \"" + sceneTitle() + "\" (" + std::to_string(nodes_.size()) + " nodes, " +
+                                  std::to_string(runBodies_.size()) + " bodies)");
+        // Scripts: run the top level once (Godot _ready order: children first).
+        std::vector<std::uint64_t> order;
+        HierarchyView hv(&scene_);
+        hv.setOrderKey([this](const Entity& e) { auto it = nodes_.find(e); return it == nodes_.end() ? 0ull : static_cast<unsigned long long>(it->second.uid); });
+        for (const auto& f : hv.flatList()) order.push_back(uidOf(f.entity));
+        for (auto it = order.rbegin(); it != order.rend(); ++it) {
+            const NodeData* d = nodeData(*it);
+            if (!d || d->script.empty()) continue;
+            RunScript rs;
+            rs.uid = *it;
+            rs.interp = std::make_unique<ScriptInterpreter>();
+            rs.host = std::make_unique<RuntimeHost>(*this, *it);
+            rs.interp->setHost(rs.host.get());
+            rs.interp->setMaxSteps(200000);
+            bindNatives(*rs.interp, *it);
+            std::string name = scene_.getName(entityOf(*it));
+            if (!rs.interp->load(d->script)) {
+                for (const auto& er : rs.interp->errors()) log("error", "script", name + ":" + std::to_string(er.line) + ": " + er.message);
+                rs.failed = true;
+            } else if (!rs.interp->run()) {
+                for (const auto& er : rs.interp->errors()) log("error", "script", name + ":" + std::to_string(er.line) + ": " + er.message);
+                rs.failed = true;
+            }
+            rs.hasUpdate = !rs.failed && rs.interp->hasFunction("update");
+            runScripts_.push_back(std::move(rs));
+        }
+        for (auto it = order.rbegin(); it != order.rend(); ++it) emitSignal(*it, "ready");
+        bump();
+        return true;
+    }
+
+    void createRuntimeBody(const Entity& e, const NodeData& d) {
+        Transform wt = transformFromMatrix(scene_.worldMatrix(e));
+        Vec3 s(std::fabs(wt.scale.x), std::fabs(wt.scale.y), std::fabs(wt.scale.z));
+        Collider c;
+        if (d.mesh == "sphere" || d.mesh == "torus" || d.mesh.empty()) {
+            c.type = Collider::Type::Sphere;
+            c.radius = 0.5f * std::max({s.x, s.y, s.z});
+        } else if (d.mesh == "cylinder") {
+            c.type = Collider::Type::Cylinder;
+            c.cylRadius = 0.5f * std::max(s.x, s.z);
+            c.cylHalfHeight = 0.5f * s.y;
+        } else if (d.mesh == "plane" || d.mesh == "quad") {
+            c.type = Collider::Type::Box;
+            c.halfExtents = d.mesh == "plane" ? Vec3(0.5f * s.x, 0.05f, 0.5f * s.z) : Vec3(0.5f * s.x, 0.5f * s.y, 0.05f);
+        } else {
+            c.type = Collider::Type::Box;
+            c.halfExtents = Vec3(0.5f * s.x, 0.5f * s.y, 0.5f * s.z);
+        }
+        bool isStatic = d.body == "static";
+        std::uint32_t id = runWorld_->createBody(c, wt.position, isStatic ? 0.0f : d.mass, isStatic);
+        if (RigidBody* b = runWorld_->body(id)) {
+            b->orientation = wt.rotation;
+            b->restitution = d.restitution;
+            b->friction = d.friction;
+        }
+        runBodies_[d.uid] = id;
+        runBodyOwner_[id] = d.uid;
+    }
+
+    void bindNatives(ScriptInterpreter& in, std::uint64_t self) {
+        auto arg = [](const std::vector<ScriptValue>& a, std::size_t i) { return i < a.size() ? a[i].asNumber() : 0.0f; };
+        in.registerFunction("translate", [this, self, arg](const std::vector<ScriptValue>& a) {
+            Entity e = entityOf(self);
+            if (e.isValid()) {
+                Vec3 d(arg(a, 0), arg(a, 1), arg(a, 2));
+                Transform& t = scene_.getTransform(e);
+                t.position += d;
+                syncBodyFromTransform(self);
+            }
+            return ScriptValue(0.0f);
+        });
+        in.registerFunction("rotate", [this, self, arg](const std::vector<ScriptValue>& a) {
+            Entity e = entityOf(self);
+            if (e.isValid()) {
+                Transform& t = scene_.getTransform(e);
+                t.rotation = (t.rotation * quatFromEulerYXZ(Vec3(arg(a, 0), arg(a, 1), arg(a, 2)))).normalized();
+                syncBodyFromTransform(self);
+            }
+            return ScriptValue(0.0f);
+        });
+        in.registerFunction("set_velocity", [this, self, arg](const std::vector<ScriptValue>& a) {
+            Entity e = entityOf(self);
+            if (e.isValid()) runtimeSetProperty(e, "velocity", Vec3(arg(a, 0), arg(a, 1), arg(a, 2)));
+            return ScriptValue(0.0f);
+        });
+        in.registerFunction("impulse", [this, self, arg](const std::vector<ScriptValue>& a) {
+            auto it = runBodies_.find(self);
+            if (runWorld_ && it != runBodies_.end())
+                if (RigidBody* b = runWorld_->body(it->second))
+                    if (b->isDynamic()) { b->velocity += Vec3(arg(a, 0), arg(a, 1), arg(a, 2)) * b->invMass; b->wake(); }
+            return ScriptValue(0.0f);
+        });
+        auto pos = [this, self](int i) {
+            Entity e = entityOf(self);
+            if (!e.isValid()) return ScriptValue(0.0f);
+            Vec3 p = scene_.getTransform(e).position;
+            return ScriptValue(i == 0 ? p.x : i == 1 ? p.y : p.z);
+        };
+        in.registerFunction("pos_x", [pos](const std::vector<ScriptValue>&) { return pos(0); });
+        in.registerFunction("pos_y", [pos](const std::vector<ScriptValue>&) { return pos(1); });
+        in.registerFunction("pos_z", [pos](const std::vector<ScriptValue>&) { return pos(2); });
+        in.registerFunction("time", [this](const std::vector<ScriptValue>&) { return ScriptValue(runTime_); });
+        in.registerFunction("key", [this](const std::vector<ScriptValue>& a) {
+            if (a.empty()) return ScriptValue(false);
+            int code = 0;
+            if (a[0].isString()) {
+                const std::string& s = a[0].asStringRef();
+                if (s == "left") code = 37; else if (s == "up") code = 38; else if (s == "right") code = 39;
+                else if (s == "down") code = 40; else if (s == "space") code = 32;
+                else if (!s.empty()) code = std::toupper(static_cast<unsigned char>(s[0]));
+            } else {
+                code = int(a[0].asNumber());
+            }
+            return ScriptValue(keys_.count(code) > 0);
+        });
+        in.registerFunction("emit", [this, self](const std::vector<ScriptValue>& a) {
+            if (!a.empty() && a[0].isString()) emitSignal(self, a[0].asStringRef());
+            return ScriptValue(0.0f);
+        });
+    }
+
+    void syncBodyFromTransform(std::uint64_t uid) {
+        auto it = runBodies_.find(uid);
+        if (!runWorld_ || it == runBodies_.end()) return;
+        Entity e = entityOf(uid);
+        if (RigidBody* b = runWorld_->body(it->second)) {
+            Transform wt = transformFromMatrix(scene_.worldMatrix(e));
+            b->position = wt.position;
+            b->orientation = wt.rotation;
+            b->wake();
+        }
+    }
+
+    Entity runtimeCreateNode(const std::string& name) {
+        Entity parent = nullEntity;
+        HierarchyView hv(&scene_);
+        auto tree = hv.buildTree();
+        if (!tree.empty()) parent = tree[0].entity;
+        Entity e = scene_.createEntity();
+        scene_.setName(e, session_.hierarchyEditor().uniqueName(name.empty() ? std::string("node") : name));
+        if (parent.isValid()) scene_.getHierarchy(e).parent = parent;
+        NodeData d;
+        d.uid = nextUid_++;
+        d.type = "MeshInstance3D";
+        d.mesh = "box";
+        d.color = Vec3(0.4f, 0.8f, 0.55f);
+        bindNode(e, d);
+        runCreated_.push_back(d.uid);
+        return e;
+    }
+
+    void runtimeSetProperty(const Entity& e, const std::string& prop, const Vec3& v) {
+        Transform& t = scene_.getTransform(e);
+        std::uint64_t uid = uidOf(e);
+        if (prop == "position") { t.position = v; syncBodyFromTransform(uid); }
+        else if (prop == "scale") t.scale = v;
+        else if (prop == "rotation") { t.rotation = quatFromEulerYXZ(v); syncBodyFromTransform(uid); }
+        else if (prop == "velocity") {
+            auto it = runBodies_.find(uid);
+            RigidBody* b = (runWorld_ && it != runBodies_.end()) ? runWorld_->body(it->second) : nullptr;
+            if (b && b->isDynamic()) { b->velocity = v; b->wake(); }
+            else runVelocity_[uid] = v;
+        }
+    }
+
+    void emitSignal(std::uint64_t from, const std::string& signal) {
+        const NodeData* d = nodeData(from);
+        if (!d) return;
+        for (const auto& c : d->connections) {
+            if (c.signal != signal) continue;
+            for (auto& rs : runScripts_) {
+                if (rs.uid != c.target || rs.failed) continue;
+                if (!rs.interp->hasFunction(c.method)) {
+                    log("warning", "script", scene_.getName(entityOf(c.target)) + ": signal '" + signal + "' targets missing function '" + c.method + "'");
+                    continue;
+                }
+                rs.interp->call(c.method, {});
+                if (!rs.interp->errors().empty()) {
+                    for (const auto& er : rs.interp->errors())
+                        log("error", "script", scene_.getName(entityOf(rs.uid)) + ":" + std::to_string(er.line) + ": " + er.message);
+                    rs.failed = true;
+                }
+            }
+        }
+    }
+
+    void stepGame(float dt) {
+        if (!runWorld_) return;
+        const float fixed = 1.0f / float(std::max(10, settings_.physicsFps));
+        physicsAccum_ += dt;
+        int steps = 0;
+        while (physicsAccum_ >= fixed && steps < 8) {
+            contactsNow_.clear();
+            runWorld_->step(fixed);
+            // Contact pairs between two sleeping bodies are skipped by the
+            // solver; keep them so a resting stack does not "exit".
+            for (const auto& p : contacts_) {
+                const RigidBody* a = runWorld_->body(p.first);
+                const RigidBody* b = runWorld_->body(p.second);
+                if (a && b && a->sleeping && b->sleeping) contactsNow_.insert(p);
+            }
+            for (const auto& p : contactsNow_)
+                if (!contacts_.count(p)) { emitBody(p.first, "body_entered"); emitBody(p.second, "body_entered"); }
+            for (const auto& p : contacts_)
+                if (!contactsNow_.count(p)) { emitBody(p.first, "body_exited"); emitBody(p.second, "body_exited"); }
+            contacts_ = contactsNow_;
+            physicsAccum_ -= fixed;
+            ++steps;
+        }
+        if (steps == 8) physicsAccum_ = 0.0f;
+        // Bodies -> transforms (world -> parent-local).
+        for (const auto& [uid, id] : runBodies_) {
+            Entity e = entityOf(uid);
+            const RigidBody* b = runWorld_->body(id);
+            if (!e.isValid() || !b || !b->isDynamic()) continue;
+            Entity parent = scene_.getHierarchy(e).parent;
+            Mat4 parentWorld = (parent.isValid() && scene_.isAlive(parent)) ? scene_.worldMatrix(parent) : Mat4::identity();
+            Transform& t = scene_.getTransform(e);
+            Transform wt = transformFromMatrix(scene_.worldMatrix(e));
+            Transform nw;
+            nw.position = b->position;
+            nw.rotation = b->orientation;
+            nw.scale = wt.scale;
+            Transform local = transformFromMatrix(parentWorld.inverse() * nw.toMatrix());
+            t.position = local.position;
+            t.rotation = local.rotation;
+        }
+        for (const auto& [uid, v] : runVelocity_) {
+            Entity e = entityOf(uid);
+            if (e.isValid()) scene_.getTransform(e).position += v * dt;
+        }
+        for (auto& rs : runScripts_) {
+            if (rs.failed || !rs.hasUpdate) continue;
+            rs.interp->setDelta(dt);
+            rs.interp->call("update", {ScriptValue(dt)});
+            if (!rs.interp->errors().empty()) {
+                for (const auto& er : rs.interp->errors())
+                    log("error", "script", scene_.getName(entityOf(rs.uid)) + ":" + std::to_string(er.line) + ": " + er.message + " (script stopped)");
+                rs.failed = true;
+            }
+        }
+    }
+
+    void emitBody(std::uint32_t body, const char* signal) {
+        auto it = runBodyOwner_.find(body);
+        if (it != runBodyOwner_.end()) emitSignal(it->second, signal);
+    }
+
+    void stopGame() {
+        if (playState_ == PlayState::Stopped) return;
+        runScripts_.clear();
+        // Remove script-created nodes, restore everything else.
+        for (std::uint64_t uid : runCreated_) {
+            Entity e = entityOf(uid);
+            if (!e.isValid()) continue;
+            nodes_.erase(e);
+            uidToEntity_.erase(uid);
+            scene_.destroyEntity(e);
+        }
+        for (const auto& [uid, b] : playBackup_) {
+            Entity e = entityOf(uid);
+            if (!e.isValid()) continue;
+            scene_.getTransform(e) = b.transform;
+            nodes_[e] = b.data;
+        }
+        if (selectedUid_ && !entityOf(selectedUid_).isValid()) select(0);
+        runCreated_.clear();
+        playBackup_.clear();
+        runBodies_.clear();
+        runBodyOwner_.clear();
+        runVelocity_.clear();
+        contacts_.clear();
+        runWorld_.reset();
+        playState_ = PlayState::Stopped;
+        keys_.clear();
+        log("info", "editor", "stopped after " + std::to_string(runTime_).substr(0, 5) + " s");
+        bump();
+    }
+};
+
+} // namespace web
+} // namespace fm
