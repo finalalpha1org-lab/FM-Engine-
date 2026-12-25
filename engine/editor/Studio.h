@@ -81,6 +81,19 @@ public:
         PanelId id;
         bool visible = true;
         int order = 0;  // position in the layout
+        // Docking (optional; empty dock = not placed by a docking host).
+        // Hosts such as the web editor put panels into named zones
+        // ("left", "right", "bottom", "float"); within a zone, `order`
+        // is the tab order and `active` marks the front tab.
+        std::string dock;
+        bool active = false;
+    };
+
+    // Per-zone geometry for docking hosts: size in CSS/device-independent
+    // pixels (0 = host default) and whether the zone is collapsed.
+    struct DockZone {
+        float size = 0.0f;
+        bool collapsed = false;
     };
 
     PanelLayout() {
@@ -105,7 +118,10 @@ public:
                 return;
             }
         }
-        panels_.push_back({id, true, order});
+        PanelEntry entry;
+        entry.id = id;
+        entry.order = order;
+        panels_.push_back(entry);
         std::sort(panels_.begin(), panels_.end(),
                   [](const PanelEntry& a, const PanelEntry& b) {
                       return a.order < b.order;
@@ -197,17 +213,106 @@ public:
         return true;
     }
 
-    // Serialize layout to JSON-like string.
+    // ---- Docking ---------------------------------------------------------
+
+    // Mutable entry lookup (nullptr if absent).
+    PanelEntry* findPanel(const std::string& name) {
+        for (auto& p : panels_) if (p.id.name == name) return &p;
+        return nullptr;
+    }
+
+    // Panels placed in `dock`, in tab order.
+    std::vector<PanelEntry> panelsInDock(const std::string& dock) const {
+        std::vector<PanelEntry> out;
+        for (const auto& p : panels_) if (p.dock == dock) out.push_back(p);
+        return out;
+    }
+
+    // Moves a panel into `dock` at tab position `index` (clamped) among the
+    // panels already in that dock, makes it visible and the active tab.
+    // Global order is renumbered so docks keep a stable relative order.
+    bool movePanelToDock(const std::string& name, const std::string& dock, int index) {
+        auto it = std::find_if(panels_.begin(), panels_.end(),
+                               [&](const PanelEntry& e) { return e.id.name == name; });
+        if (it == panels_.end() || dock.empty()) return false;
+        PanelEntry entry = *it;
+        const std::string oldDock = entry.dock;
+        panels_.erase(it);
+        entry.dock = dock;
+        entry.visible = true;
+        // Insert before the index-th panel of the target dock, or after
+        // its last panel (or at the end if the dock is empty).
+        std::size_t insertAt = panels_.size();
+        int seen = 0;
+        std::size_t lastInDock = panels_.size();
+        for (std::size_t i = 0; i < panels_.size(); ++i) {
+            if (panels_[i].dock != dock) continue;
+            if (seen == index) { insertAt = i; break; }
+            ++seen;
+            lastInDock = i;
+        }
+        if (insertAt == panels_.size() && lastInDock != panels_.size()) insertAt = lastInDock + 1;
+        panels_.insert(panels_.begin() + static_cast<std::ptrdiff_t>(insertAt), entry);
+        for (std::size_t i = 0; i < panels_.size(); ++i) panels_[i].order = static_cast<int>(i);
+        setActivePanel(name);
+        // The source dock keeps a front tab if it still has panels.
+        if (!oldDock.empty() && oldDock != dock) ensureActive(oldDock);
+        return true;
+    }
+
+    // Makes `name` the front tab of its dock (and visible).
+    bool setActivePanel(const std::string& name) {
+        PanelEntry* e = findPanel(name);
+        if (!e) return false;
+        for (auto& p : panels_) if (p.dock == e->dock && !e->dock.empty()) p.active = false;
+        e->active = true;
+        e->visible = true;
+        return true;
+    }
+
+    // Guarantees that a dock with visible panels has exactly one active one.
+    void ensureActive(const std::string& dock) {
+        PanelEntry* first = nullptr;
+        for (auto& p : panels_) {
+            if (p.dock != dock || !p.visible) continue;
+            if (p.active) return;
+            if (!first) first = &p;
+        }
+        if (first) first->active = true;
+    }
+
+    void setDockSize(const std::string& dock, float size) { docks_[dock].size = size < 0.0f ? 0.0f : size; }
+    void setDockCollapsed(const std::string& dock, bool collapsed) { docks_[dock].collapsed = collapsed; }
+    const std::map<std::string, DockZone>& docks() const { return docks_; }
+    std::map<std::string, DockZone>& docks() { return docks_; }
+
+    // Serialize layout to JSON-like string. Docking fields are written only
+    // when used, so layouts without docking serialize exactly as before.
     std::string serialize() const {
         std::ostringstream oss;
         oss << "{";
+        if (!docks_.empty()) {
+            oss << "\"docks\":{";
+            bool firstDock = true;
+            for (const auto& [name, z] : docks_) {
+                if (!firstDock) oss << ",";
+                firstDock = false;
+                oss << "\"" << name << "\":{\"size\":" << z.size
+                    << ",\"collapsed\":" << (z.collapsed ? "true" : "false") << "}";
+            }
+            oss << "},";
+        }
         oss << "\"panels\":[";
         for (size_t i = 0; i < panels_.size(); ++i) {
             if (i > 0) oss << ",";
             oss << "{\"name\":\"" << panels_[i].id.name
                 << "\",\"display\":\"" << panels_[i].id.displayName
                 << "\",\"visible\":" << (panels_[i].visible ? "true" : "false")
-                << ",\"order\":" << panels_[i].order << "}";
+                << ",\"order\":" << panels_[i].order;
+            if (!panels_[i].dock.empty())
+                oss << ",\"dock\":\"" << panels_[i].dock
+                    << "\",\"active\":" << (panels_[i].active ? "true" : "false");
+            oss << "}";
         }
         oss << "]}";
         return oss.str();
@@ -218,6 +323,7 @@ public:
         // Simple parser — look for panel entries.
         // Save current state to restore on failure.
         auto savedPanels = panels_;
+        auto savedDocks = docks_;
 
         // Reset to defaults first.
         panels_.clear();
@@ -229,10 +335,37 @@ public:
             return false;
         }
 
+        // Optional dock zones: "docks":{"left":{"size":N,"collapsed":B},...}
+        docks_.clear();
+        auto dpos = text.find("\"docks\":{");
+        if (dpos != std::string::npos && dpos < pos) {
+            size_t d = text.find('{', dpos) + 1;
+            while (d < pos) {
+                size_t kS = text.find('"', d);
+                if (kS == std::string::npos || kS >= pos) break;
+                size_t kE = text.find('"', kS + 1);
+                size_t oS = text.find('{', kE);
+                size_t oE = text.find('}', oS);
+                if (kE == std::string::npos || oS == std::string::npos || oE == std::string::npos || oE > pos) break;
+                std::string obj = text.substr(oS, oE - oS + 1);
+                DockZone z;
+                auto sp = obj.find("\"size\":");
+                if (sp != std::string::npos) z.size = static_cast<float>(std::atof(obj.c_str() + sp + 7));
+                auto cp = obj.find("\"collapsed\":");
+                if (cp != std::string::npos) z.collapsed = obj.compare(cp + 12, 4, "true") == 0;
+                docks_[text.substr(kS + 1, kE - kS - 1)] = z;
+                d = oE + 1;
+                // Stop at the end of the docks object.
+                size_t next = text.find_first_not_of(" \t\r\n", d);
+                if (next == std::string::npos || text[next] != ',') break;
+                d = next + 1;
+            }
+        }
+
         size_t start = text.find('[', pos);
-        if (start == std::string::npos) { panels_ = savedPanels; return false; }
+        if (start == std::string::npos) { panels_ = savedPanels; docks_ = savedDocks; return false; }
         size_t end = text.rfind(']');
-        if (end == std::string::npos || end <= start) { panels_ = savedPanels; return false; }
+        if (end == std::string::npos || end <= start) { panels_ = savedPanels; docks_ = savedDocks; return false; }
 
         std::string arrayStr = text.substr(start + 1, end - start - 1);
         int order = 0;
@@ -247,8 +380,15 @@ public:
             size_t nameEnd = arrayStr.find('"', nameStart + 1);
             if (nameEnd == std::string::npos) break;
             std::string name = arrayStr.substr(nameStart + 1, nameEnd - nameStart - 1);
+            // Keys are looked up only inside this panel's object, so a
+            // missing key never picks up the value of the next panel.
+            const size_t objEnd = std::min(arrayStr.find('}', nameEnd), arrayStr.size());
+            auto findKey = [&](const char* key) {
+                size_t p = arrayStr.find(key, nameEnd);
+                return p < objEnd ? p : std::string::npos;
+            };
 
-            size_t dispPos = arrayStr.find("\"display\":", nameEnd);
+            size_t dispPos = findKey("\"display\":");
             std::string display = name;
             if (dispPos != std::string::npos) {
                 size_t dStart = arrayStr.find('"', dispPos + 10);
@@ -258,13 +398,13 @@ public:
                 }
             }
 
-            size_t visPos = arrayStr.find("\"visible\":", nameEnd);
+            size_t visPos = findKey("\"visible\":");
             bool visible = true;
             if (visPos != std::string::npos) {
                 visible = arrayStr.substr(visPos + 10, 4) == "true";
             }
 
-            size_t ordPos = arrayStr.find("\"order\":", nameEnd);
+            size_t ordPos = findKey("\"order\":");
             int panelOrder = order;
             if (ordPos != std::string::npos) {
                 size_t oStart = ordPos + 8;
@@ -278,7 +418,20 @@ public:
                 panelOrder = std::atoi(arrayStr.substr(oStart, oEnd - oStart).c_str());
             }
 
-            panels_.push_back({{name, display}, visible, panelOrder});
+            PanelEntry entry;
+            entry.id = {name, display};
+            entry.visible = visible;
+            entry.order = panelOrder;
+            size_t dockPos = findKey("\"dock\":");
+            if (dockPos != std::string::npos) {
+                size_t dS = arrayStr.find('"', dockPos + 7);
+                size_t dE = dS == std::string::npos ? dS : arrayStr.find('"', dS + 1);
+                if (dS != std::string::npos && dE != std::string::npos && dE < objEnd)
+                    entry.dock = arrayStr.substr(dS + 1, dE - dS - 1);
+            }
+            size_t actPos = findKey("\"active\":");
+            if (actPos != std::string::npos) entry.active = arrayStr.compare(actPos + 9, 4, "true") == 0;
+            panels_.push_back(entry);
             order = panelOrder + 1;
 
             searchPos = nameEnd + 1;
@@ -290,6 +443,7 @@ public:
                   });
         if (panels_.empty()) {
             panels_ = savedPanels;
+            docks_ = savedDocks;
             return false;
         }
         return true;
@@ -297,6 +451,7 @@ public:
 
 private:
     std::vector<PanelEntry> panels_;
+    std::map<std::string, DockZone> docks_;
 };
 
 // ============================================================================

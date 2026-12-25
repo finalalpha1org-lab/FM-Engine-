@@ -1,8 +1,12 @@
 // ============================================================================
 // FM Engine — web editor Wasm end-to-end test (Node >= 20, no browser)
-// Loads web-preview/wasm/fm_editor.wasm through the real browser loader
-// (web-preview/js/wasm.js) and drives the C ABI: project, nodes, scripts,
-// render buffers, picking, .fm save/load + CRC, play/stop, legacy ABI.
+// Loads web-preview/wasm/fm_engine.js (single-file module) through the real
+// browser loader (web-preview/js/abi.js + wasm.js) and drives the C ABI:
+// project, nodes, scripts, render buffers, picking, .fm save/load + CRC,
+// play/stop, legacy ABI, and ABI v2 (versioning, strict loader failures,
+// scene/selection/command exports, RHI command stream executed by the
+// WebGL2 renderer against a recording GL, Null-RHI cross-check, dock
+// layout + SessionSerializer, script / asset / animation / audio groups).
 // Run: web-preview/build-wasm.sh && node tests/web/e2e_wasm.mjs
 // ============================================================================
 import fs from 'fs';
@@ -10,6 +14,7 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 const WEB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../web-preview') + '/';
 globalThis.fetch = async (url) => { const b = fs.readFileSync(WEB + url); return { ok: true, status: 200, arrayBuffer: async () => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) }; };
+await import(WEB + 'js/abi.js');
 await import(WEB + 'js/wasm.js');
 await import(WEB + 'js/renderer.js');
 // On GitHub Actions, failures are also emitted as ::error:: annotations so
@@ -22,7 +27,7 @@ process.on('unhandledRejection', fatalExit);
 let pass = 0, fail = 0; const ok = (c, m) => { if (c) pass++; else { fail++; console.log('FAIL', m); annotate('FAIL ' + m); } };
 const stdout = [];
 const t0 = performance.now();
-const ed = await FMWasm.load('wasm/fm_editor.wasm', { onStdout: (l) => stdout.push(l), onStderr: (l) => stdout.push('E:' + l) });
+const ed = await FMWasm.load(FM_ABI.singleFile, { onStdout: (l) => stdout.push(l), onStderr: (l) => stdout.push('E:' + l) });
 console.log('load ms', (performance.now() - t0).toFixed(0), ed.version());
 ed.projectNew('E2E');
 let s = ed.snapshot();
@@ -77,6 +82,180 @@ ok(Math.abs(ed.snapshot().inspector.position[1] - 3) < 1e-5, 'restored after sto
 const log = ed.drainLog(); ok(Array.isArray(log) && log.length > 0, 'log lines ' + log.length);
 // legacy ABI still works
 const x = ed.x; ok(x.fm_engine_get_entity_count() === 5, 'legacy entity count');
+// ============================ ABI v2 ======================================
+ok(ed.abiVersion() === FM_ABI.version && ed.abiManifest().abi === FM_ABI.version, 'abi version ' + ed.abiVersion());
+console.log('manifest', JSON.stringify(ed.abiManifest()));
+const enc = new TextEncoder();
+const withStr = (str, fn) => ed._withStr(str, fn);
+const withBytes = (b, fn) => ed._withBytes(b, fn);
+const outJson = (n) => JSON.parse(ed._outStr(n));
+const f32 = (vals) => { const p = x.fm_alloc(vals.length * 4); new Float32Array(x.memory.buffer, p, vals.length).set(vals); return p; };
+const readF = (p, n) => Array.from(new Float32Array(x.memory.buffer, p, n));
+// --- entity count / transforms: legacy index API == id API == snapshot == draw records
+s = ed.snapshot();
+const count = x.fm_engine_get_entity_count();
+ok(count === s.nodes.length, 'entity count ' + count + ' == snapshot nodes ' + s.nodes.length);
+const mp = x.fm_alloc(64), mp2 = x.fm_alloc(64);
+const worldT = [];
+for (let i = 0; i < count; i++) {
+  const id = x.fm_engine_get_entity_id(i);
+  ok(id === s.nodes[i].id, 'entity id at ' + i);
+  x.fm_engine_get_entity_matrix(i, mp);
+  ok(x.fm_engine_get_entity_world_matrix(id, mp2) === 1, 'world matrix by id');
+  const a = readF(mp, 16), b = readF(mp2, 16);
+  ok(a.every((v, k) => v === b[k]), 'index/id matrices equal for ' + s.nodes[i].name);
+  worldT.push(a.slice(12, 15));
+}
+f = ed.render(1280, 720);
+for (let i = 0; i < f.drawCount; i++) {
+  const t = Array.from(f.draws.subarray(i * 24 + 12, i * 24 + 15));
+  ok(worldT.some((w) => w.every((v, k) => Math.abs(v - t[k]) < 1e-5)), 'draw ' + i + ' transform matches an entity world matrix');
+}
+// --- RHI command stream (C++ RHI recording) vs Null backend vs WebGL2 executor
+ed.command('mode.3d'); ed.command('tool.move'); x.fm_select_entity(ball.id);
+f = ed.render(1280, 720);
+ok(f.lineCount > 0 && f.overlayCount > 0, 'editor frame has grid lines + gizmo overlay');
+const rs = ed.rhiStats(), nc = ed.rhiNullCheck();
+ok(rs.ok && rs.indexedDraws === f.drawCount, 'rhi stream indexed draws ' + rs.indexedDraws + ' == drawCount ' + f.drawCount);
+ok(rs.draws === (f.lineCount > 0 ? 1 : 0) + (f.overlayCount > 0 ? 1 : 0), 'rhi line/overlay draws ' + rs.draws);
+ok(rs.unsupported === 0, 'no unsupported RHI calls');
+ok(nc.ok && nc.indexedDraws === rs.indexedDraws && nc.draws === rs.draws && nc.indices === rs.indices, 'null backend agrees ' + JSON.stringify(nc));
+const glCalls = {};
+function fakeCtx() {
+  const cache = {};
+  return new Proxy({}, { get(_, k) {
+    if (k in cache) return cache[k];
+    if (k === 'getShaderParameter') return cache[k] = () => true;
+    if (k === 'getProgramParameter') return cache[k] = (p, q) => (q === cache.ACTIVE_UNIFORMS ? 0 : true);
+    return cache[k] = function () { glCalls[k] = (glCalls[k] || 0) + 1; return {}; };
+  } });
+}
+const canvas = { clientWidth: 1280, clientHeight: 720, width: 0, height: 0, getContext: () => (canvas._c = canvas._c || fakeCtx()) };
+globalThis.devicePixelRatio = 1;
+const rr = new FMRenderer.Renderer(canvas);
+rr.uploadMeshes(ed.meshes());
+f = ed.render(1280, 720);
+rr.draw(f);
+ok(glCalls.drawElements === f.drawCount && rr.stats.draws === f.drawCount, 'webgl2 executor drawElements ' + glCalls.drawElements + ' == ' + f.drawCount);
+ok((glCalls.drawArrays || 0) === rs.draws, 'webgl2 executor drawArrays ' + glCalls.drawArrays);
+const badStream = { ...f, stream: new Uint32Array([1, 77, 2]), streamF: new Float32Array(3) };
+let threw = ''; try { rr.draw(badStream); } catch (e) { threw = e.message; }
+ok(/unknown op 77/.test(threw), 'executor rejects unknown op: ' + threw);
+console.log('rhi', JSON.stringify(rs), 'stream words', f.stream.length);
+// --- picking (pure query) + selection from C++
+ed.command('node.select', { id: ball.id }); ed.command('view.focus'); x.fm_select_entity(0);
+f = ed.render(1280, 720);
+ok(x.fm_engine_pick(640, 360) === ball.id && x.fm_engine_get_selection() === 0, 'pick returns ball without selecting');
+ok(x.fm_engine_pick(2, 2) === 0, 'pick empty corner');
+ok(x.fm_select_entity(ball.id) === 1 && ed.snapshot().selection === ball.id, 'fm_select_entity');
+ok(x.fm_select_entity(987654) === 0 && /no node/.test(outJson(x.fm_out_len()).error), 'select unknown id fails with error');
+// --- transforms + hierarchy edits + undo/redo through exports
+const pp = f32([1, 2, 3]), rp = f32([0, 90, 0]);
+ok(x.fm_set_transform(ball.id, pp, rp, 0) === 1, 'fm_set_transform');
+s = ed.snapshot(); ok(s.inspector.position.join() === '1,2,3' && Math.abs(s.inspector.rotation[1] - 90) < 1e-3, 'transform applied ' + s.inspector.position + ' / ' + s.inspector.rotation);
+ok(x.fm_engine_undo() === 1 && ed.snapshot().inspector.position[1] === 3, 'undo transform');
+ok(x.fm_engine_redo() === 1 && ed.snapshot().inspector.position[1] === 2, 'redo transform');
+const boxId = withStr('MeshInstance3D', (tp, tl) => withStr('Crate', (np, nl) => x.fm_engine_create_entity(tp, tl, np, nl, root.id)));
+ok(boxId > 0 && ed.snapshot().nodes.some((n) => n.id === boxId && n.name === 'Crate'), 'create entity ' + boxId);
+ok(withStr('Crate2', (np, nl) => x.fm_engine_rename_entity(boxId, np, nl)) === 1 && ed.snapshot().nodes.find((n) => n.id === boxId).name === 'Crate2', 'rename');
+ok(withStr('bad/name', (np, nl) => x.fm_engine_rename_entity(boxId, np, nl)) === 0, 'rename rejects invalid name');
+ok(x.fm_engine_reparent_entity(boxId, ball.id, 1) === 1 && ed.snapshot().nodes.find((n) => n.id === boxId).depth === 2, 'reparent under Ball');
+ok(x.fm_engine_get_entity_count() === 6, 'count after create');
+ok(x.fm_engine_delete_entity(boxId) === 1 && x.fm_engine_get_entity_count() === 5, 'delete');
+ok(x.fm_engine_undo() === 1 && x.fm_engine_get_entity_count() === 6, 'undo delete');
+ok(x.fm_engine_delete_entity(boxId) === 1, 'delete again');
+const ex = withStr('node.rename', (ip, il) => withStr(JSON.stringify({ id: ball.id, name: 'Ball' }), (ap, al) => outJson(x.fm_execute_command(ip, il, ap, al))));
+ok(ex.ok, 'fm_execute_command');
+const gs = outJson(x.fm_get_scene_snapshot()); ok(gs.nodes.length === 5 && gs.selection === ed.snapshot().selection, 'fm_get_scene_snapshot ' + gs.nodes.length);
+// --- dock layout (PanelLayout) + SessionSerializer + persistence string
+s = ed.snapshot();
+const dockOf = (n) => s.layout.find((p) => p.name === n);
+ok(dockOf('hierarchy').dock === 'left' && dockOf('inspector').dock === 'right' && dockOf('output').dock === 'bottom', 'default docks');
+ok(['left', 'right', 'bottom'].every((z) => s.layout.filter((p) => p.dock === z && p.active).length === 1), 'one active tab per zone');
+ok(ed.command('panel.move', { name: 'assets', dock: 'right', before: 'inspector' }).ok, 'move assets right');
+s = ed.snapshot();
+const right = s.layout.filter((p) => p.dock === 'right').map((p) => p.name);
+ok(right[0] === 'assets' && dockOf('assets').active && !dockOf('inspector').active, 'assets first + active in right: ' + right);
+ok(s.layout.filter((p) => p.dock === 'left' && p.active).length === 1, 'left still has an active tab');
+ok(ed.command('panel.dock', { dock: 'left', size: 333 }).ok && ed.snapshot().docks.left.size === 333, 'dock size');
+ok(ed.command('panel.dock', { dock: 'bottom', collapsed: true }).ok && ed.snapshot().docks.bottom.collapsed === true, 'collapse bottom');
+ok(!ed.command('panel.move', { name: 'assets', dock: 'nowhere' }).ok, 'bad dock rejected');
+ok(!ed.command('panel.dock', { dock: 'left', size: -5 }).ok, 'bad size rejected');
+const savedLayout = ed.layoutGet();
+ok(/"docks":\{/.test(savedLayout) && /"dock":"right"/.test(savedLayout), 'layout string has docks');
+ok(ed.sessionJson().layout.panels.some((p) => p.name === 'assets' && p.dock === 'right'), 'SessionSerializer carries layout');
+ed.layoutReset();
+s = ed.snapshot(); ok(dockOf('assets').dock === 'left' && s.docks.left.size === 260 && !s.docks.bottom.collapsed, 'reset layout');
+ok(ed.layoutSet(savedLayout), 'layoutSet');
+s = ed.snapshot(); ok(dockOf('assets').dock === 'right' && s.docks.left.size === 333 && s.docks.bottom.collapsed, 'layout restored from string');
+ok(!ed.layoutSet('not a layout'), 'layoutSet rejects garbage');
+ok(ed.snapshot().layout.length === s.layout.length, 'garbage keeps layout');
+const projL = ed.projectExport(); ed.layoutReset(); ok(ed.projectImport(projL).ok && ed.snapshot().layout.find((p) => p.name === 'assets').dock === 'right', 'layout saved in project');
+ed.layoutReset();
+// --- scripting
+const sc1 = outJson(withStr('func answer()\n  return 6 * 7\nend\n', (p1, l1) => withStr('answer', (p2, l2) => x.fm_engine_script_run(p1, l1, p2, l2))));
+ok(sc1.ok && parseFloat(sc1.result) === 42, 'script run ' + JSON.stringify(sc1));
+const sc2 = outJson(withStr('func f(\n', (p1, l1) => x.fm_engine_script_check(p1, l1)));
+ok(sc2.ok && sc2.errors.length >= 1, 'script check errors');
+const cls = outJson(x.fm_engine_script_classes()); ok(cls.classdb.some((c) => c.name === 'Object') && Array.isArray(cls.scriptServer), 'ClassDB classes ' + cls.classdb.length);
+// --- assets
+ok(withStr('res://data/hello.txt', (pp2, pl) => withBytes(enc.encode('hi'), (dp, dl) => x.fm_engine_load_file(pp2, pl, dp, dl))) === 1, 'load_file');
+ok(ed.snapshot().files.some((fl2) => fl2.path === 'res://data/hello.txt' && fl2.size === 2), 'file in FileSystem dock');
+const geo = new Uint8Array(44);
+new Float32Array(geo.buffer, 0, 9).set([0, 0, 0, 1, 0, 0, 0, 1, 0]);
+new Uint16Array(geo.buffer, 36, 3).set([0, 1, 2]);
+const gltf = { asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0, name: 'TriNode' }],
+  meshes: [{ name: 'Tri', primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+  buffers: [{ byteLength: 44, uri: 'data:application/octet-stream;base64,' + Buffer.from(geo).toString('base64') }],
+  bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 36 }, { buffer: 0, byteOffset: 36, byteLength: 6 }],
+  accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3', min: [0, 0, 0], max: [1, 1, 0] },
+    { bufferView: 1, componentType: 5123, count: 3, type: 'SCALAR' }] };
+const gl1 = outJson(withBytes(enc.encode(JSON.stringify(gltf)), (dp, dl) => x.fm_engine_load_gltf(dp, dl)));
+ok(gl1.ok && gl1.meshes.length === 1 && gl1.meshes[0].vertices === 3 && gl1.meshes[0].indices === 3 && gl1.nodes === 1, 'gltf ' + JSON.stringify(gl1));
+ok(!outJson(withBytes(enc.encode('nope'), (dp, dl) => x.fm_engine_load_gltf(dp, dl))).ok, 'gltf garbage rejected');
+const bmp = new Uint8Array(70), dv = new DataView(bmp.buffer);
+bmp[0] = 66; bmp[1] = 77; dv.setUint32(2, 70, true); dv.setUint32(10, 54, true); dv.setUint32(14, 40, true);
+dv.setInt32(18, 2, true); dv.setInt32(22, 2, true); dv.setUint16(26, 1, true); dv.setUint16(28, 24, true); dv.setUint32(34, 16, true);
+const img = outJson(withBytes(bmp, (dp, dl) => x.fm_engine_load_image(dp, dl)));
+ok(img.ok && img.width === 2 && img.height === 2, 'bmp ' + JSON.stringify(img));
+// --- animation
+const clip = withStr('Bounce', (np, nl) => x.fm_engine_anim_clip_create(np, nl));
+ok(clip === 1 && x.fm_engine_anim_add_key(clip, 0, 0, 0, 0, 0) === 1 && x.fm_engine_anim_add_key(clip, 0, 2, 0, 4, 0) === 1, 'anim keys');
+const ap = x.fm_alloc(12);
+ok(x.fm_engine_anim_sample(clip, 0, 1, ap) === 1 && Math.abs(readF(ap, 3)[1] - 2) < 1e-5, 'anim sample midpoint ' + readF(ap, 3));
+const ci2 = outJson(x.fm_engine_anim_clip_info(clip)); ok(ci2.ok && ci2.duration === 2 && ci2.keys === 2, 'clip info ' + JSON.stringify(ci2));
+ok(x.fm_engine_anim_add_key(99, 0, 0, 0, 0, 0) === 0, 'anim bad clip');
+// --- audio (FM_WEBAUDIO build)
+ok(x.fm_engine_audio_available() === 1, 'webaudio group compiled in');
+const bus = withStr('Music', (np, nl) => x.fm_engine_audio_bus_create(np, nl, 0));
+ok(bus > 0 && x.fm_engine_audio_bus_set_volume(bus, 0.5) === 1, 'audio bus');
+ok(Math.abs(x.fm_engine_audio_bus_gain(bus) - 0.5) < 1e-6, 'bus gain ' + x.fm_engine_audio_bus_gain(bus));
+ok(x.fm_engine_audio_bus_set_mute(bus, 1) === 1 && x.fm_engine_audio_bus_gain(bus) === 0, 'muted gain 0');
+ok(outJson(x.fm_engine_audio_buses()).some((b) => b.name === 'Music' && b.muted), 'bus list');
+x.fm_free(mp); x.fm_free(mp2); x.fm_free(pp); x.fm_free(rp); x.fm_free(ap);
+// --- strict loader: every failure is an exact error, nothing renders
+const realFetch = globalThis.fetch;
+const single = fs.readFileSync(WEB + FM_ABI.singleFile, 'utf8');
+const serve = (map) => { globalThis.fetch = async (url) => (url in map
+  ? { ok: true, status: 200, text: async () => map[url], arrayBuffer: async () => (typeof map[url] === 'string' ? new TextEncoder().encode(map[url]).buffer : map[url]) }
+  : { ok: false, status: 404 }); };
+const loadErr = async (url) => { try { await FMWasm.load(url); return 'loaded'; } catch (e) { return e.message; } };
+serve({});
+ok(/HTTP 404/.test(await loadErr('wasm/fm_engine.js')), 'missing module -> HTTP 404 error');
+serve({ 'wasm/empty.wasm': new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0]).buffer });
+const emptyErr = await loadErr('wasm/empty.wasm');
+ok(/missing \d+ export\(s\).*fm_engine_abi_version/.test(emptyErr), 'missing exports listed: ' + emptyErr.slice(0, 120));
+serve({ 'wasm/bad.wasm': new Uint8Array([0, 97, 115, 109, 9, 9]).buffer });
+ok(/not a valid WebAssembly module/.test(await loadErr('wasm/bad.wasm')), 'compile error reported');
+const mid = single.indexOf('"wasm":"') + 5000;
+const flipped = single.slice(0, mid) + (single[mid] === 'A' ? 'B' : 'A') + single.slice(mid + 1);
+serve({ 'wasm/fm_engine.js': flipped });
+ok(/sha256 mismatch/.test(await loadErr('wasm/fm_engine.js')), 'corrupt single file -> sha256 mismatch');
+serve({ 'wasm/fm_engine.js': single.replace('"abi":' + FM_ABI.version, '"abi":1') });
+ok(/built for ABI 1/.test(await loadErr('wasm/fm_engine.js')), 'ABI mismatch reported');
+serve({ 'wasm/fm_engine.js': 'console.log(1)' });
+ok(/payload not found/.test(await loadErr('wasm/fm_engine.js')), 'not a single file');
+globalThis.fetch = realFetch;
 // strict errors
 ok(!ed.command('node.create', { type: 'Nope' }).ok, 'strict type');
 ok(!ed.command('bogus.cmd').ok, 'strict cmd');

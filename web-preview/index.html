@@ -35,6 +35,8 @@
   #boot { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; }
   #boot .logo { font-size: 30px; font-weight: 700; letter-spacing: 1px; color: var(--accent2); }
   #boot .status { color: var(--dim); }
+  #boot .bootcon { width: min(900px, 92vw); display: flex; flex-direction: column; background: var(--bg2); border: 1px solid var(--line); border-radius: 4px; }
+  #boot .bootcon .pane { max-height: 46vh; overflow: auto; padding: 4px 8px; font-family: var(--mono); font-size: 12px; white-space: pre-wrap; }
   #boot .fatal { max-width: 760px; white-space: pre-wrap; background: #2a1d21; border: 1px solid #6b2b33; color: #ffb3b3;
     padding: 14px 18px; border-radius: 6px; font-family: var(--mono); font-size: 12px; }
 
@@ -75,12 +77,34 @@
   .runbar { display: flex; gap: 2px; }
   .runbar button { border: 0; background: transparent; font-size: 14px; padding: 2px 8px; }
   .runbar button.on { color: var(--ok); }
-  #workspace { flex: 1; display: flex; min-height: 0; }
-  .dock { width: 260px; display: flex; flex-direction: column; background: var(--bg2); min-width: 0; flex-shrink: 0; }
-  .dock.left { border-right: 1px solid var(--line); }
-  .dock.right { width: 310px; border-left: 1px solid var(--line); }
-  .dockpart { display: flex; flex-direction: column; min-height: 0; }
-  .dockpart.fill { flex: 1; }
+  #workspace { flex: 1; display: flex; min-height: 0; position: relative; }
+  /* Dock zones (layout state lives in C++ PanelLayout; see main.js renderLayout) */
+  .zone { display: flex; flex-direction: column; background: var(--bg2); min-width: 0; min-height: 0; flex-shrink: 0; }
+  .zone.side { width: 260px; }
+  .zone.bottom { height: 190px; }
+  .zone .ztabs { display: flex; align-items: stretch; background: var(--bg); border-bottom: 1px solid var(--line); flex-shrink: 0; min-height: 26px; overflow: hidden; }
+  .zone .ztabs .tab { padding: 5px 8px 5px 12px; cursor: pointer; color: var(--dim); border-right: 1px solid var(--line); white-space: nowrap; display: flex; gap: 6px; align-items: center; }
+  .zone .ztabs .tab.on { background: var(--bg2); color: var(--text); box-shadow: inset 0 2px 0 var(--accent); }
+  .zone .ztabs .tab .x { opacity: .45; font-size: 11px; } .zone .ztabs .tab .x:hover { opacity: 1; color: var(--err); }
+  .zone .ztabs .zbtn { border: 0; background: transparent; padding: 0 6px; color: var(--dim); cursor: pointer; }
+  .zone .ztabs .zbtn:hover { color: var(--text); }
+  .zone .ztabs .zgrow { flex: 1; }
+  .zone .zbody { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+  .zone.droptarget, #vpwrap.droptarget { box-shadow: inset 0 0 0 2px var(--accent2); }
+  .zone .ztabs .tab.dropbefore { box-shadow: inset 2px 0 0 var(--accent2); }
+  .zone.side.collapsed { width: 26px !important; }
+  .zone.side.collapsed .zbody, .zone.side.collapsed .ztabs .tab, .zone.side.collapsed .ztabs .zpop { display: none; }
+  .zone.side.collapsed .ztabs { flex-direction: column; border-bottom: 0; }
+  .zone.bottom.collapsed { height: auto !important; }
+  .zone.bottom.collapsed .zbody { display: none; }
+  .zone.float { position: absolute; right: 24px; top: 40px; width: 320px; height: 380px; z-index: 40; border: 1px solid #3b4352; border-radius: 5px; box-shadow: 0 8px 28px #0009; overflow: hidden; }
+  .zone.float .ztabs { cursor: move; }
+  .splitter { flex-shrink: 0; background: var(--line); }
+  .splitter.v { width: 4px; cursor: col-resize; }
+  .splitter.h { height: 4px; cursor: row-resize; }
+  .splitter:hover, .splitter.drag { background: var(--accent); }
+  .panel { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+  .panel .pane { flex: 1; overflow: auto; min-height: 0; padding: 4px 8px; font-family: var(--mono); font-size: 12px; white-space: pre-wrap; }
   .tabs { display: flex; background: var(--bg); border-bottom: 1px solid var(--line); flex-shrink: 0; }
   .tabs .tab { padding: 5px 12px; cursor: pointer; color: var(--dim); border-right: 1px solid var(--line); }
   .tabs .tab.on { background: var(--bg2); color: var(--text); box-shadow: inset 0 2px 0 var(--accent); }
@@ -110,8 +134,6 @@
   #code { flex: 1; resize: none; border: 0; border-radius: 0; background: transparent; padding: 6px 8px; line-height: 19px;
     font-family: var(--mono); font-size: 13px; white-space: pre; tab-size: 4; }
   #scripterrs { max-height: 90px; overflow: auto; font-family: var(--mono); font-size: 12px; padding: 3px 8px; background: var(--bg2); border-top: 1px solid var(--line); }
-  #bottom { height: 190px; display: flex; flex-direction: column; background: var(--bg2); border-top: 1px solid var(--line); flex-shrink: 0; }
-  #bottom .pane { flex: 1; overflow: auto; min-height: 0; padding: 4px 8px; font-family: var(--mono); font-size: 12px; white-space: pre-wrap; }
   .log .l { padding: 1px 0; border-bottom: 1px solid #ffffff08; }
   .log .src { color: var(--dim); }
   .log .l.error { color: var(--err); } .log .l.warning { color: var(--warn); }
@@ -185,7 +207,13 @@
 <div id="boot">
   <div class="logo">FM ENGINE</div>
   <div class="status" id="boot-status">Loading the C++ editor (WebAssembly)…</div>
-  <div class="fatal" id="boot-error" hidden></div>
+  <!-- Console/Output drawer for the loader: every step and the exact error.
+       Nothing else is rendered when loading fails (no fallback scene). -->
+  <div class="bootcon">
+    <div class="tabs"><div class="tab on">Output</div></div>
+    <div class="pane log" id="boot-log"></div>
+    <div class="fatal" id="boot-error" hidden></div>
+  </div>
 </div>
 
 <!-- ================= Project Manager ================= -->
@@ -228,32 +256,8 @@
   </div>
 
   <div id="workspace">
-    <div class="dock left">
-      <div class="dockpart fill" data-panel="hierarchy">
-        <div class="tabs"><div class="tab on">Scene</div></div>
-        <div class="toolrow">
-          <button class="icon" id="tree-add" title="Add Child Node (Ctrl+A)">＋</button>
-          <input id="tree-filter" class="grow" placeholder="Filter: by name">
-          <button class="icon" id="tree-dup" title="Duplicate (Ctrl+D)">⧉</button>
-          <button class="icon" id="tree-del" title="Delete (Del)">✕</button>
-        </div>
-        <div class="scroll tree" id="tree"></div>
-      </div>
-      <div class="dockpart fill" data-panel="assets" style="border-top:1px solid var(--line)">
-        <div class="tabs"><div class="tab on">FileSystem</div></div>
-        <div class="toolrow">
-          <button class="icon" id="fs-mkdir" title="New Folder">📁</button>
-          <button class="icon" id="fs-newscript" title="New Script File">✎</button>
-          <button class="icon" id="fs-import" title="Import files">⇪</button>
-          <input type="file" id="fs-import-file" multiple hidden>
-          <div class="grow"></div>
-          <button class="icon" id="fs-rename" title="Rename">✏</button>
-          <button class="icon" id="fs-delete" title="Delete">✕</button>
-        </div>
-        <div class="scroll tree" id="fs"></div>
-      </div>
-    </div>
-
+    <div class="zone side" data-zone="left"><div class="ztabs"></div><div class="zbody"></div></div>
+    <div class="splitter v" data-zone="left" title="Drag to resize · double-click to collapse"></div>
     <div id="center">
       <div id="scenetabs"><div class="stab"><span id="scene-title">[empty]</span></div></div>
       <div id="vptools">
@@ -296,30 +300,47 @@
           <div id="scripterrs"></div>
         </div>
       </div>
-      <div id="bottom">
-        <div class="tabs" id="btabs">
-          <div class="tab on" data-pane="output">Output</div>
-          <div class="tab" data-pane="debugger">Debugger</div>
-          <div class="tab" data-pane="profiler">Profiler</div>
-          <div class="grow"></div>
-          <button class="icon" id="log-clear" title="Clear output" style="border:0;background:transparent">⌫</button>
+      <div class="splitter h" data-zone="bottom" title="Drag to resize · double-click to collapse"></div>
+      <div class="zone bottom" data-zone="bottom"><div class="ztabs"></div><div class="zbody"></div></div>
+    </div>
+    <div class="splitter v" data-zone="right" title="Drag to resize · double-click to collapse"></div>
+    <div class="zone side" data-zone="right"><div class="ztabs"></div><div class="zbody"></div></div>
+    <div class="zone float" data-zone="float" hidden><div class="ztabs"></div><div class="zbody"></div></div>
+  </div>
+  <!-- Panel contents. Their dock zone, tab order, active tab, visibility and
+       zone sizes come from C++ PanelLayout (snapshot.layout / .docks); main.js
+       moves each section into its zone. Sections not shown wait here. -->
+  <div id="panel-store" hidden>
+    <section class="panel" data-panel="hierarchy">
+        <div class="toolrow">
+          <button class="icon" id="tree-add" title="Add Child Node (Ctrl+A)">＋</button>
+          <input id="tree-filter" class="grow" placeholder="Filter: by name">
+          <button class="icon" id="tree-dup" title="Duplicate (Ctrl+D)">⧉</button>
+          <button class="icon" id="tree-del" title="Delete (Del)">✕</button>
         </div>
-        <div class="pane log" id="pane-output"></div>
-        <div class="pane" id="pane-debugger" hidden></div>
-        <div class="pane" id="pane-profiler" hidden></div>
-      </div>
-    </div>
-
-    <div class="dock right" data-panel="inspector">
-      <div class="tabs" id="rtabs">
-        <div class="tab on" data-rpane="inspector">Inspector</div>
-        <div class="tab" data-rpane="node">Node</div>
-        <div class="tab" data-rpane="history">History</div>
-      </div>
-      <div class="scroll" id="rpane-inspector"></div>
-      <div class="scroll" id="rpane-node" hidden></div>
-      <div class="scroll hist" id="rpane-history" hidden></div>
-    </div>
+        <div class="scroll tree" id="tree"></div>
+    </section>
+    <section class="panel" data-panel="assets">
+        <div class="toolrow">
+          <button class="icon" id="fs-mkdir" title="New Folder">📁</button>
+          <button class="icon" id="fs-newscript" title="New Script File">✎</button>
+          <button class="icon" id="fs-import" title="Import files">⇪</button>
+          <input type="file" id="fs-import-file" multiple hidden>
+          <div class="grow"></div>
+          <button class="icon" id="fs-rename" title="Rename">✏</button>
+          <button class="icon" id="fs-delete" title="Delete">✕</button>
+        </div>
+        <div class="scroll tree" id="fs"></div>
+    </section>
+    <section class="panel" data-panel="inspector"><div class="scroll" id="rpane-inspector"></div></section>
+    <section class="panel" data-panel="node"><div class="scroll" id="rpane-node"></div></section>
+    <section class="panel" data-panel="history"><div class="scroll hist" id="rpane-history"></div></section>
+    <section class="panel" data-panel="output">
+      <div class="toolrow"><span class="dim grow">C++ log (WebEditorHost::drainLog)</span><button class="icon" id="log-clear" title="Clear output">⌫</button></div>
+      <div class="pane log" id="pane-output"></div>
+    </section>
+    <section class="panel" data-panel="debugger"><div class="pane" id="pane-debugger"></div></section>
+    <section class="panel" data-panel="profiler"><div class="pane" id="pane-profiler"></div></section>
   </div>
   <div id="statusbar"><span id="st-engine"></span><span id="st-scene"></span><span id="st-stats"></span><div class="grow"></div><span id="st-play"></span></div>
 </div>
@@ -365,6 +386,7 @@
 
 <div id="toast" hidden></div>
 
+<script src="js/abi.js"></script>
 <script src="js/wasm.js"></script>
 <script src="js/renderer.js"></script>
 <script src="js/main.js"></script>

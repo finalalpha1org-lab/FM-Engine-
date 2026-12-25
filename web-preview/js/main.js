@@ -7,8 +7,13 @@
 // Rules this file follows:
 //   * All editor state lives in C++. Panels are re-rendered from
 //     FMEditor.snapshot() whenever the C++ state version changes; user
-//     actions become FMEditor.command(id, args) calls. The only JS-side
-//     state is presentation (open tab, tree fold state, dialog contents).
+//     actions become FMEditor.command(id, args) calls. The dock layout
+//     (zone, tab order, active tab, visibility, zone size / collapse) is
+//     C++ PanelLayout state too; localStorage only persists its serialized
+//     form. The only JS-side state is presentation (tree fold state, the
+//     floating window position, dialog contents).
+//   * The viewport is drawn by replaying the RHI command stream C++ records
+//     (renderer.js is the WebGL2 executor).
 //   * Projects are persisted as the .fm container C++ produces
 //     (projectExport) in IndexedDB; JS never parses or edits them.
 //   * No fallback: if the module fails to load or traps, the error is shown
@@ -17,7 +22,11 @@
 (function () {
   'use strict';
 
-  const WASM_URL = 'wasm/fm_editor.wasm';
+  const WASM_URL = FM_ABI.singleFile;   // wasm/fm_engine.js (single file)
+  const LAYOUT_KEY = 'fm.editor.layout.v1';
+  const ZONES = ['left', 'right', 'bottom', 'float'];
+  const DEFAULT_SIZE = { left: 260, right: 310, bottom: 190, float: 320 };
+  const MIN_SIZE = 120;
   const $ = (id) => document.getElementById(id);
   function h(tag, attrs, ...kids) {
     const e = document.createElement(tag);
@@ -42,16 +51,25 @@
   let running = false;     // editor frame loop active
   let dead = false;        // module trapped -> stop everything
   const ui = {
-    rpane: 'inspector', bpane: 'output', collapsed: new Set(), treeFilter: '',
+    collapsed: new Set(), treeFilter: '',
     script: null,          // {kind:'node', id} | {kind:'file', path}
     scriptDirty: false, palette: [], logCount: 0, runFromPM: false,
   };
 
   // ---------------------------------------------------------------- errors
+  // Loader console (boot screen Output drawer): every load step and the
+  // exact error text. On failure nothing else is rendered.
+  function bootLog(level, text) {
+    const l = $('boot-log');
+    if (!l) return;
+    l.append(h('div', { class: 'l ' + level }, h('span', { class: 'src', text: '[loader] ' }), text));
+    l.scrollTop = l.scrollHeight;
+  }
   function fatal(err) {
     dead = true;
     running = false;
     const msg = (err && err.stack) ? String(err.stack) : String(err);
+    bootLog('error', (err && err.message) ? err.message : msg);
     $('pm').hidden = true;
     $('editor').hidden = true;
     $('boot').hidden = false;
@@ -196,6 +214,7 @@
     ui.scriptDirty = false;
     ui.collapsed.clear();
     ui.runFromPM = !!run;
+    applySavedLayout();   // the user's dock layout wins over the project's
     $('pane-output').replaceChildren();
     ui.logCount = 0;
     showEditor();
@@ -316,9 +335,16 @@
     ['Editor', [
       ['Command Palette…', 'Ctrl+Shift+P', () => openPalette()],
       null,
-      ['Toggle Scene Dock', '', () => cmd('panel.toggle', { name: 'hierarchy' })],
-      ['Toggle FileSystem Dock', '', () => cmd('panel.toggle', { name: 'assets' })],
-      ['Toggle Inspector Dock', '', () => cmd('panel.toggle', { name: 'inspector' })],
+      ['Panels ▸ Scene', '', () => layoutCmd('panel.toggle', { name: 'hierarchy' })],
+      ['Panels ▸ FileSystem', '', () => layoutCmd('panel.toggle', { name: 'assets' })],
+      ['Panels ▸ Inspector', '', () => layoutCmd('panel.toggle', { name: 'inspector' })],
+      ['Panels ▸ Node', '', () => layoutCmd('panel.toggle', { name: 'node' })],
+      ['Panels ▸ History', '', () => layoutCmd('panel.toggle', { name: 'history' })],
+      ['Panels ▸ Output', '', () => layoutCmd('panel.toggle', { name: 'output' })],
+      ['Panels ▸ Debugger', '', () => layoutCmd('panel.toggle', { name: 'debugger' })],
+      ['Panels ▸ Profiler', '', () => layoutCmd('panel.toggle', { name: 'profiler' })],
+      null,
+      ['Reset Layout', '', () => layoutCmd('panel.reset')],
     ]],
     ['Help', [
       ['FM Script quick reference', '', () => showHelp()],
@@ -529,16 +555,12 @@
   });
 
   // ---------------------------------------------------------------- right dock
-  function setRPane(p) {
-    ui.rpane = p;
-    for (const t of document.querySelectorAll('#rtabs .tab')) t.classList.toggle('on', t.dataset.rpane === p);
-    for (const k of ['inspector', 'node', 'history']) $('rpane-' + k).hidden = k !== p;
-    renderRight();
-  }
+  // Tabs are C++ layout state: activating one is a command.
+  function setRPane(p) { layoutCmd('panel.activate', { name: p }); }
   function renderRight() {
-    if (ui.rpane === 'inspector') renderInspector();
-    else if (ui.rpane === 'node') renderNodeTab();
-    else renderHistory();
+    if (shown('inspector')) renderInspector();
+    if (shown('node')) renderNodeTab();
+    if (shown('history')) renderHistory();
   }
 
   const fmt = (v) => (Math.round(v * 1000) / 1000).toString();
@@ -823,12 +845,7 @@
   }
 
   // ---------------------------------------------------------------- bottom panel
-  function setBPane(p) {
-    ui.bpane = p;
-    for (const t of document.querySelectorAll('#btabs .tab')) t.classList.toggle('on', t.dataset.pane === p);
-    for (const k of ['output', 'debugger', 'profiler']) $('pane-' + k).hidden = k !== p;
-    renderDebugger();
-  }
+  function setBPane(p) { layoutCmd('panel.activate', { name: p }); }
   function pumpLog() {
     const lines = ed.drainLog();
     if (!lines.length) return;
@@ -843,15 +860,17 @@
   }
   function renderDebugger() {
     if (!snap) return;
-    if (ui.bpane === 'debugger') {
+    if (shown('debugger')) {
       const s = snap.stats;
       $('pane-debugger').textContent =
         'State: ' + snap.playState + (snap.playState !== 'stopped' ? '   time ' + snap.runTime.toFixed(2) + ' s' : '') + '\n' +
         'Nodes: ' + s.nodes + '   Draw calls: ' + s.draws + '   Physics bodies: ' + s.bodies + '   Scripts: ' + s.scripts + '\n' +
         'Undo steps: ' + s.undo + '   FPS: ' + (s.fps || 0).toFixed(1) + '\n' +
         'Physics: ' + snap.physicsDebug + '\n' +
-        (renderer ? 'Renderer: ' + renderer.stats.draws + ' meshes, ' + renderer.stats.triangles + ' triangles, ' + renderer.stats.lines + ' lines' : '');
-    } else if (ui.bpane === 'profiler') {
+        (renderer ? 'Renderer (RHI → WebGL2 stream): ' + renderer.stats.draws + ' meshes, ' + renderer.stats.triangles + ' triangles, ' +
+          renderer.stats.lines + ' lines, ' + (renderer.stats.glDraws || 0) + ' GL draws, ' + (renderer.stats.words || 0) + ' stream words' : '');
+    }
+    if (shown('profiler')) {
       $('pane-profiler').textContent = snap.profiler || '(no samples yet)';
     }
   }
@@ -862,13 +881,184 @@
     $('st-play').textContent = snap.playState === 'stopped' ? '' : snap.playState.toUpperCase();
     $('st-play').className = snap.playState === 'playing' ? 'ok' : 'warn';
   }
-  function renderLayout() {
-    for (const p of snap.layout) {
-      const el = document.querySelector('[data-panel="' + p.name + '"]');
-      if (el) el.hidden = !p.visible;
+  // ---------------------------------------------------------------- dock layout
+  // Everything here renders C++ PanelLayout state (snap.layout / snap.docks)
+  // and turns user gestures into panel.* commands.
+  const zoneEl = (zone) => document.querySelector('.zone[data-zone="' + zone + '"]');
+  const panelSection = (name) => document.querySelector('section.panel[data-panel="' + name + '"]');
+  const layoutEntry = (name) => snap && snap.layout.find((q) => q.name === name);
+  // True if the panel's content is on screen (visible, front tab, zone open).
+  function shown(name) {
+    const p = layoutEntry(name);
+    if (!p || !p.visible || !p.active || ZONES.indexOf(p.dock) < 0) return false;
+    const g = snap.docks && snap.docks[p.dock];
+    return !(g && g.collapsed);
+  }
+  function persistLayout() {
+    try { localStorage.setItem(LAYOUT_KEY, ed.layoutGet()); } catch (e) { toast('Layout not saved: ' + e.message); }
+  }
+  function applySavedLayout() {
+    let saved = null;
+    try { saved = localStorage.getItem(LAYOUT_KEY); } catch (_) { saved = null; }
+    if (!saved) return;
+    if (!ed.layoutSet(saved)) {
+      try { localStorage.removeItem(LAYOUT_KEY); } catch (_) { /* ignore */ }
+      toast('Saved panel layout was invalid and has been reset.');
     }
-    const left = document.querySelector('.dock.left');
-    left.hidden = [...left.querySelectorAll('[data-panel]')].every((e) => e.hidden);
+  }
+  function layoutCmd(id, args) {
+    const r = cmd(id, args);
+    if (r && r.ok) persistLayout();
+    return r;
+  }
+  function dockActive(from, to) {
+    const p = snap.layout.find((q) => q.dock === from && q.visible && q.active);
+    if (p) layoutCmd('panel.move', { name: p.name, dock: to });
+  }
+  const collapseIcon = (zone, c) => zone === 'left' ? (c ? '»' : '«') : zone === 'right' ? (c ? '«' : '»') : (c ? '▴' : '▾');
+  function renderLayout() {
+    const store = $('panel-store');
+    for (const zone of ZONES) {
+      const z = zoneEl(zone);
+      const panels = snap.layout.filter((p) => p.dock === zone && p.visible).sort((a, b) => a.order - b.order);
+      const geo = (snap.docks && snap.docks[zone]) || { size: 0, collapsed: false };
+      const tabs = panels.map((p) => h('div', {
+        class: 'tab' + (p.active ? ' on' : ''), draggable: 'true', dataset: { name: p.name },
+        title: 'Drag to another dock, or onto the viewport to float it',
+        onclick: () => { if (!p.active) layoutCmd('panel.activate', { name: p.name }); },
+        ondragstart: (e) => startPanelDrag(e, p.name), ondragend: endPanelDrag,
+      }, p.display, h('span', {
+        class: 'x', text: '✕', title: 'Close (reopen from Editor ▸ Panels)',
+        onclick: (e) => { e.stopPropagation(); layoutCmd('panel.toggle', { name: p.name, visible: false }); },
+      })));
+      const btns = zone === 'float'
+        ? [['◧', 'Dock left', 'left'], ['◨', 'Dock right', 'right'], ['⬓', 'Dock bottom', 'bottom']].map(([t, title, to]) =>
+          h('button', { class: 'zbtn', text: t, title, onclick: () => dockActive('float', to) }))
+        : [h('button', { class: 'zbtn zpop', text: '⧉', title: 'Pop out the active panel (floating window)', onclick: () => dockActive(zone, 'float') }),
+          h('button', { class: 'zbtn zcol', text: collapseIcon(zone, geo.collapsed), title: geo.collapsed ? 'Expand' : 'Collapse',
+            onclick: () => layoutCmd('panel.dock', { dock: zone, collapsed: !geo.collapsed }) })];
+      z.querySelector('.ztabs').replaceChildren(...tabs, h('div', { class: 'zgrow' }), ...btns);
+      const body = z.querySelector('.zbody');
+      for (const p of panels) {
+        const sec = panelSection(p.name);
+        if (!sec) continue;
+        if (sec.parentNode !== body) body.append(sec);
+        sec.hidden = !p.active;
+      }
+      for (const sec of [...body.children]) if (!panels.some((p) => p.name === sec.dataset.panel)) store.append(sec);
+      z.hidden = panels.length === 0;
+      z.classList.toggle('collapsed', !!geo.collapsed);
+      const size = Math.max(MIN_SIZE, geo.size || DEFAULT_SIZE[zone]);
+      if (zone === 'bottom') z.style.height = geo.collapsed ? '' : size + 'px';
+      else z.style.width = geo.collapsed ? '' : size + 'px';
+      const sp = document.querySelector('.splitter[data-zone="' + zone + '"]');
+      if (sp) sp.hidden = z.hidden || !!geo.collapsed;
+    }
+    // Closed panels and panels without a web dock wait in the store.
+    for (const p of snap.layout) {
+      const sec = panelSection(p.name);
+      if (sec && (!p.visible || ZONES.indexOf(p.dock) < 0) && sec.parentNode !== store) store.append(sec);
+    }
+  }
+  // ---- drag a tab to dock / float it ----
+  let dragPanel = null;
+  function startPanelDrag(e, name) {
+    dragPanel = name;
+    try { e.dataTransfer.setData('text/plain', 'fm-panel:' + name); e.dataTransfer.effectAllowed = 'move'; } catch (_) { /* jsdom */ }
+  }
+  function clearDropMarks() {
+    for (const el of document.querySelectorAll('.droptarget, .dropbefore')) el.classList.remove('droptarget', 'dropbefore');
+  }
+  function endPanelDrag() { dragPanel = null; clearDropMarks(); }
+  // The visible tab the drop lands in front of (null = append).
+  function tabBefore(z, x, target) {
+    if (!z.querySelector('.ztabs').contains(target)) return null;
+    for (const t of z.querySelectorAll('.ztabs .tab')) {
+      if (t.dataset.name === dragPanel) continue;
+      const r = t.getBoundingClientRect();
+      if (x < r.left + r.width / 2) return t;
+    }
+    return null;
+  }
+  function bindDocking() {
+    for (const z of document.querySelectorAll('.zone')) {
+      const zone = z.dataset.zone;
+      z.addEventListener('dragover', (e) => {
+        if (!dragPanel) return;
+        e.preventDefault();
+        clearDropMarks();
+        z.classList.add('droptarget');
+        const t = tabBefore(z, e.clientX, e.target);
+        if (t) t.classList.add('dropbefore');
+      });
+      z.addEventListener('dragleave', (e) => { if (!z.contains(e.relatedTarget)) z.classList.remove('droptarget'); });
+      z.addEventListener('drop', (e) => {
+        if (!dragPanel) return;
+        e.preventDefault();
+        const name = dragPanel, t = tabBefore(z, e.clientX, e.target);
+        endPanelDrag();
+        layoutCmd('panel.move', t ? { name, dock: zone, before: t.dataset.name } : { name, dock: zone });
+      });
+    }
+    const vp = $('vpwrap');
+    vp.addEventListener('dragover', (e) => { if (!dragPanel) return; e.preventDefault(); clearDropMarks(); vp.classList.add('droptarget'); });
+    vp.addEventListener('dragleave', () => vp.classList.remove('droptarget'));
+    vp.addEventListener('drop', (e) => {
+      if (!dragPanel) return;
+      e.preventDefault();
+      const name = dragPanel;
+      endPanelDrag();
+      layoutCmd('panel.move', { name, dock: 'float' });
+    });
+    // Splitters: live resize, commit the size to C++ on release.
+    for (const sp of document.querySelectorAll('.splitter')) {
+      const zone = sp.dataset.zone;
+      sp.addEventListener('pointerdown', (e) => {
+        const z = zoneEl(zone);
+        if (z.hidden || z.classList.contains('collapsed')) return;
+        e.preventDefault();
+        sp.setPointerCapture(e.pointerId);
+        sp.classList.add('drag');
+        const r = z.getBoundingClientRect(), ws = $('workspace').getBoundingClientRect();
+        let size = zone === 'bottom' ? r.height : r.width;
+        const move = (ev) => {
+          size = zone === 'left' ? ev.clientX - r.left : zone === 'right' ? r.right - ev.clientX : r.bottom - ev.clientY;
+          const max = Math.max(MIN_SIZE, (zone === 'bottom' ? ws.height : ws.width) * 0.7);
+          size = Math.max(MIN_SIZE, Math.min(max, size));
+          if (zone === 'bottom') z.style.height = size + 'px'; else z.style.width = size + 'px';
+        };
+        const up = () => {
+          sp.removeEventListener('pointermove', move);
+          sp.removeEventListener('pointerup', up);
+          sp.removeEventListener('pointercancel', up);
+          sp.classList.remove('drag');
+          layoutCmd('panel.dock', { dock: zone, size: Math.round(size) });
+        };
+        sp.addEventListener('pointermove', move);
+        sp.addEventListener('pointerup', up);
+        sp.addEventListener('pointercancel', up);
+      });
+      sp.addEventListener('dblclick', () => {
+        const g = (snap.docks && snap.docks[zone]) || {};
+        layoutCmd('panel.dock', { dock: zone, collapsed: !g.collapsed });
+      });
+    }
+    // Floating window: drag by its tab strip (position is presentation only).
+    const fz = zoneEl('float'), strip = fz.querySelector('.ztabs');
+    strip.addEventListener('pointerdown', (e) => {
+      if (e.target !== strip && !e.target.classList.contains('zgrow')) return;
+      const ws = $('workspace').getBoundingClientRect(), r = fz.getBoundingClientRect();
+      const dx = e.clientX - r.left, dy = e.clientY - r.top;
+      strip.setPointerCapture(e.pointerId);
+      const move = (ev) => {
+        fz.style.right = 'auto';
+        fz.style.left = Math.max(0, Math.min(ws.width - 80, ev.clientX - ws.left - dx)) + 'px';
+        fz.style.top = Math.max(0, Math.min(ws.height - 30, ev.clientY - ws.top - dy)) + 'px';
+      };
+      const up = () => { strip.removeEventListener('pointermove', move); strip.removeEventListener('pointerup', up); };
+      strip.addEventListener('pointermove', move);
+      strip.addEventListener('pointerup', up);
+    });
   }
 
   // ---------------------------------------------------------------- palette / settings / misc
@@ -1156,8 +1346,6 @@
     $('fs-delete').addEventListener('click', () => { const p = snap.selectedFile; if (p && window.confirm('Delete ' + p + '?')) cmd('fs.delete', { path: p }); });
     $('fs-rename').addEventListener('click', async () => { const p = snap.selectedFile; const n = p && await prompt('Rename / Move', 'New path:', p); if (n && n !== p) cmd('fs.rename', { from: p, to: n }); });
 
-    for (const t of document.querySelectorAll('#rtabs .tab')) t.addEventListener('click', () => setRPane(t.dataset.rpane));
-    for (const t of document.querySelectorAll('#btabs .tab')) t.addEventListener('click', () => setBPane(t.dataset.pane));
     $('log-clear').addEventListener('click', () => { $('pane-output').replaceChildren(); });
 
     $('create-search').addEventListener('input', renderCreateList);
@@ -1201,12 +1389,16 @@
   async function boot() {
     try {
       ed = await FMWasm.load(WASM_URL, {
-        onProgress: (m) => { $('boot-status').textContent = m; },
+        onProgress: (m) => { $('boot-status').textContent = m; bootLog('info', m); },
         onStdout: (l) => console.log('[fm]', l),
         onStderr: (l) => console.warn('[fm]', l),
       });
+      const man = ed.abiManifest();
+      bootLog('info', 'C++ module: ABI ' + man.abi + ', ' + man.editor + ', ' + man.toolchain + ', RHI ' + man.rhi + ', WebAudio ' + man.webaudio);
       renderer = new FMRenderer.Renderer($('vp'));
       renderer.uploadMeshes(ed.meshes());
+      applySavedLayout();
+      bindDocking();
       await Store.open();
       buildMenus();
       bindUI();

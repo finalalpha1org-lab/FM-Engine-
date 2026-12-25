@@ -1,8 +1,10 @@
 // ============================================================================
 // FM Engine — web editor UI smoke test (jsdom + real Wasm module)
 // Runs web-preview/index.html + js/*.js in jsdom against the real
-// fm_editor.wasm (WebGL is a recording stub, IndexedDB is fake-indexeddb)
-// and clicks through Project Manager -> Editor -> Run.
+// single-file module wasm/fm_engine.js (WebGL is a recording stub, IndexedDB
+// is fake-indexeddb) and clicks through Project Manager -> Editor -> Run,
+// including the dock layout (tab drag/dock, pop-out, collapse, close,
+// reset) backed by C++ PanelLayout and persisted in localStorage.
 // Run: npm install --no-save jsdom@24 fake-indexeddb@6 && node tests/web/ui_smoke.cjs
 // ============================================================================
 const fs = require('fs');
@@ -19,7 +21,7 @@ w.addEventListener('error', (e) => errors.push(String(e.error || e.message)));
 w.console.error = (...a) => errors.push(a.join(' '));
 w.indexedDB = indexedDB;
 w.WebAssembly = WebAssembly; w.TextEncoder = TextEncoder; w.TextDecoder = TextDecoder; w.crypto = globalThis.crypto;
-w.fetch = async (url) => { const b = fs.readFileSync(ROOT + url); return { ok: true, status: 200, arrayBuffer: async () => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) }; };
+w.fetch = async (url) => { const b = fs.readFileSync(ROOT + url); return { ok: true, status: 200, text: async () => b.toString('utf8'), arrayBuffer: async () => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) }; };
 w.confirm = () => true;
 w.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
 w.HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new w.Event('close')); };
@@ -37,7 +39,7 @@ function fakeCtx() {
   }, set(_, k, v) { cache[k] = v; return true; } });
 }
 w.HTMLCanvasElement.prototype.getContext = function (t) { return (this._ctx = this._ctx || fakeCtx()); };
-for (const f of ['wasm.js', 'renderer.js', 'main.js']) w.eval(fs.readFileSync(ROOT + 'js/' + f, 'utf8'));
+for (const f of ['abi.js', 'wasm.js', 'renderer.js', 'main.js']) w.eval(fs.readFileSync(ROOT + 'js/' + f, 'utf8'));
 const $ = (id) => d.getElementById(id);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(fn, m, t = 4000) { const s = Date.now(); while (Date.now() - s < t) { if (fn()) return true; await sleep(20); } ok(false, 'timeout: ' + m); return false; }
@@ -45,6 +47,10 @@ const click = (el) => el.dispatchEvent(new w.MouseEvent('click', { bubbles: true
 const dbl = (el) => el.dispatchEvent(new w.MouseEvent('dblclick', { bubbles: true }));
 const key = (k, o = {}) => w.dispatchEvent(new w.KeyboardEvent('keydown', Object.assign({ key: k, bubbles: true }, o)));
 async function answerPrompt(v) { await until(() => $('dlg-prompt').open, 'prompt'); $('prompt-input').value = v; click($('prompt-ok')); await sleep(30); }
+const tab = (name) => d.querySelector('.zone .ztabs .tab[data-name="' + name + '"]');
+const zoneOf = (name) => { const t = tab(name); return t ? t.closest('.zone').dataset.zone : null; };
+const zoneTabs = (z) => [...d.querySelectorAll('.zone[data-zone="' + z + '"] .ztabs .tab')].map((t) => t.dataset.name);
+const fire = (el, type) => el.dispatchEvent(new w.Event(type, { bubbles: true }));
 const treeNames = () => [...d.querySelectorAll('#tree .n')].map((n) => n.textContent);
 
 (async () => {
@@ -69,25 +75,25 @@ const treeNames = () => [...d.querySelectorAll('#tree .n')].map((n) => n.textCon
   await sleep(30);
   ok(d.querySelectorAll('#rpane-inspector .vec')[0].querySelectorAll('input')[1].value === '4', 'position committed via C++');
   // History tab lists actions; undo via Ctrl+Z
-  click(d.querySelector('[data-rpane="history"]'));
+  click(tab('history'));
   ok(d.querySelectorAll('#rpane-history .h').length >= 4, 'history entries: ' + $('rpane-history').textContent);
   const histBefore = d.querySelector('#rpane-history .h.cur').textContent;
   key('z', { ctrlKey: true }); await sleep(30);
   ok(d.querySelector('#rpane-history .h.cur').textContent !== histBefore && d.querySelectorAll('#rpane-history .h.redo').length === 1, 'Ctrl+Z undid one step');
   key('z', { ctrlKey: true, shiftKey: true }); await sleep(30);
   ok(d.querySelectorAll('#rpane-history .h.redo').length === 0, 'Ctrl+Shift+Z redid it');
-  click(d.querySelector('[data-rpane="inspector"]'));
+  click(tab('inspector'));
   // Rename via double click
   dbl(d.querySelectorAll('#tree .n')[1]); await answerPrompt('Ball');
   ok(treeNames()[1].includes('Ball'), 'renamed: ' + treeNames());
   // Node tab: connect body_entered to root
-  click(d.querySelector('[data-rpane="node"]'));
+  click(tab('node'));
   ok(/body_entered/.test($('rpane-node').textContent), 'signals listed');
   const sigBtn = [...d.querySelectorAll('#rpane-node .sig')].find((s) => /body_entered/.test(s.textContent)).querySelector('button');
   click(sigBtn); await until(() => $('dlg-connect').open, 'connect dlg');
   click($('connect-ok')); await sleep(30);
   ok(!$('dlg-connect').open && /→/.test($('rpane-node').textContent), 'signal connected');
-  click(d.querySelector('[data-rpane="inspector"]'));
+  click(tab('inspector'));
   // Attach script -> script workspace
   const attach = [...d.querySelectorAll('#rpane-inspector button')].find((b) => /Attach Script/.test(b.textContent));
   click(attach); await sleep(50);
@@ -121,6 +127,38 @@ const treeNames = () => [...d.querySelectorAll('#tree .n')].map((n) => n.textCon
   // Output panel received log lines from C++
   await sleep(150);
   ok(d.querySelectorAll('#pane-output .l').length > 0, 'output log lines');
+  // ---- Dock layout (C++ PanelLayout; localStorage persistence) ----
+  ok(zoneTabs('left').join() === 'hierarchy,assets' && zoneTabs('right').join() === 'inspector,node,history' &&
+     zoneTabs('bottom').join() === 'output,debugger,profiler', 'default zones: ' + zoneTabs('left') + ' | ' + zoneTabs('right') + ' | ' + zoneTabs('bottom'));
+  ok(d.querySelector('.zone[data-zone="float"]').hidden, 'no floating window by default');
+  // Drag the FileSystem tab onto the right dock's tab strip.
+  fire(tab('assets'), 'dragstart');
+  const rightStrip = d.querySelector('.zone[data-zone="right"] .ztabs');
+  fire(rightStrip, 'dragover'); fire(rightStrip, 'drop'); await sleep(30);
+  ok(zoneOf('assets') === 'right' && tab('assets').classList.contains('on'), 'dragged FileSystem to right dock: ' + zoneTabs('right'));
+  ok(d.querySelector('.zone[data-zone="right"] .zbody section[data-panel="assets"]') && !d.querySelector('section[data-panel="assets"]').hidden, 'panel content moved with its tab');
+  ok(/"dock":"right"/.test(w.localStorage.getItem('fm.editor.layout.v1')), 'layout persisted to localStorage');
+  // Pop out (float) the active right panel, then dock it back left.
+  click(d.querySelector('.zone[data-zone="right"] .zpop')); await sleep(30);
+  ok(zoneOf('assets') === 'float' && !d.querySelector('.zone[data-zone="float"]').hidden, 'popped out to floating window');
+  click([...d.querySelectorAll('.zone[data-zone="float"] .zbtn')].find((b) => b.title === 'Dock left')); await sleep(30);
+  ok(zoneOf('assets') === 'left' && d.querySelector('.zone[data-zone="float"]').hidden, 'docked back left');
+  // Drop a tab on the viewport -> floating.
+  fire(tab('profiler'), 'dragstart'); fire($('vpwrap'), 'dragover'); fire($('vpwrap'), 'drop'); await sleep(30);
+  ok(zoneOf('profiler') === 'float', 'drop on viewport floats the panel');
+  // Collapse the left dock by double-clicking its splitter.
+  fire(d.querySelector('.splitter[data-zone="left"]'), 'dblclick'); await sleep(30);
+  ok(d.querySelector('.zone[data-zone="left"]').classList.contains('collapsed'), 'left dock collapsed');
+  ok(/"left":\{"size":260,"collapsed":true\}/.test(w.localStorage.getItem('fm.editor.layout.v1')), 'collapse persisted: ' + w.localStorage.getItem('fm.editor.layout.v1').slice(0, 120));
+  click(d.querySelector('.zone[data-zone="left"] .zcol')); await sleep(30);
+  ok(!d.querySelector('.zone[data-zone="left"]').classList.contains('collapsed'), 'left dock expanded');
+  // Close a tab, reopen from the Editor menu, then reset the layout.
+  click(tab('debugger').querySelector('.x')); await sleep(30);
+  ok(!tab('debugger'), 'debugger tab closed');
+  click([...d.querySelectorAll('.mi')].find((m) => /Panels ▸ Debugger/.test(m.textContent))); await sleep(30);
+  ok(zoneOf('debugger') === 'bottom', 'debugger reopened');
+  click([...d.querySelectorAll('.mi')].find((m) => /Reset Layout/.test(m.textContent))); await sleep(30);
+  ok(zoneOf('profiler') === 'bottom' && zoneTabs('left').join() === 'hierarchy,assets', 'reset layout');
   // Palette
   key('P', { ctrlKey: true, shiftKey: true }); await until(() => $('dlg-palette').open, 'palette');
   $('palette-search').value = 'toggle grid'; $('palette-search').dispatchEvent(new w.Event('input'));

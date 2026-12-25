@@ -1,9 +1,19 @@
 // ============================================================================
 // FM Engine — WebGL2 renderer for the C++ web editor (web-preview/js/renderer.js)
 // ----------------------------------------------------------------------------
-// Draws exactly what WebEditorHost::renderPrepare() (engine/editor/WebEditor.h)
-// puts in its buffers. It makes no scene decisions of its own: every matrix,
-// colour, selection flag, grid line and gizmo handle comes from C++.
+// WebGL2 executor for the RHI command stream recorded in C++
+// (engine/rhi/webgl2/WebGL2CommandStream.h via engine/editor/WebRenderPass.h).
+// It issues GL calls only in response to stream ops and makes no scene
+// decisions of its own: which meshes are drawn, in what order, with which
+// pipeline, matrices, colours, selection flags, grid lines and gizmo
+// handles all comes from C++. The buffers below are the resources the ops
+// reference by id.
+//
+// Stream ops (uint32 words, F = float32): BEGIN, END, CLEAR rgba(F),
+// VIEWPORT xywh(F), PIPELINE kind (0 lit mesh, 1 lines, 2 overlay),
+// VIEW_PROJ 16F, MATERIAL rgba(F), VERTEX_BUF slot id byteOffset,
+// INDEX_BUF id, DRAW n inst, DRAW_INDEXED n inst first base,
+// UNSUPPORTED call (throws). Unknown ops throw — nothing is skipped.
 //
 // Buffer layouts (float32, matrices column-major as fm::Mat4 m[col][row]):
 //
@@ -34,6 +44,11 @@
   'use strict';
 
   const CAMERA_FLOATS = 64, DRAW_STRIDE = 24, LINE_STRIDE = 7;
+  const OP = { BEGIN: 1, END: 2, CLEAR: 3, VIEWPORT: 4, PIPELINE: 5, VIEW_PROJ: 6, MATERIAL: 7,
+    VERTEX_BUF: 8, INDEX_BUF: 9, DRAW: 10, DRAW_INDEXED: 11, UNSUPPORTED: 255 };
+  const BUF = { LINES: 1, OVERLAY: 2, DRAWS: 3, MESH_VB: 0x10000, MESH_IB: 0x20000 };
+  const UNSUPPORTED_NAMES = { 1: 'setScissor', 2: 'setRenderTarget(offscreen)', 3: 'setTexture', 4: 'setSampler',
+    5: 'setComputeBuffer', 6: 'setComputeTexture', 7: 'dispatch' };
 
   const MESH_VS = `#version 300 es
 layout(location=0) in vec3 aPos;
@@ -168,7 +183,6 @@ void main() { frag = vColor; }`;
       gl.enableVertexAttribArray(1);
       gl.vertexAttribPointer(1, 4, gl.FLOAT, false, LINE_STRIDE * 4, 12);
       gl.bindVertexArray(null);
-      this._vp = new Float32Array(16);
       this._nm = new Float32Array(9);
       this.stats = { draws: 0, triangles: 0, lines: 0 };
     }
@@ -204,68 +218,117 @@ void main() { frag = vColor; }`;
       return { w, h, dpr };
     }
 
-    // frame: result of FMEditor.render(w, h)
+    // frame: result of FMEditor.render(w, h) — executes frame.stream.
     draw(frame) {
-      const gl = this.gl, cam = frame.camera;
+      const gl = this.gl, cam = frame.camera, s = frame.stream, f = frame.streamF;
       if (cam.length !== CAMERA_FLOATS) throw new Error('camera buffer must be ' + CAMERA_FLOATS + ' floats');
-      gl.viewport(0, 0, this.canvas.width, this.canvas.height);
-      gl.clearColor(cam[44], cam[45], cam[46], cam[47]);
-      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
-      gl.enable(gl.DEPTH_TEST);
-      gl.depthFunc(gl.LEQUAL);
-      gl.disable(gl.CULL_FACE);  // planes / quads are single sided
-      mul4(cam.subarray(16, 32), cam.subarray(0, 16), this._vp);
-
-      // Meshes.
-      const M = this.mesh;
-      gl.useProgram(M.p);
-      gl.uniformMatrix4fv(M.u.uViewProj, false, this._vp);
-      gl.uniform3f(M.u.uLightDir, cam[36], cam[37], cam[38]);
-      gl.uniform3f(M.u.uLightColor, cam[40], cam[41], cam[42]);
-      gl.uniform1f(M.u.uEnergy, cam[39]);
-      gl.uniform3f(M.u.uEye, cam[32], cam[33], cam[34]);
-      let tris = 0;
-      const d = frame.draws;
-      for (let i = 0; i < frame.drawCount; ++i) {
-        const o = i * DRAW_STRIDE;
-        const mesh = this.meshes[d[o + 20] | 0];
-        if (!mesh) throw new Error('draw ' + i + ' references unknown mesh id ' + d[o + 20]);
-        const model = d.subarray(o, o + 16);
-        gl.uniformMatrix4fv(M.u.uModel, false, model);
-        gl.uniformMatrix3fv(M.u.uNormalMat, false, normalMat(model, this._nm));
-        gl.uniform4f(M.u.uColor, d[o + 16], d[o + 17], d[o + 18], d[o + 19]);
-        gl.uniform1f(M.u.uSelected, d[o + 21]);
-        gl.uniform1f(M.u.uUnshaded, d[o + 22]);
-        gl.bindVertexArray(mesh.vao);
-        gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_INT, 0);
-        tris += mesh.count / 3;
+      if (!s || !s.length) throw new Error('empty RHI command stream');
+      const M = this.mesh, L = this.line;
+      let prog = null, kind = -1, mesh = null, tris = 0, draws = 0, meshDraws = 0, lineVerts = 0, i = 0;
+      const need = (n, op) => { if (i + n > s.length) throw new Error('RHI stream truncated in op ' + op + ' at word ' + (i - 1)); };
+      while (i < s.length) {
+        const op = s[i++];
+        switch (op) {
+          case OP.BEGIN: break;
+          case OP.END:
+            gl.depthMask(true); gl.enable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.bindVertexArray(null);
+            break;
+          case OP.CLEAR:
+            need(4, op);
+            gl.clearColor(f[i], f[i + 1], f[i + 2], f[i + 3]); i += 4;
+            gl.depthMask(true);
+            gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+            break;
+          case OP.VIEWPORT:
+            need(4, op);
+            gl.viewport(f[i], f[i + 1], f[i + 2], f[i + 3]); i += 4;
+            break;
+          case OP.PIPELINE: {
+            need(1, op);
+            kind = s[i++];
+            mesh = null;
+            if (kind === 0) {
+              prog = M; gl.useProgram(M.p);
+              gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.disable(gl.BLEND);
+              gl.disable(gl.CULL_FACE);  // planes / quads are single sided
+              // Scene lighting from the C++ camera buffer.
+              gl.uniform3f(M.u.uLightDir, cam[36], cam[37], cam[38]);
+              gl.uniform3f(M.u.uLightColor, cam[40], cam[41], cam[42]);
+              gl.uniform1f(M.u.uEnergy, cam[39]);
+              gl.uniform3f(M.u.uEye, cam[32], cam[33], cam[34]);
+            } else if (kind === 1 || kind === 2) {
+              prog = L; gl.useProgram(L.p);
+              gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+              if (kind === 1) { gl.enable(gl.DEPTH_TEST); gl.depthMask(false); } else { gl.disable(gl.DEPTH_TEST); }
+            } else throw new Error('RHI stream: unknown pipeline kind ' + kind);
+            break;
+          }
+          case OP.VIEW_PROJ:
+            need(16, op);
+            if (!prog) throw new Error('RHI stream: VIEW_PROJ before PIPELINE');
+            gl.uniformMatrix4fv(prog.u.uViewProj, false, f.subarray(i, i + 16)); i += 16;
+            break;
+          case OP.MATERIAL:
+            need(4, op);
+            gl.uniform4f(M.u.uColor, f[i], f[i + 1], f[i + 2], f[i + 3]); i += 4;
+            break;
+          case OP.VERTEX_BUF: {
+            need(3, op);
+            const slot = s[i], id = s[i + 1], off = s[i + 2]; i += 3;
+            if (slot === 0 && id >= BUF.MESH_VB && id < BUF.MESH_IB) {
+              mesh = this.meshes[id - BUF.MESH_VB];
+              if (!mesh) throw new Error('RHI stream references unknown mesh vertex buffer ' + (id - BUF.MESH_VB));
+              gl.bindVertexArray(mesh.vao);
+            } else if (slot === 0 && (id === BUF.LINES || id === BUF.OVERLAY)) {
+              const data = id === BUF.LINES ? frame.lines : frame.overlay;
+              gl.bindVertexArray(this.lineVao);
+              gl.bindBuffer(gl.ARRAY_BUFFER, this.lineVbo);
+              gl.bufferData(gl.ARRAY_BUFFER, data, gl.STREAM_DRAW);
+            } else if (slot === 1 && id === BUF.DRAWS) {
+              // Instance data view: one draw record (model matrix + flags).
+              const o = off / 4;
+              if (o + DRAW_STRIDE > frame.draws.length) throw new Error('RHI stream draw-record offset ' + off + ' out of range');
+              const model = frame.draws.subarray(o, o + 16);
+              gl.uniformMatrix4fv(M.u.uModel, false, model);
+              gl.uniformMatrix3fv(M.u.uNormalMat, false, normalMat(model, this._nm));
+              gl.uniform1f(M.u.uSelected, frame.draws[o + 21]);
+              gl.uniform1f(M.u.uUnshaded, frame.draws[o + 22]);
+            } else throw new Error('RHI stream: unsupported vertex buffer slot ' + slot + ' id ' + id);
+            break;
+          }
+          case OP.INDEX_BUF: {
+            need(1, op);
+            const id = s[i++];
+            if (!mesh || id !== BUF.MESH_IB + this.meshes.indexOf(mesh)) throw new Error('RHI stream: index buffer ' + id + ' does not match the bound mesh');
+            break;  // the mesh VAO owns its element buffer
+          }
+          case OP.DRAW: {
+            need(2, op);
+            const n = s[i], inst = s[i + 1]; i += 2;
+            if (inst !== 1) throw new Error('RHI stream: instanced line draws are not supported');
+            gl.drawArrays(gl.LINES, 0, n);
+            lineVerts += n; draws++;
+            break;
+          }
+          case OP.DRAW_INDEXED: {
+            need(4, op);
+            const n = s[i], inst = s[i + 1], first = s[i + 2], base = s[i + 3]; i += 4;
+            if (!mesh) throw new Error('RHI stream: DRAW_INDEXED without a mesh vertex buffer');
+            if (inst !== 1 || base !== 0) throw new Error('RHI stream: instancing / baseVertex are not supported by WebGL2 here');
+            gl.drawElements(gl.TRIANGLES, n, gl.UNSIGNED_INT, first * 4);
+            tris += n / 3; draws++; meshDraws++;
+            break;
+          }
+          case OP.UNSUPPORTED:
+            need(1, op);
+            throw new Error('RHI call not implemented by the WebGL2 executor: ' + (UNSUPPORTED_NAMES[s[i]] || s[i]));
+          default:
+            throw new Error('RHI stream: unknown op ' + op + ' at word ' + (i - 1));
+        }
       }
-
-      // Lines (depth tested), then overlay (always on top).
-      const L = this.line;
-      gl.useProgram(L.p);
-      gl.uniformMatrix4fv(L.u.uViewProj, false, this._vp);
-      gl.enable(gl.BLEND);
-      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
-      gl.bindVertexArray(this.lineVao);
-      gl.bindBuffer(gl.ARRAY_BUFFER, this.lineVbo);
-      if (frame.lineCount > 0) {
-        gl.depthMask(false);
-        gl.bufferData(gl.ARRAY_BUFFER, frame.lines, gl.STREAM_DRAW);
-        gl.drawArrays(gl.LINES, 0, frame.lineCount);
-        gl.depthMask(true);
-      }
-      if (frame.overlayCount > 0) {
-        gl.disable(gl.DEPTH_TEST);
-        gl.bufferData(gl.ARRAY_BUFFER, frame.overlay, gl.STREAM_DRAW);
-        gl.drawArrays(gl.LINES, 0, frame.overlayCount);
-        gl.enable(gl.DEPTH_TEST);
-      }
-      gl.disable(gl.BLEND);
-      gl.bindVertexArray(null);
-      this.stats = { draws: frame.drawCount, triangles: tris, lines: (frame.lineCount + frame.overlayCount) / 2 };
+      this.stats = { draws: meshDraws, triangles: tris, lines: lineVerts / 2, glDraws: draws, words: s.length };
     }
   }
 
-  global.FMRenderer = { Renderer, CAMERA_FLOATS, DRAW_STRIDE, LINE_STRIDE, mul4, normalMat };
+  global.FMRenderer = { Renderer, CAMERA_FLOATS, DRAW_STRIDE, LINE_STRIDE, OP, BUF, mul4, normalMat };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -42,32 +42,43 @@ jobs:
         run: |
           for f in web-preview/js/*.js tests/web/*.cjs; do node --check "$f"; done
           node --check tests/web/e2e_wasm.mjs
+          node --check tools/ci/verify_web_artifact.mjs
 
       - name: Native build of the Wasm bridge (web_main.cpp)
         run: |
-          g++ -std=c++17 -O1 $FM_INCS web_main.cpp engine/rendering/PrimitiveMeshes.cpp \
-              engine/rhi/null/NullBackend.cpp engine/rhi/BackendFactory.cpp -o /tmp/web_main_native
+          # Same translation units and defines as web-preview/build-wasm.sh.
+          g++ -std=c++17 -O1 -DFM_WEBAUDIO $FM_INCS web_main.cpp engine/rendering/PrimitiveMeshes.cpp \
+              engine/rhi/null/NullBackend.cpp engine/rhi/BackendFactory.cpp \
+              engine/scripting/ClassDB.cpp engine/scripting/ScriptServer.cpp \
+              engine/animation/AnimationClip.cpp engine/audio/AudioMixer.cpp -o /tmp/web_main_native
           /tmp/web_main_native
 
-      - name: C++ web editor host test (ASan/UBSan)
-        run: |
-          g++ -std=c++17 -O0 -g -fsanitize=address,undefined -fno-omit-frame-pointer $FM_INCS \
-              tests/web_editor_test.cpp engine/rendering/PrimitiveMeshes.cpp \
-              engine/rhi/null/NullBackend.cpp engine/rhi/BackendFactory.cpp -o /tmp/web_editor_test
-          ASAN_OPTIONS=detect_leaks=0 /tmp/web_editor_test
-
-      - name: JSON writer/parser test (ASan/UBSan)
-        run: |
-          g++ -std=c++17 -O0 -g -fsanitize=address,undefined -fno-omit-frame-pointer -I . \
-              tests/json_test.cpp -o /tmp/json_test
-          /tmp/json_test
+  # ---------------------------------------------------------------------------
+  # 1b. C++ tests (ASan/UBSan) for every module linked into the web runtime:
+  #     WebEditorHost (dock layout, RHI stream vs Null RHI), Studio /
+  #     PanelLayout / SessionSerializer, ClassDB, ScriptServer, animation,
+  #     glTF, AudioMixer, RHI backends, JSON. One RESULT line per test.
+  # ---------------------------------------------------------------------------
+  cpp-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Web runtime C++ test sweep
+        run: tools/ci/web_cpp_tests.sh
+      - name: Upload test logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: cpp-test-logs
+          path: /tmp/fm-web-cpp-tests/log
+          if-no-files-found: ignore
 
   # ---------------------------------------------------------------------------
   # 2. Build: C++ editor -> fm_editor.wasm (zig, WASI reactor), test it in
   #    Node through the real loader + a jsdom UI run, assemble the site.
   # ---------------------------------------------------------------------------
   build:
-    needs: validate
+    needs: [validate, cpp-tests]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -83,8 +94,11 @@ jobs:
       - name: Install zig 0.14.1
         run: python -m pip install ziglang==0.14.1
 
-      - name: Build fm_editor.wasm
+      - name: Build fm_editor.wasm + wasm/fm_engine.js
         run: FM_WASM_TOOLCHAIN=zig web-preview/build-wasm.sh
+
+      - name: Verify single-file artifact (size, sha256, exports vs js/abi.js guard)
+        run: node tools/ci/verify_web_artifact.mjs web-preview
 
       - name: Wasm end-to-end test (Node, real loader)
         run: node tests/web/e2e_wasm.mjs
@@ -107,7 +121,12 @@ jobs:
           mkdir -p _site/js _site/wasm
           cp web-preview/index.html _site/
           cp web-preview/js/*.js _site/js/
-          cp web-preview/wasm/fm_editor.wasm _site/wasm/
+          # The page loads only the single-file module (no separate .wasm fetch).
+          cp web-preview/wasm/fm_engine.js _site/wasm/
+          for f in index.html js/abi.js js/wasm.js js/main.js js/renderer.js wasm/fm_engine.js; do
+            test -s "_site/$f" || { echo "::error::_site/$f missing"; exit 1; }
+          done
+          node tools/ci/verify_web_artifact.mjs _site
           ls -la _site _site/js _site/wasm
 
       - name: Upload Pages artifact
@@ -130,6 +149,9 @@ jobs:
       - name: Build fm_editor.wasm with emcc
         shell: bash
         run: FM_WASM_TOOLCHAIN=emcc web-preview/build-wasm.sh
+      - name: Verify single-file artifact
+        shell: bash
+        run: node tools/ci/verify_web_artifact.mjs web-preview
       - name: Wasm end-to-end test
         shell: bash
         run: node tests/web/e2e_wasm.mjs

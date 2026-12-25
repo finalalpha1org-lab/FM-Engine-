@@ -8,9 +8,14 @@
 //   .fm scene + project containers (round trip, CRC / magic errors),
 //   viewport picking + gizmo drag (undoable), modes / tools,
 //   Play: physics, FM Script update + natives + signals, Stop restores,
-//   render buffers, log drain, strict errors.
+//   render buffers, log drain, strict errors,
+//   dock layout (PanelLayout docking + panel.* commands + persistence),
+//   RHI recording of the editor frame (WebGL2 command stream vs Null RHI).
 // ============================================================================
 #include "editor/WebEditor.h"
+#include "editor/WebRenderPass.h"
+#include "rhi/null/NullBackend.h"
+#include "rhi/webgl2/WebGL2CommandStream.h"
 
 #include <cmath>
 #include <cstdio>
@@ -385,6 +390,133 @@ int main() {
         CHECK(h.scene().getName(h.entityOf(ball)) == "B\xc3\xa1ll \xe0\xb7\x83\xe0\xb7\x92", "\\u escapes decoded to UTF-8");
         JsonValue snap;
         CHECK(fm::parseJson(h.snapshot(), snap), "snapshot stays valid JSON");
+    }
+
+    // ---- PanelLayout docking (Studio.h) -------------------------------------------------------
+    {
+        fm::PanelLayout L;
+        const std::string plain = L.serialize();
+        CHECK(plain.find("docks") == std::string::npos && plain.find("\"dock\"") == std::string::npos,
+              "layout without docking serializes in the old format");
+        CHECK(L.movePanelToDock("hierarchy", "left", -1) && L.movePanelToDock("assets", "left", -1), "dock two panels");
+        CHECK(L.findPanel("assets")->active && !L.findPanel("hierarchy")->active, "last moved is the front tab");
+        CHECK(L.movePanelToDock("assets", "left", 0) && L.panelsInDock("left")[0].id.name == "assets", "reorder inside a dock");
+        CHECK(L.movePanelToDock("assets", "right", -1) && L.findPanel("hierarchy")->active, "source dock keeps a front tab");
+        L.setDockSize("left", 222.5f);
+        L.setDockCollapsed("right", true);
+        L.setPanelVisible(fm::PANEL_FLOW(), false);
+        fm::PanelLayout L2;
+        CHECK(L2.deserialize(L.serialize()), "docked layout round trip");
+        CHECK(L2.findPanel("assets")->dock == "right" && L2.findPanel("hierarchy")->dock == "left", "docks restored");
+        CHECK(L2.docks().at("left").size == 222.5f && L2.docks().at("right").collapsed, "zone geometry restored");
+        CHECK(!L2.findPanel("flow")->visible && L2.findPanel("flow")->dock.empty(), "per-panel keys do not leak across objects");
+        fm::PanelLayout L3;
+        CHECK(!L3.deserialize("{\"docks\":{\"left\":{\"size\":1}}}") && L3.docks().empty() && L3.panelCount() == 9,
+              "failed deserialize restores panels and docks");
+    }
+
+    // ---- web dock commands --------------------------------------------------------------------
+    {
+        WebEditorHost w;
+        auto r2 = [&](const std::string& id, const std::string& a = "{}") { return w.executeCommand(id, a); };
+        auto dockOf = [&](const std::string& name, std::string* active = nullptr) {
+            JsonValue sn = parse(w.snapshot());
+            for (const auto& p : sn.find("layout")->asArray())
+                if (p.find("name")->asString() == name) {
+                    if (active) *active = p.find("active")->asBool() ? "1" : "0";
+                    return p.find("dock")->asString();
+                }
+            return std::string("?");
+        };
+        CHECK(dockOf("hierarchy") == "left" && dockOf("output") == "bottom" && dockOf("history") == "right", "default web docks");
+        std::string act;
+        dockOf("profiler", &act);
+        CHECK(act == "0", "profiler is not the front tab of the bottom dock");
+        CHECK(ok(r2("panel.move", "{\"name\":\"profiler\",\"dock\":\"left\",\"before\":\"assets\"}")), "panel.move before");
+        CHECK(w.session().layout().panelsInDock("left")[1].id.name == "profiler", "inserted before assets");
+        CHECK(ok(r2("panel.activate", "{\"name\":\"hierarchy\"}")) && w.session().layout().findPanel("hierarchy")->active &&
+              !w.session().layout().findPanel("profiler")->active, "panel.activate");
+        CHECK(ok(r2("panel.dock", "{\"dock\":\"bottom\",\"size\":250,\"collapsed\":true}")), "panel.dock");
+        CHECK(!ok(r2("panel.dock", "{\"dock\":\"bottom\"}")) && !ok(r2("panel.dock", "{\"dock\":\"top\",\"size\":3}")), "panel.dock validation");
+        CHECK(!ok(r2("panel.move", "{\"name\":\"nope\",\"dock\":\"left\"}")), "panel.move unknown panel");
+        const std::string saved = w.layoutJson();
+        CHECK(ok(r2("panel.reset")) && dockOf("profiler") == "bottom", "panel.reset");
+        CHECK(w.setLayoutJson(saved) && dockOf("profiler") == "left" && w.session().layout().docks().at("bottom").collapsed, "layout restore");
+        CHECK(w.sessionJson().find("\"dock\":\"left\"") != std::string::npos, "SessionSerializer includes docking");
+        WebEditorHost w2;
+        std::string importErr;
+        CHECK(w2.projectImport(w.projectExport(), importErr) && w2.session().layout().findPanel("profiler")->dock == "left",
+              "layout travels with the project");
+        // A layout from before docking existed gets default docks.
+        fm::PanelLayout old;
+        CHECK(w2.setLayoutJson(old.serialize()) && w2.session().layout().findPanel("output")->dock == "bottom", "old layouts upgraded");
+    }
+
+    // ---- RHI recording: WebGL2 command stream vs Null backend ------------------------------------
+    {
+        WebEditorHost w;
+        auto r2 = [&](const std::string& id, const std::string& a = "{}") { return w.executeCommand(id, a); };
+        r2("scene.create_root", "{\"type\":\"Node3D\"}");
+        std::uint64_t box = idOf(r2("node.create", "{\"type\":\"MeshInstance3D\",\"name\":\"Box\"}"));
+        r2("node.create", "{\"type\":\"RigidBody3D\",\"name\":\"Body\"}");
+        r2("node.select", "{\"id\":" + std::to_string(box) + "}");
+        r2("tool.move");
+        const int draws = w.renderPrepare(800, 600);
+        CHECK(draws >= 2 && w.lineVertexCount() > 0 && w.overlayVertexCount() > 0, "frame has meshes, grid and gizmo");
+
+        fm::webgl2::CommandStream cs;
+        fm::webgl2::StreamPipeline pm(fm::webgl2::PipelineKind::LitMesh), pl(fm::webgl2::PipelineKind::Lines), po(fm::webgl2::PipelineKind::Overlay);
+        fm::webgl2::StreamBuffer lines(fm::webgl2::kLines, 0), overlay(fm::webgl2::kOverlay, 0);
+        std::vector<std::unique_ptr<fm::webgl2::StreamBuffer>> vb, ib, views;
+        for (int i = 0; i < w.meshCount(); ++i) {
+            vb.push_back(std::make_unique<fm::webgl2::StreamBuffer>(fm::webgl2::kMeshVertexBase + i, 0));
+            ib.push_back(std::make_unique<fm::webgl2::StreamBuffer>(fm::webgl2::kMeshIndexBase + i, 0));
+        }
+        for (int i = 0; i < draws; ++i)
+            views.push_back(std::make_unique<fm::webgl2::StreamBuffer>(fm::webgl2::kDraws, 0, std::uint32_t(i * WebEditorHost::kDrawStride * 4)));
+        fm::web::WebFrameBindings b;
+        b.meshVertices = [&](int i) -> fm::RHIBuffer* { return vb[std::size_t(i)].get(); };
+        b.meshIndices = [&](int i) -> fm::RHIBuffer* { return ib[std::size_t(i)].get(); };
+        b.drawRecord = [&](int i) -> fm::RHIBuffer* { return views[std::size_t(i)].get(); };
+        b.lines = &lines; b.overlay = &overlay;
+        b.meshPipeline = &pm; b.linePipeline = &pl; b.overlayPipeline = &po;
+        CHECK(fm::web::recordEditorFrame(w, cs, b), "stream recording ok");
+        CHECK(cs.stats().indexedDraws == std::uint32_t(draws) && cs.stats().draws == 2 && cs.stats().unsupported == 0, "stream draw counts");
+        const auto& wd = cs.words();
+        CHECK(!wd.empty() && wd.front() == fm::webgl2::OP_BEGIN && wd.back() == fm::webgl2::OP_END, "stream framed by BEGIN/END");
+        // Decode: every op has the documented size; count ops.
+        std::size_t i = 0, idxOps = 0, mats = 0;
+        bool sizesOk = true;
+        while (i < wd.size()) {
+            const std::uint32_t op = wd[i++];
+            std::size_t n = op == 1 || op == 2 ? 0 : op == 3 || op == 4 || op == 7 ? 4 : op == 5 || op == 9 ? 1 : op == 6 ? 16 : op == 8 ? 3 : op == 10 ? 2 : op == 11 ? 4 : 999;
+            if (n == 999 || i + n > wd.size()) { sizesOk = false; break; }
+            if (op == 11) ++idxOps;
+            if (op == 7) ++mats;
+            i += n;
+        }
+        CHECK(sizesOk && idxOps == std::size_t(draws) && mats == std::size_t(draws), "stream decodes; one MATERIAL per mesh draw");
+
+        auto dev = fm::createDefaultBackend(fm::BackendType::Null);
+        auto cl = dev->createCommandList();
+        auto m1 = dev->createPipeline(), m2 = dev->createPipeline(), m3 = dev->createPipeline();
+        auto buf = dev->createBuffer(16);
+        fm::web::WebFrameBindings nb;
+        nb.meshVertices = nb.meshIndices = nb.drawRecord = [&](int) { return buf.get(); };
+        nb.lines = nb.overlay = buf.get();
+        nb.meshPipeline = m1.get(); nb.linePipeline = m2.get(); nb.overlayPipeline = m3.get();
+        CHECK(fm::web::recordEditorFrame(w, *cl, nb), "null recording ok");
+        auto* ncl = dynamic_cast<fm::nullrhi::NullCommandList*>(cl.get());
+        std::size_t nIdx = 0, nPlain = 0;
+        std::uint64_t nIndices = 0;
+        for (const auto& d : ncl->draws) { if (d.indexed) { ++nIdx; nIndices += d.count; } else ++nPlain; }
+        CHECK(ncl->began && ncl->ended && nIdx == std::size_t(draws) && nPlain == 2 && nIndices == cs.stats().indices,
+              "Null RHI captured the same draws as the WebGL2 stream");
+        // Pipeline state reached the Null pipeline objects (deferred-state contract).
+        auto* np = dynamic_cast<fm::nullrhi::NullPipeline*>(m1.get());
+        CHECK(np && np->material().baseColor.w == 1.0f, "material set on the mesh pipeline");
+        // Picking: the box under the projected centre of its bounds.
+        CHECK(w.pickAt(-10.0f, -10.0f) == 0, "pick outside viewport");
     }
 
     std::printf("\n%d passed, %d failed\n", gPass, gFail);

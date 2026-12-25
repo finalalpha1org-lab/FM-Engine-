@@ -7,10 +7,15 @@
 #
 #   web-preview/wasm/fm_editor.wasm   (WASI reactor: exports memory,
 #                                      _initialize and the fm_* C ABI)
+#   web-preview/wasm/fm_engine.js     (single-file artifact: the same module
+#                                      base64-embedded + sha256 + ABI version;
+#                                      this is what the page loads/deploys)
 #
-# web-preview/js/wasm.js loads it directly with WebAssembly.instantiate and a
+# web-preview/js/wasm.js instantiates it with WebAssembly.instantiate and a
 # minimal WASI import object — no generated JS glue. Both toolchains below
 # produce the same export names (export_name attributes in web_main.cpp).
+# The export list and ABI version come from web-preview/js/abi.js (the same
+# list the page's loader guard checks); any mismatch fails the build.
 #
 # Toolchain selection (FM_WASM_TOOLCHAIN=zig|emcc, default: zig if found):
 #   zig  >= 0.14   pip install ziglang==0.14.1   (python -m ziglang)
@@ -34,7 +39,13 @@ SOURCES=(
     "$REPO_ROOT/engine/rendering/PrimitiveMeshes.cpp"
     "$REPO_ROOT/engine/rhi/null/NullBackend.cpp"
     "$REPO_ROOT/engine/rhi/BackendFactory.cpp"
+    "$REPO_ROOT/engine/scripting/ClassDB.cpp"
+    "$REPO_ROOT/engine/scripting/ScriptServer.cpp"
+    "$REPO_ROOT/engine/animation/AnimationClip.cpp"
+    "$REPO_ROOT/engine/audio/AudioMixer.cpp"
 )
+# Subsystem guards: the AudioMixer export group is WebAudio-only.
+DEFINES=(-DFM_WEBAUDIO=1)
 INCLUDES=()
 for d in . engine engine/core engine/ecs engine/physics engine/audio engine/platform engine/rendering \
          engine/animation engine/editor engine/debug engine/media engine/asset engine/scripting \
@@ -43,24 +54,17 @@ for d in . engine engine/core engine/ecs engine/physics engine/audio engine/plat
 done
 # Single-threaded WASI: std::mutex & friends become no-ops (see the header).
 COMPAT=(-include "$SCRIPT_DIR/wasi/fm_wasi_compat.h")
-# Every export the browser needs; the build fails if one is missing.
-EXPORTS=(
-    fm_alloc fm_free fm_out_ptr fm_out_len
-    fm_editor_version fm_editor_state_version fm_editor_playing
-    fm_editor_command fm_editor_snapshot fm_editor_palette fm_editor_drain_log
-    fm_editor_project_new fm_editor_project_export fm_editor_project_import
-    fm_editor_scene_export fm_editor_scene_import
-    fm_editor_tick fm_editor_pointer fm_editor_wheel fm_editor_key
-    fm_editor_render fm_editor_camera_ptr fm_editor_draw_ptr fm_editor_draw_count
-    fm_editor_line_ptr fm_editor_line_count fm_editor_overlay_ptr fm_editor_overlay_count
-    fm_editor_layout fm_editor_mesh_count fm_editor_mesh_name fm_editor_mesh_vertices
-    fm_editor_mesh_vertex_count fm_editor_mesh_indices fm_editor_mesh_index_count
-    fm_engine_init fm_engine_tick fm_engine_shutdown fm_engine_set_rotation fm_engine_set_zoom
-    fm_engine_set_camera fm_engine_get_view_matrix fm_engine_get_proj_matrix fm_engine_get_entity_matrix
-    fm_engine_get_entity_count fm_engine_get_entity_position fm_engine_set_entity_position
-    fm_engine_get_stats fm_engine_set_fps fm_engine_get_engine_version fm_engine_is_initialized
-    fm_engine_webgpu_available
-)
+# Every export the browser needs, parsed from js/abi.js (BEGIN/END EXPORTS);
+# the build fails if one is missing or the ABI versions disagree.
+ABI_JS="$SCRIPT_DIR/js/abi.js"
+mapfile -t EXPORTS < <(sed -n '/BEGIN EXPORTS/,/END EXPORTS/p' "$ABI_JS" | grep -oE "'fm_[a-z0-9_]+'" | tr -d "'")
+[ "${#EXPORTS[@]}" -gt 0 ] || { echo "::error::no exports parsed from $ABI_JS" >&2; exit 1; }
+ABI_JS_VERSION="$(grep -oE 'version: [0-9]+' "$ABI_JS" | head -1 | grep -oE '[0-9]+')"
+ABI_CPP_VERSION="$(grep -oE '^#define FM_ENGINE_ABI_VERSION [0-9]+' "$REPO_ROOT/web_main.cpp" | grep -oE '[0-9]+$')"
+if [ "$ABI_JS_VERSION" != "$ABI_CPP_VERSION" ]; then
+    echo "::error::ABI version mismatch: js/abi.js=$ABI_JS_VERSION web_main.cpp=$ABI_CPP_VERSION" >&2
+    exit 1
+fi
 
 find_zig() {
     if [ -n "${ZIG:-}" ]; then echo "$ZIG"; return 0; fi
@@ -102,7 +106,7 @@ if [ "$TOOLCHAIN" = zig ]; then
         obj="$OBJ_DIR/$(basename "${src%.cpp}").o"
         echo "  c++ $(basename "$src")"
         # shellcheck disable=SC2086
-        $ZIGCMD c++ -target wasm32-wasi -std=c++17 $OPT "${COMPAT[@]}" "${INCLUDES[@]}" \
+        $ZIGCMD c++ -target wasm32-wasi -std=c++17 $OPT "${COMPAT[@]}" "${DEFINES[@]}" "${INCLUDES[@]}" \
             -c "$src" -o "$obj" >>"$LOG" 2>&1 || fail "compiling $(basename "$src")"
         OBJS+=("$obj")
     done
@@ -112,7 +116,7 @@ if [ "$TOOLCHAIN" = zig ]; then
 elif [ "$TOOLCHAIN" = emcc ]; then
     command -v emcc >/dev/null 2>&1 || fail "emcc not found (eval \"\$(emsdk env)\")"
     EXP_LIST="$(printf '"_%s",' "${EXPORTS[@]}")"
-    emcc "${SOURCES[@]}" "${COMPAT[@]}" "${INCLUDES[@]}" -std=c++17 $OPT $STRIP \
+    emcc "${SOURCES[@]}" "${COMPAT[@]}" "${DEFINES[@]}" "${INCLUDES[@]}" -std=c++17 $OPT $STRIP \
         -sSTANDALONE_WASM=1 --no-entry -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=33554432 \
         -sEXPORTED_FUNCTIONS="[${EXP_LIST%,}]" -sERROR_ON_UNDEFINED_SYMBOLS=1 \
         -o "$OUT" >>"$LOG" 2>&1 || fail "emcc"
@@ -132,9 +136,29 @@ const need = ["memory", ...process.argv.slice(2)];
 const missing = need.filter((n) => !have.has(n));
 if (missing.length) { console.error("missing exports: " + missing.join(", ")); process.exit(1); }
 const imports = WebAssembly.Module.imports(m).map((i) => i.module + "." + i.name);
-console.log("  exports OK (" + need.length + "), imports: " + imports.join(", "));
+const extra = [...have].filter((n) => !need.includes(n) && n !== "_initialize");
+console.log("  exports OK (" + need.length + " required incl. memory, " + have.size + " total" +
+            (extra.length ? "; not in abi.js: " + extra.join(", ") : "") + ")");
+console.log("  imports: " + imports.join(", "));
 ' "$OUT" "${EXPORTS[@]}" || fail "export check"
 fi
 
-echo "[FM Engine] Done: $OUT ($(wc -c < "$OUT") bytes)"
+# Single-file artifact: the module embedded as base64 in one JS file that
+# also carries its ABI version, byte length and sha256 (checked by the
+# loader). The payload line is plain JSON so the loader parses it without
+# eval; the file is still valid JS (<script src> sets globalThis.FM_ENGINE_MODULE).
+SINGLE="$OUT_DIR/fm_engine.js"
+WASM_SHA="$(sha256sum "$OUT" | cut -d' ' -f1)"
+WASM_LEN="$(wc -c < "$OUT")"
+{
+    echo "// FM Engine — single-file WebAssembly module (generated by web-preview/build-wasm.sh; do not edit)"
+    echo "// toolchain: $TOOLCHAIN $OPT; abi: $ABI_CPP_VERSION; exports: ${#EXPORTS[@]}"
+    printf 'globalThis.FM_ENGINE_MODULE = {"format":"fm-single-file-1","abi":%s,"toolchain":"%s","bytes":%s,"sha256":"%s","wasm":"' \
+        "$ABI_CPP_VERSION" "$TOOLCHAIN" "$WASM_LEN" "$WASM_SHA"
+    base64 -w0 "$OUT"
+    echo '"};'
+} > "$SINGLE"
+
+echo "[FM Engine] Done: $OUT ($WASM_LEN bytes, sha256 $WASM_SHA)"
+echo "[FM Engine] Single file: $SINGLE ($(wc -c < "$SINGLE") bytes, abi $ABI_CPP_VERSION, ${#EXPORTS[@]} exports)"
 echo "  Serve:  cd web-preview && python3 -m http.server 8080 --bind 0.0.0.0"

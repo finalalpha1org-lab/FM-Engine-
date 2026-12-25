@@ -536,6 +536,7 @@ public:
             return pickBounds(e, mn, mx);
         });
         session_.viewport().camera().setOrbit(0.7f, 0.45f, 12.0f);
+        ensureWebPanels();
         projectNew("New Project");
         log("info", "editor", std::string(kEditorVersion) + " ready");
     }
@@ -652,7 +653,7 @@ public:
                         session_.viewport().camera().setTarget(Vec3(float(t->asArray()[0].asNumber()), float(t->asArray()[1].asNumber()),
                                                                     float(t->asArray()[2].asNumber())));
                 if (auto* l = ed->find("layout"))
-                    if (l->type() == JsonValue::Type::String) session_.layout().deserialize(l->asString());
+                    if (l->type() == JsonValue::Type::String) setLayoutJson(l->asString());
             }
         }
         std::string open;
@@ -967,8 +968,13 @@ public:
         // Panel layout (PanelLayout from Studio.h).
         w.key("layout").beginArray();
         for (const auto& p : session_.layout().panels())
-            w.beginObject().kv("name", p.id.name).kv("display", p.id.displayName).kv("visible", p.visible).kv("order", p.order).endObject();
+            w.beginObject().kv("name", p.id.name).kv("display", p.id.displayName).kv("visible", p.visible).kv("order", p.order)
+                .kv("dock", p.dock).kv("active", p.active).endObject();
         w.endArray();
+        w.key("docks").beginObject();
+        for (const auto& [zone, z] : session_.layout().docks())
+            w.key(zone).beginObject().kv("size", z.size).kv("collapsed", z.collapsed).endObject();
+        w.endObject();
         // File system dock (AssetRegistry).
         w.key("files").beginArray();
         for (const auto& d : dirs_) w.beginObject().kv("path", d).kv("dir", true).endObject();
@@ -1035,6 +1041,35 @@ public:
         return it == nodes_.end() ? nullptr : &it->second;
     }
     std::uint64_t selection() const { return selectedUid_; }
+
+    // ---- panel layout (PanelLayout / SessionSerializer from Studio.h) --------
+    // Dock zones the web editor shell renders. Panels whose dock is empty
+    // (the native Studio panels such as "flow" or "cvars") are kept in the
+    // layout but not shown by the web shell.
+    static bool isWebDock(const std::string& d) { return d == "left" || d == "right" || d == "bottom" || d == "float"; }
+    std::string layoutJson() const { return session_.layout().serialize(); }
+    // Replaces the layout (e.g. restored from browser storage). Unknown or
+    // missing web panels are re-added with their default dock.
+    bool setLayoutJson(const std::string& text) {
+        bool ok = session_.layout().deserialize(text);
+        ensureWebPanels();
+        bump();
+        return ok;
+    }
+    void resetLayout() {
+        session_.layout() = PanelLayout();
+        ensureWebPanels();
+    }
+    // Full SessionSerializer output (layout + selection + play state).
+    std::string sessionJson() const { return session_.serialize(); }
+
+    // ---- picking --------------------------------------------------------------
+    // Node id under viewport pixel (x, y) of the last render size, 0 if none.
+    // Pure query: selection is not changed (pointer() does that on click).
+    std::uint64_t pickAt(float x, float y) {
+        Entity e = session_.viewport().pickEntityAt(x, y);
+        return e.isValid() ? uidOf(e) : 0;
+    }
     const std::map<std::string, FileEntry>& files() const { return files_; }
     std::string sceneJson() const {
         JsonWriter w;
@@ -1189,6 +1224,41 @@ private:
     std::vector<float> draws_, lines_, overlay_;
 
     void bump() { ++stateVersion_; }
+
+    // Registers the web shell's panels in PanelLayout with Godot-like
+    // default docks, without touching panels the user already placed.
+    void ensureWebPanels() {
+        struct Spec { const char* name; const char* display; const char* dock; };
+        static const Spec kSpecs[] = {
+            {"hierarchy", "Scene", "left"},  {"assets", "FileSystem", "left"},
+            {"inspector", "Inspector", "right"}, {"node", "Node", "right"}, {"history", "History", "right"},
+            {"output", "Output", "bottom"},  {"debugger", "Debugger", "bottom"}, {"profiler", "Profiler", "bottom"},
+        };
+        PanelLayout& L = session_.layout();
+        for (const Spec& sp : kSpecs) {
+            if (!L.findPanel(sp.name)) L.addPanel({sp.name, sp.display}, L.panelCount());
+            PanelLayout::PanelEntry* e = L.findPanel(sp.name);
+            e->id.displayName = sp.display;
+            if (isWebDock(e->dock)) continue;
+            // Not placed yet: append to its default dock in spec order (tab
+            // order), without stealing the front tab of that dock.
+            L.movePanelToDock(sp.name, sp.dock, -1);
+            L.findPanel(sp.name)->active = false;
+        }
+        static const std::pair<const char*, float> kSizes[] = {{"left", 260.0f}, {"right", 310.0f}, {"bottom", 190.0f}};
+        for (const auto& [zone, size] : kSizes)
+            if (!L.docks().count(zone)) L.setDockSize(zone, size);
+        for (const char* zone : {"left", "right", "bottom", "float"}) {
+            // Exactly one active tab per zone.
+            bool seen = false;
+            for (auto& p : L.panels()) {
+                if (p.dock != zone) continue;
+                if (p.active && seen) p.active = false;
+                if (p.active) seen = true;
+            }
+            L.ensureActive(zone);
+        }
+    }
 
     // ---- node bookkeeping ----
     void bindNode(const Entity& e, const NodeData& d) {
@@ -1555,6 +1625,8 @@ private:
             {"fs.write", "Write File", "FileSystem"},       {"fs.delete", "Delete File", "FileSystem"},
             {"fs.rename", "Rename / Move File", "FileSystem"}, {"fs.mkdir", "New Folder", "FileSystem"},
             {"fs.select", "Select File", "FileSystem"},     {"panel.toggle", "Toggle Panel", "View"},
+            {"panel.move", "Move Panel to Dock", "View"},    {"panel.activate", "Activate Panel Tab", "View"},
+            {"panel.dock", "Resize / Collapse Dock", "View"}, {"panel.reset", "Reset Layout", "View"},
             {"fs.read", "Read Text File", "FileSystem"},
         };
         return cmds;
@@ -1880,11 +1952,55 @@ private:
                 if (p.id.name == name) {
                     if (a.has("visible")) session_.layout().setPanelVisible(p.id, a.boolean("visible"));
                     else session_.layout().togglePanel(p.id);
+                    if (!p.visible) p.active = false;
+                    if (!p.dock.empty()) session_.layout().ensureActive(p.dock);
                     return true;
                 }
             }
             err = "unknown panel '" + name + "'";
             return false;
+        }
+        if (id == "panel.move") {
+            // Dock a panel tab into a zone at a tab index (-1 = last).
+            std::string name = a.str("name"), dock = a.str("dock");
+            if (!isWebDock(dock)) { err = "unknown dock '" + dock + "' (left, right, bottom, float)"; return false; }
+            int index = a.has("index") ? static_cast<int>(a.num("index", -1)) : -1;
+            if (a.has("before")) {
+                // Insert in front of another panel of that dock (as shown in
+                // its tab strip); unknown / same name = append.
+                const std::string before = a.str("before");
+                int k = 0;
+                index = -1;
+                for (const auto& p : session_.layout().panels()) {
+                    if (p.dock != dock || p.id.name == name) continue;
+                    if (p.id.name == before) { index = k; break; }
+                    ++k;
+                }
+            }
+            if (!session_.layout().movePanelToDock(name, dock, index)) { err = "unknown panel '" + name + "'"; return false; }
+            return true;
+        }
+        if (id == "panel.activate") {
+            std::string name = a.str("name");
+            if (!session_.layout().setActivePanel(name)) { err = "unknown panel '" + name + "'"; return false; }
+            return true;
+        }
+        if (id == "panel.dock") {
+            // Zone geometry: {dock, size?, collapsed?}.
+            std::string dock = a.str("dock");
+            if (!isWebDock(dock)) { err = "unknown dock '" + dock + "' (left, right, bottom, float)"; return false; }
+            if (!a.has("size") && !a.has("collapsed")) { err = "expected size and/or collapsed"; return false; }
+            if (a.has("size")) {
+                float size = static_cast<float>(a.num("size", 0));
+                if (!(size >= 0.0f && size <= 4096.0f)) { err = "size must be in [0, 4096]"; return false; }
+                session_.layout().setDockSize(dock, size);
+            }
+            if (a.has("collapsed")) session_.layout().setDockCollapsed(dock, a.boolean("collapsed"));
+            return true;
+        }
+        if (id == "panel.reset") {
+            resetLayout();
+            return true;
         }
         // ---------------- run ----------------
         if (id == "game.play" || id == "game.play_current") {
