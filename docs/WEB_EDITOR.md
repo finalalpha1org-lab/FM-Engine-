@@ -137,5 +137,7 @@ with a "rotate your device" hint (the engine keeps running underneath).
   shim makes locks no-ops).
 - Signals: only the listed node signals exist. Script methods are called
   with no arguments.
-- The emcc path is built in CI (non-blocking) but was not run in this
-  environment.
+- The emcc path is built and end-to-end tested in CI (non-blocking job);
+  emcc is not available in the development sandbox. Besides WASI, an emcc
+  build imports `env.emscripten_notify_memory_growth` and `env._tzset_js`;
+  the loader implements the latter as UTC, matching the zig/WASI build.

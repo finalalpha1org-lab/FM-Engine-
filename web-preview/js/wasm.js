@@ -199,7 +199,25 @@
     }
     let memory = null;
     const wasi = makeWasi(() => memory, o.onStdout || console.log, o.onStderr || console.error);
-    const imports = { wasi_snapshot_preview1: wasi, env: { emscripten_notify_memory_growth() {} } };
+    // env: the only non-WASI hooks an emcc STANDALONE_WASM build imports.
+    // The editor runs in UTC, exactly like the zig/WASI build (WASI has no
+    // timezone): _tzset_js reports offset 0, no DST, zone name "UTC".
+    const env = {
+      emscripten_notify_memory_growth() {},
+      _tzset_js(timezonePtr, daylightPtr, stdNamePtr, dstNamePtr) {
+        const dv = new DataView(memory.buffer);
+        if (timezonePtr) dv.setInt32(timezonePtr, 0, true);
+        if (daylightPtr) dv.setInt32(daylightPtr, 0, true);
+        // Current emsdk passes two char buffers; older releases passed a
+        // single char** here, which must not be written as a string.
+        if (arguments.length >= 4) {
+          for (const p of [stdNamePtr, dstNamePtr]) {
+            if (p) new Uint8Array(memory.buffer, p, 4).set([85, 84, 67, 0]);  // "UTC\0"
+          }
+        }
+      },
+    };
+    const imports = { wasi_snapshot_preview1: wasi, env };
     const missing = WebAssembly.Module.imports(module)
       .filter((i) => i.kind === 'function' && !(imports[i.module] && typeof imports[i.module][i.name] === 'function'))
       .map((i) => i.module + '.' + i.name);
