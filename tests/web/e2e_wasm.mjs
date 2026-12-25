@@ -12,7 +12,14 @@ const WEB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../we
 globalThis.fetch = async (url) => { const b = fs.readFileSync(WEB + url); return { ok: true, status: 200, arrayBuffer: async () => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) }; };
 await import(WEB + 'js/wasm.js');
 await import(WEB + 'js/renderer.js');
-let pass = 0, fail = 0; const ok = (c, m) => { if (c) pass++; else { fail++; console.log('FAIL', m); } };
+// On GitHub Actions, failures are also emitted as ::error:: annotations so
+// they are readable through the checks API without downloading logs.
+const GHA = !!process.env.GITHUB_ACTIONS;
+const annotate = (m) => { if (GHA) console.log('::error title=e2e_wasm::' + String(m).replace(/\r?\n/g, ' | ').slice(0, 900)); };
+const fatalExit = (e) => { console.log('FATAL', e && e.stack || e); annotate('FATAL ' + (e && e.stack || e)); process.exit(1); };
+process.on('uncaughtException', fatalExit);
+process.on('unhandledRejection', fatalExit);
+let pass = 0, fail = 0; const ok = (c, m) => { if (c) pass++; else { fail++; console.log('FAIL', m); annotate('FAIL ' + m); } };
 const stdout = [];
 const t0 = performance.now();
 const ed = await FMWasm.load('wasm/fm_editor.wasm', { onStdout: (l) => stdout.push(l), onStderr: (l) => stdout.push('E:' + l) });
