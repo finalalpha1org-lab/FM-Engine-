@@ -12,6 +12,11 @@
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { webcrypto } from 'crypto';
+
+// Browsers always expose WebCrypto; Node < 19 (e.g. the emsdk image) only via
+// the crypto module. The loader's sha256 check needs crypto.subtle.
+if (!globalThis.crypto || !globalThis.crypto.subtle) globalThis.crypto = webcrypto;
 const WEB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../web-preview') + '/';
 globalThis.fetch = async (url) => { const b = fs.readFileSync(WEB + url); return { ok: true, status: 200, arrayBuffer: async () => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) }; };
 await import(WEB + 'js/abi.js');
