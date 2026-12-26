@@ -64,12 +64,16 @@ if(MSVC)
 endif()
 
 # ---- Engine core (header-first library) ----------------------------------
-# Exposes engine/core to anything that links against it.
+# Exposes the engine include roots to anything that links against it.
+# engine/core is deliberately NOT a search root: it contains Math.h, Assert.h,
+# Memory.h and Time.h, which on case-insensitive filesystems (Windows, macOS)
+# shadow the C headers <math.h>/<assert.h>/<memory.h>/<time.h> that <cmath> etc.
+# include. Use "core/X.h" instead.
 # Later modules (platform, ecs, physics, rhi) plug in here as real libraries.
 add_library(FMEngineCore INTERFACE)
 target_include_directories(FMEngineCore INTERFACE
+    ${CMAKE_CURRENT_SOURCE_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}/engine
-    ${CMAKE_CURRENT_SOURCE_DIR}/engine/core
     ${CMAKE_CURRENT_SOURCE_DIR}/engine/platform
     ${CMAKE_CURRENT_SOURCE_DIR}/engine/ecs
     ${CMAKE_CURRENT_SOURCE_DIR}/engine/physics
@@ -1535,8 +1539,6 @@ fm_test_link_sanitizers(environment_state_test)
 # LayeredMaterial (TextureCraft/MaterialCraft-style layer stack + MaterialNodes WGSL) tests.
 add_executable(layered_material_test tests/layered_material_test.cpp engine/rhi/null/NullBackend.cpp)
 target_link_libraries(layered_material_test PRIVATE FMEngineCore)
-# LayeredMaterial.h -> MaterialNodes.h -> scripting/Flow.h includes "shared/Json.h" (repo-root relative).
-target_include_directories(layered_material_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 fm_test_flags(layered_material_test -fsanitize=address,undefined -fno-omit-frame-pointer -g)
 fm_test_link_sanitizers(layered_material_test)
 
