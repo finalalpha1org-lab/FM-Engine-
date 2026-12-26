@@ -65,3 +65,39 @@ test('buildExportPackageFiles produces index.html, manifest.json, and binary .fm
   assert.equal(manifest.nodeCount, 7);
   assert.equal(manifest.projectArchive, 'Sky_Stage_1.fm');
 });
+
+test('buildPlatformExportPackageFiles produces complete packaging sets for Windows, macOS, Android, iOS, Console', () => {
+  const fmBytes = new Uint8Array([70, 77, 80, 82]);
+
+  // Windows Desktop .exe
+  const win = pm.buildPlatformExportPackageFiles({ platform: 'windows', projectName: 'My Super Game', fmBytes });
+  assert.ok(win['My_Super_Game.fm'] instanceof Uint8Array);
+  assert.ok(win['build_windows_exe.bat'].includes('Building My Super Game Windows 64-bit'));
+  assert.ok(win['run_game.bat'].includes('My_Super_Game.exe'));
+  assert.ok(win['main_windows.cpp'].includes('WinMain'));
+  assert.ok(win['FMGame.exe.manifest'].includes('PerMonitorV2'));
+
+  // macOS Desktop .app
+  const mac = pm.buildPlatformExportPackageFiles({ platform: 'macos', projectName: 'My Super Game', fmBytes });
+  assert.ok(mac['Contents/Resources/My_Super_Game.fm'] instanceof Uint8Array);
+  assert.ok(mac['Contents/Info.plist'].includes('CFBundleExecutable'));
+  assert.ok(mac['build_macos.sh'].includes('My_Super_Game.app'));
+
+  // Android Mobile .apk
+  const android = pm.buildPlatformExportPackageFiles({ platform: 'android', projectName: 'My Super Game', fmBytes });
+  assert.ok(android['app/src/main/assets/My_Super_Game.fm'] instanceof Uint8Array);
+  assert.ok(android['app/src/main/AndroidManifest.xml'].includes('android.app.NativeActivity'));
+  assert.ok(android['build.gradle'].includes('compileSdk 34'));
+
+  // iOS / iPhone .ipa
+  const ios = pm.buildPlatformExportPackageFiles({ platform: 'ios', projectName: 'My Super Game', fmBytes });
+  assert.ok(ios['assets/My_Super_Game.fm'] instanceof Uint8Array);
+  assert.ok(ios['Info.plist'].includes('UIRequiredDeviceCapabilities'));
+  assert.ok(ios['CMakeLists.txt'].includes('CMAKE_SYSTEM_NAME iOS'));
+
+  // Console / Steam Deck
+  const consolePkg = pm.buildPlatformExportPackageFiles({ platform: 'console', projectName: 'My Super Game', fmBytes });
+  assert.ok(consolePkg['My_Super_Game.fm'] instanceof Uint8Array);
+  assert.ok(consolePkg['CMakeLists.txt'].includes('My_Super_Game_console'));
+});
+

@@ -1335,20 +1335,15 @@ public:
             Entity player = createNode("CharacterBody3D", "Player", root);
             scene_.getTransform(player).position = Vec3(0, 1.0f, 0);
             select(uidOf(root));
-        } else {
-            Entity root = createNode("Node3D", "Main", nullEntity);
-            createNode("DirectionalLight3D", "SunLight", root);
-            createNode("Camera3D", "MainCamera", root);
-            select(uidOf(root));
+            scenePath_ = "res://main.fm";
+            settings_.mainScene = scenePath_;
+            writeFile(scenePath_, packContainer(kSceneMagic, sceneJson()), true);
         }
         env_ = WorldEnvironmentSettings();
         if (tid == "starter_3d") env_.applyPreset("clear_day");
         else env_.applyPreset("studio");
         giSummary_ = env_.evaluateGI();
         initDefaultMaterials();
-        scenePath_ = "res://main.fm";
-        settings_.mainScene = scenePath_;
-        writeFile(scenePath_, packContainer(kSceneMagic, sceneJson()), true);
         dirty_ = false;
         bump();
     }

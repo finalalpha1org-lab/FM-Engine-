@@ -1,0 +1,109 @@
+name: Build Desktop & Multi-Platform Executables
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ['v*']
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # 1. Windows PC 64-bit Executable (.exe)
+  # ---------------------------------------------------------------------------
+  build-windows:
+    name: Windows PC 64-bit (.exe)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure CMake for Windows
+        run: cmake -B build -G "Visual Studio 17 2022" -A x64 -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build Windows Executable
+        run: cmake --build build --config Release --target fm_engine_demo --parallel
+
+      - name: Package Windows Binary
+        shell: bash
+        run: |
+          mkdir -p dist/windows-x64
+          cp build/Release/fm_engine_demo.exe dist/windows-x64/fm_engine.exe
+          echo "FM Engine 4.8 Windows Standalone Runner" > dist/windows-x64/README.txt
+          cd dist
+          7z a ../fm-engine-windows-x64.zip windows-x64/*
+
+      - name: Upload Windows Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fm-engine-windows-x64
+          path: fm-engine-windows-x64.zip
+          retention-days: 14
+
+  # ---------------------------------------------------------------------------
+  # 2. macOS Universal Executable / Bundle (.app)
+  # ---------------------------------------------------------------------------
+  build-macos:
+    name: macOS Universal (Apple Silicon & Intel)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure CMake for macOS
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+
+      - name: Build macOS Executable
+        run: cmake --build build --config Release --target fm_engine_demo --parallel
+
+      - name: Package macOS Binary
+        run: |
+          mkdir -p dist/macos
+          cp build/fm_engine_demo dist/macos/fm_engine
+          chmod +x dist/macos/fm_engine
+          echo "FM Engine 4.8 macOS Universal Binary (arm64 + x86_64)" > dist/macos/README.txt
+          tar -czvf fm-engine-macos-universal.tar.gz -C dist/macos .
+
+      - name: Upload macOS Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fm-engine-macos-universal
+          path: fm-engine-macos-universal.tar.gz
+          retention-days: 14
+
+  # ---------------------------------------------------------------------------
+  # 3. Linux 64-bit Executable
+  # ---------------------------------------------------------------------------
+  build-linux:
+    name: Linux x86_64 Binary
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake
+
+      - name: Configure CMake for Linux
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release
+
+      - name: Build Linux Executable
+        run: cmake --build build --config Release --target fm_engine_demo --parallel
+
+      - name: Package Linux Binary
+        run: |
+          mkdir -p dist/linux-x64
+          cp build/fm_engine_demo dist/linux-x64/fm_engine
+          chmod +x dist/linux-x64/fm_engine
+          echo "FM Engine 4.8 Linux x86_64 Binary" > dist/linux-x64/README.txt
+          tar -czvf fm-engine-linux-x64.tar.gz -C dist/linux-x64 .
+
+      - name: Upload Linux Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: fm-engine-linux-x64
+          path: fm-engine-linux-x64.tar.gz
+          retention-days: 14

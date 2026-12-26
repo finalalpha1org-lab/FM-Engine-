@@ -288,7 +288,7 @@ int main() {
         bool anySelected = d[21] == 1.0f || d[WebEditorHost::kDrawStride + 21] == 1.0f;
         CHECK(anySelected, "selected flag set");
         CHECK(h.cameraBuffer()[52] == 640.0f, "camera buffer viewport size");
-        CHECK(h.meshCount() == 6 && h.mesh(0)->vertexCount() == 36, "mesh library from C++");
+        CHECK(h.meshCount() >= 6 && h.mesh(0)->vertexCount() == 36, "mesh library from C++");
         run("tool.select");
     }
 

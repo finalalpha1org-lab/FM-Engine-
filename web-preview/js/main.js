@@ -262,7 +262,7 @@
       starBtn));
     }
     const has = shown.some((p) => p.id === pmSel);
-    for (const id of ['pm-edit', 'pm-run', 'pm-dup', 'pm-rename', 'pm-export', 'pm-export-zip', 'pm-remove']) {
+    for (const id of ['pm-edit', 'pm-run', 'pm-dup', 'pm-rename', 'pm-export-dialog', 'pm-export', 'pm-export-zip', 'pm-remove']) {
       if ($(id)) $(id).disabled = !has;
     }
   }
@@ -532,6 +532,7 @@
     ['Project', [
       ['Project Settings…', '', () => openSettings()],
       ['Rename Project…', '', () => renameProject()],
+      ['Export Game (Windows / Mac / Android / iOS / Console)…', 'Ctrl+E', () => openExportGameDialog()],
       ['Export Project (.fm)…', '', () => exportProject()],
       ['Export HTML5 Game (.zip)…', '', () => exportProjectZip()],
       null,

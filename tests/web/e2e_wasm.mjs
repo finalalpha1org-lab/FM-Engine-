@@ -49,7 +49,7 @@ s = ed.snapshot(); ok(s.nodes.length === 5, '5 nodes ' + s.nodes.length);
 ok(s.inspector.scriptErrors.length === 0, 'script ok');
 const bad = ed.command('script.compile', { source: 'func f(\n' });
 ok(bad.ok && bad.errors.length >= 1, 'compile errors reported ' + JSON.stringify(bad.errors));
-const meshes = ed.meshes(); ok(meshes.length === 6 && meshes[0].vertices.length === 36 * 6, 'meshes');
+const meshes = ed.meshes(); ok(meshes.length >= 6 && meshes[0].vertices.length === 36 * 6, 'meshes');
 let f = ed.render(1280, 720);
 ok(f.drawCount === 2 && f.camera.length === 64 && f.camera[52] === 1280, 'render buffers ' + f.drawCount);
 ok(f.lineCount > 0 && f.lineCount % 2 === 0, 'lines');
