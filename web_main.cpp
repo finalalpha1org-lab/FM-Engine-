@@ -49,7 +49,7 @@
 //   1 — editor ABI (fm_editor_*) + legacy fm_engine_* viewport ABI
 //   2 — + scene/selection/command exports, RHI command stream, picking,
 //         dock layout, script/asset/animation/audio subsystem groups
-#define FM_ENGINE_ABI_VERSION 2
+#define FM_ENGINE_ABI_VERSION 3
 
 #if defined(__wasm__)
 #define FM_EXPORT(name) extern "C" __attribute__((export_name(name), used))
@@ -182,6 +182,10 @@ int fm_editor_project_import(const char* data, int len) {
     return ok ? 1 : 0;
 }
 FM_EXPORT("fm_editor_scene_export") int fm_editor_scene_export() { return out(host().sceneExport()); }
+// ABI v3: C++ bake of a LayeredMaterial -> 5 RGBA8 planes (albedo, normal, roughness, metallic, ao)
+// of size*size each in the out buffer. Returns the byte count (0 = unknown material).
+FM_EXPORT("fm_editor_material_bake")
+int fm_editor_material_bake(const char* id, int idLen, int size) { return out(host().materialBakeRGBA(str(id, idLen), size)); }
 FM_EXPORT("fm_editor_scene_import")
 int fm_editor_scene_import(const char* data, int len, const char* path, int pathLen) {
     std::string err;

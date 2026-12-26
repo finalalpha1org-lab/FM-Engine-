@@ -54,6 +54,8 @@
   let flowEditor = null;   // FMFlowEditor instance
   let editor2D = null;     // Dedicated FM2DEditor Canvas 2D workspace
   let materialEditor = null; // FMMaterialEditor workstation
+  let craftHost = null;      // FMCraftHost: embedded TextureCraft / MaterialCraft
+  let matTab = 'layered';    // Materials sub-tab (view only): layered | texturecraft | materialcraft
   let snap = null;         // last snapshot from engine
   let snapVersion = -1;
   let project = null;      // {id, name} of the open project record
@@ -498,7 +500,7 @@
     renderFS();
     renderRight();
     renderScriptWS();
-    if (materialEditor && snap && snap.mode === 'materials') materialEditor.render();
+    if (materialEditor && snap && snap.mode === 'materials' && matTab === 'layered') materialEditor.render();
     renderDebugger();
     renderAnimationPanel();
     renderStatus();
@@ -617,9 +619,14 @@
     $('vptools').hidden = script || flow || mats || is2d || snap.mode === 'game';
     $('scriptws').hidden = !script;
     $('flowws').hidden = !flow;
-    if ($('materialws')) $('materialws').hidden = !mats;
+    if ($('materialws')) $('materialws').hidden = !mats || matTab !== 'layered';
+    if ($('matbar')) $('matbar').hidden = !mats;
+    if ($('craftws')) {
+      $('craftws').hidden = !mats || matTab === 'layered';
+      if (mats && matTab !== 'layered' && craftHost) craftHost.show(matTab);
+    }
     if (flow && flowEditor) requestAnimationFrame(() => flowEditor.render());
-    if (mats && materialEditor) requestAnimationFrame(() => materialEditor.render());
+    if (mats && materialEditor && matTab === 'layered') requestAnimationFrame(() => materialEditor.render());
     if (is2d && editor2D) {
       editor2D.setShowGrid(snap.display.grid);
       editor2D.setTool(snap.tool);
@@ -2698,6 +2705,9 @@
       materialEditor = window.FMMaterialEditor.create($('materialws'), {
         getSnapshot: () => snap,
         cmd: (id, args) => cmd(id, args),
+        // Wasm host only: bake + WGSL come from C++ (LayeredMaterial).
+        bake: ed && typeof ed.materialBake === 'function' ? (id, size) => ed.materialBake(id, size) : null,
+        wgsl: ed && typeof ed.materialBake === 'function' ? (id) => { const r = ed.command('mat.wgsl', { id }); return r.ok ? r.wgsl : ('// ' + r.error); } : null,
         onToast: (m) => toast(m),
         onExportZip: guard(async (mat, filesMap) => {
           const vendor = window.FMVendor || await waitForVendor(3500);
@@ -2708,6 +2718,26 @@
         }),
       });
     }
+    if (window.FMCraftHost && $('craftws') && !craftHost) {
+      craftHost = window.FMCraftHost.create($('craftws'), {
+        onToast: (m) => toast(m),
+        // Files exported by TextureCraft / MaterialCraft go through C++ (fs.write).
+        importFile: (path, bytes) => {
+          const r = /\.(json|txt|md|wgsl)$/i.test(path)
+            ? ed.command('fs.write', { path, text: new TextDecoder().decode(bytes) })
+            : ed.command('fs.write', { path, base64: b64(bytes) });
+          refresh();
+          return r;
+        },
+      });
+    }
+    document.querySelectorAll('#matbar [data-mattab]').forEach((b) => {
+      b.onclick = () => {
+        matTab = b.dataset.mattab;
+        document.querySelectorAll('#matbar [data-mattab]').forEach((x) => x.classList.toggle('on', x === b));
+        refresh(true);  // view-only change: C++ state version did not move
+      };
+    });
   }
 
   // ---------------------------------------------------------------- boot

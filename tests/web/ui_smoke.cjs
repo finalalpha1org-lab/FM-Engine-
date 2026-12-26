@@ -12,7 +12,10 @@ const path = require('path');
 const { JSDOM } = require('jsdom');
 const { indexedDB } = require('fake-indexeddb');
 const ROOT = path.resolve(__dirname, '../../web-preview') + '/';
-let html = fs.readFileSync(ROOT + 'index.html', 'utf8').replace(/<script src="[^"]+"><\/script>/g, '');
+const rawHtml = fs.readFileSync(ROOT + 'index.html', 'utf8');
+// Classic scripts, in page order (the ES-module vendor bundle is optional and not run here).
+const pageScripts = [...rawHtml.matchAll(/<script src="js\/([^"?]+)(?:\?[^"]*)?"><\/script>/g)].map((m) => m[1]);
+let html = rawHtml.replace(/<script src="[^"]+"><\/script>/g, '');
 const dom = new JSDOM(html, { runScripts: 'outside-only', pretendToBeVisual: true, url: 'http://localhost:8080/' });
 const w = dom.window, d = w.document;
 let pass = 0, fail = 0; const ok = (c, m) => { if (c) pass++; else { fail++; console.log('FAIL', m); } };
@@ -34,12 +37,14 @@ function fakeCtx() {
   return new Proxy({}, { get(_, k) {
     if (k in cache) return cache[k];
     if (k === 'getShaderParameter') return cache[k] = () => true;
+    if (k === 'createImageData') return cache[k] = (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) });
     if (k === 'getProgramParameter') return cache[k] = (p, q) => (q === cache.ACTIVE_UNIFORMS ? 0 : true);
     return cache[k] = function () { glCalls[k] = (glCalls[k] || 0) + 1; return {}; };
   }, set(_, k, v) { cache[k] = v; return true; } });
 }
 w.HTMLCanvasElement.prototype.getContext = function (t) { return (this._ctx = this._ctx || fakeCtx()); };
-for (const f of ['abi.js', 'wasm.js', 'renderer.js', 'main.js']) w.eval(fs.readFileSync(ROOT + 'js/' + f, 'utf8'));
+ok(pageScripts.includes('abi.js') && pageScripts.includes('wasm.js') && pageScripts[pageScripts.length - 1] === 'main.js', 'page scripts: ' + pageScripts.join(' '));
+for (const f of pageScripts) w.eval(fs.readFileSync(ROOT + 'js/' + f, 'utf8'));
 const $ = (id) => d.getElementById(id);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 async function until(fn, m, t = 4000) { const s = Date.now(); while (Date.now() - s < t) { if (fn()) return true; await sleep(20); } ok(false, 'timeout: ' + m); return false; }
@@ -56,16 +61,28 @@ const treeNames = () => [...d.querySelectorAll('#tree .n')].map((n) => n.textCon
 (async () => {
   await until(() => !$('pm').hidden || !$('boot-error').hidden, 'boot');
   ok($('boot-error').hidden, 'no boot error: ' + $('boot-error').textContent.slice(0, 300));
-  await until(() => /No projects yet/.test($('pm-list').textContent), 'empty project list');
-  click($('pm-new')); await answerPrompt('Test Game');
+  // First boot seeds one starter project (main.js); then create an empty 3D project
+  // through the template dialog.
+  await until(() => /My First 3D Project/.test($('pm-list').textContent), 'seeded project list');
+  click($('pm-new')); await until(() => $('dlg-newproj').open, 'new project dialog');
+  const tplCards = [...d.querySelectorAll('#np-templates .tpl-card')];
+  ok(tplCards.length >= 3, 'templates listed from C++: ' + tplCards.length);
+  const emptyCard = tplCards.find((c) => /Empty 3D/i.test(c.textContent));
+  ok(!!emptyCard, 'empty 3D template card');
+  click(emptyCard);
+  $('np-name').value = 'Test Game';
+  click($('np-ok'));
   await until(() => !$('editor').hidden, 'editor shown');
-  ok(!$('vpempty').hidden, 'create-root card visible');
+  // main.js opens straight into the workspace (no blocking root card); the
+  // root buttons stay available inside it.
+  ok(treeNames().length === 0 && !!d.querySelector('[data-root="Node3D"]'), 'empty scene, root buttons present');
   click(d.querySelector('[data-root="Node3D"]')); await sleep(30);
   ok(treeNames().length === 1 && $('vpempty').hidden, 'root created: ' + treeNames());
   // Add a RigidBody3D through the Create dialog
   click($('tree-add')); await until(() => $('dlg-create').open, 'create dlg');
-  $('create-search').value = 'rigid'; $('create-search').dispatchEvent(new w.Event('input'));
-  ok(d.querySelectorAll('#create-list .pi').length === 1, 'search filters node types');
+  $('create-search').value = 'rigidbody3d'; $('create-search').dispatchEvent(new w.Event('input'));
+  const hits = [...d.querySelectorAll('#create-list .pi')];
+  ok(hits.length >= 1 && hits.length < 5 && /RigidBody3D/.test(hits[0].textContent) && hits[0].classList.contains('sel'), 'search filters node types: ' + hits.map((e) => e.textContent).join(' | '));
   click($('create-ok')); await sleep(30);
   ok(!$('dlg-create').open && treeNames().length === 2, 'rigid body added: ' + treeNames());
   ok(/RigidBody3D/.test($('rpane-inspector').textContent) && /Mass/.test($('rpane-inspector').textContent), 'inspector shows rigid body');
@@ -89,7 +106,7 @@ const treeNames = () => [...d.querySelectorAll('#tree .n')].map((n) => n.textCon
   // Node tab: connect body_entered to root
   click(tab('node'));
   ok(/body_entered/.test($('rpane-node').textContent), 'signals listed');
-  const sigBtn = [...d.querySelectorAll('#rpane-node .sig')].find((s) => /body_entered/.test(s.textContent)).querySelector('button');
+  const sigBtn = [...d.querySelectorAll('#rpane-node .sig')].find((s) => /body_entered/.test(s.textContent)).querySelector('button[title^="Connect"]');
   click(sigBtn); await until(() => $('dlg-connect').open, 'connect dlg');
   click($('connect-ok')); await sleep(30);
   ok(!$('dlg-connect').open && /→/.test($('rpane-node').textContent), 'signal connected');
@@ -128,7 +145,7 @@ const treeNames = () => [...d.querySelectorAll('#tree .n')].map((n) => n.textCon
   await sleep(150);
   ok(d.querySelectorAll('#pane-output .l').length > 0, 'output log lines');
   // ---- Dock layout (C++ PanelLayout; localStorage persistence) ----
-  ok(zoneTabs('left').join() === 'hierarchy,assets' && zoneTabs('right').join() === 'inspector,node,history' &&
+  ok(zoneTabs('left').join() === 'hierarchy,assets' && zoneTabs('right').join() === 'inspector,environment,node,history' &&
      zoneTabs('bottom').join() === 'output,debugger,profiler', 'default zones: ' + zoneTabs('left') + ' | ' + zoneTabs('right') + ' | ' + zoneTabs('bottom'));
   ok(d.querySelector('.zone[data-zone="float"]').hidden, 'no floating window by default');
   // Drag the FileSystem tab onto the right dock's tab strip.
@@ -159,6 +176,26 @@ const treeNames = () => [...d.querySelectorAll('#tree .n')].map((n) => n.textCon
   ok(zoneOf('debugger') === 'bottom', 'debugger reopened');
   click([...d.querySelectorAll('.mi')].find((m) => /Reset Layout/.test(m.textContent))); await sleep(30);
   ok(zoneOf('profiler') === 'bottom' && zoneTabs('left').join() === 'hierarchy,assets', 'reset layout');
+  // Materials workspace: C++ material maker + built-in TextureCraft / MaterialCraft tabs
+  click(d.querySelector('[data-mode="materials"]')); await sleep(60);
+  ok(!$('matbar').hidden && !$('materialws').hidden && $('craftws').hidden, 'materials: layered editor shown');
+  await until(() => d.querySelectorAll('#materialws .mc-presets button').length > 0, 'material editor rendered');
+  ok([...d.querySelectorAll('.mc-presets button')].map((b) => b.textContent).includes('Mossy Brick'), 'preset buttons labelled');
+  const layersBefore = d.querySelectorAll('.mc-layer').length;
+  click([...d.querySelectorAll('#materialws button')].find((b) => /Add Layer/.test(b.textContent))); await sleep(40);
+  ok(d.querySelectorAll('.mc-layer').length === layersBefore + 1, 'add layer via C++ mat.layer.add');
+  click(d.querySelector('[data-mattab="texturecraft"]'));
+  await until(() => !$('craftws').hidden && $('materialws').hidden && /TextureCraft/.test($('craftws').textContent), 'texturecraft tab');
+  const craftHostOk = await (async () => {
+    // jsdom has no bundle: the panel must state exactly what is missing (no mock app).
+    for (let i = 0; i < 40 && !d.querySelector('#craftws .craft-missing h3'); i++) await sleep(25);
+    const h3 = d.querySelector('#craftws .craft-missing h3');
+    return !!h3 && /not installed/.test(h3.textContent) && /fetch-craft-web\.sh texturecraft/.test($('craftws').textContent);
+  })();
+  ok(craftHostOk, 'craft bundle missing -> exact install instructions');
+  click(d.querySelector('[data-mattab="layered"]')); await sleep(30);
+  ok(!$('materialws').hidden && $('craftws').hidden, 'back to layered editor');
+  click(d.querySelector('[data-mode="3d"]')); await sleep(30);
   // Palette
   key('P', { ctrlKey: true, shiftKey: true }); await until(() => $('dlg-palette').open, 'palette');
   $('palette-search').value = 'toggle grid'; $('palette-search').dispatchEvent(new w.Event('input'));
@@ -171,15 +208,19 @@ const treeNames = () => [...d.querySelectorAll('#tree .n')].map((n) => n.textCon
   click($('settings-close'));
   // Quit to PM, project listed, then Run from PM
   click([...d.querySelectorAll('.mi')].find((m) => /Quit to Project List/.test(m.textContent)));
+  // The material edit above made the project dirty: Quit asks, "Save & Exit".
+  await until(() => $('dlg-confirm').open && /Save/.test($('confirm-ok').textContent), 'save-changes prompt on quit');
+  click($('confirm-ok'));
   await until(() => !$('pm').hidden, 'back to PM');
-  await until(() => d.querySelectorAll('.proj').length === 1, 'project listed');
-  click(d.querySelector('.proj')); await sleep(30);
+  const testProj = () => [...d.querySelectorAll('.proj')].find((p) => /Test Game/.test(p.textContent));
+  await until(() => d.querySelectorAll('.proj').length === 2 && !!testProj(), 'project listed (seed + Test Game)');
+  click(testProj()); await sleep(30);
   click($('pm-run')); await until(() => !$('editor').hidden, 'editor for run');
   await sleep(150);
   ok(/PLAYING/.test($('st-play').textContent), 'run from project manager: ' + $('st-play').textContent + ' ' + $('toast').textContent);
   key('F8'); await until(() => !$('pm').hidden, 'F8 returns to PM');
   // Reopen and verify persistence through IndexedDB (.fm from C++)
-  dbl(d.querySelector('.proj')); await until(() => !$('editor').hidden, 'reopen');
+  dbl(testProj()); await until(() => !$('editor').hidden, 'reopen');
   await sleep(50);
   ok(treeNames().length === 2 && treeNames()[1].includes('Ball'), 'persisted scene: ' + treeNames());
   ok($('boot-error').hidden, 'still alive');

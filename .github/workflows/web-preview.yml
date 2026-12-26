@@ -116,9 +116,17 @@ jobs:
           path: web-preview/wasm/build.log
           if-no-files-found: ignore
 
+      # Built-in TextureCraft + MaterialCraft (ArtCraft, MIT OR Apache-2.0):
+      # official release web builds, pinned and SHA-256 verified, embedded in
+      # the Materials workspace. Not committed (11-30 MB each).
+      - name: Fetch TextureCraft + MaterialCraft web builds
+        run: tools/fetch-craft-web.sh
+
       - name: Prepare Pages artifact
         run: |
           mkdir -p _site/js _site/wasm
+          cp -R web-preview/craft _site/craft
+          test -s _site/craft/manifest.json || { echo "::error::craft manifest missing"; exit 1; }
           cp web-preview/index.html _site/
           cp web-preview/js/*.js _site/js/
           # The page loads only the single-file module (no separate .wasm fetch).

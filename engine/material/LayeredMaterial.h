@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -149,6 +150,34 @@ public:
     std::string category = "Custom";
     int resolution = 128;
 
+    // Material-level "Surface & Export" parameters (applied on top of the stack).
+    float uvScale = 1.0f;         // global tiling multiplier for every layer
+    float normalStrength = 1.0f;  // multiplier on the Sobel normal weight
+    float aoStrength = 1.0f;      // 0 = no occlusion, 1 = baked AO, 2 = doubled
+    Vec4 emissive{0.0f, 0.0f, 0.0f, 1.0f};
+    float emissiveEnergy = 0.0f;
+    // Edit counter: bumped by every editor mutation so previews can cache bakes.
+    std::uint64_t version = 1;
+    std::string preset = "clean_pbr";  // last smart-material preset applied
+
+    // Procedural fill patterns understood by samplePattern() (UI lists come from here).
+    static const std::vector<std::string>& patternNames() {
+        static const std::vector<std::string> names = {
+            "solid", "fbm", "voronoi", "brick", "wood", "scratches", "marble", "weave",
+            "checker", "stripes", "ripples", "grunge"};
+        return names;
+    }
+    static bool isKnownPattern(const std::string& p) {
+        const auto& n = patternNames();
+        return std::find(n.begin(), n.end(), p) != n.end();
+    }
+    // Normalises legacy / alias names ("worley" -> "voronoi", "noise" -> "fbm").
+    static std::string canonicalPattern(const std::string& p) {
+        if (p == "worley" || p == "cells") return "voronoi";
+        if (p == "noise" || p == "perlin" || p.empty()) return "fbm";
+        return isKnownPattern(p) ? p : std::string("fbm");
+    }
+
     LayeredMaterial() {
         applyPreset("clean_pbr");
     }
@@ -192,7 +221,17 @@ public:
     }
 
     // TextureCraft / MaterialCraft smart material presets
+    static const std::vector<std::string>& presetNames() {
+        static const std::vector<std::string> names = {
+            "clean_pbr", "mossy_brick", "brushed_steel", "aged_wood", "volcanic_rock", "painted_metal"};
+        return names;
+    }
+
     void applyPreset(const std::string& presetName) {
+        {
+            const auto& pn = presetNames();
+            preset = std::find(pn.begin(), pn.end(), presetName) != pn.end() ? presetName : std::string("clean_pbr");
+        }
         layers_.clear();
         nextLayerUid_ = 1;
         if (presetName == "mossy_brick") {
@@ -335,8 +374,11 @@ public:
         bool firstApplied = false;
         float normalWeight = 1.6f;
 
-        for (const auto& layer : layers_) {
-            if (!layer.visible || layer.opacity <= 0.001f) continue;
+        const float globalUv = std::max(0.05f, uvScale);
+        for (const auto& srcLayer : layers_) {
+            if (!srcLayer.visible || srcLayer.opacity <= 0.001f) continue;
+            MaterialLayer layer = srcLayer;
+            layer.uvScale *= globalUv;
             normalWeight = std::max(normalWeight, layer.normalStrength);
             for (int y = 0; y < h; ++y) {
                 for (int x = 0; x < w; ++x) {
@@ -383,6 +425,8 @@ public:
             firstApplied = true;
         }
 
+        normalWeight *= std::max(0.0f, normalStrength);
+        const float aoK = fm::clamp(aoStrength, 0.0f, 2.0f);
         // Write final RGBA8 / L8 buffers + accumulate summary stats + compute Sobel Normal map
         double sumR = 0, sumG = 0, sumB = 0, sumM = 0, sumRough = 0, sumAO = 0;
         for (int y = 0; y < h; ++y) {
@@ -391,7 +435,7 @@ public:
                 const Vec4& c = accCol[idx];
                 const float m = fm::clamp(accMetal[idx], 0.0f, 1.0f);
                 const float r = fm::clamp(accRough[idx], 0.0f, 1.0f);
-                const float a = fm::clamp(accAO[idx], 0.0f, 1.0f);
+                const float a = fm::clamp(1.0f - (1.0f - accAO[idx]) * aoK, 0.0f, 1.0f);
                 const float ht = fm::clamp(accHeight[idx], 0.0f, 1.0f);
 
                 out.albedo.put_pixel(x, y,
@@ -462,6 +506,9 @@ public:
         return emitMaterialShader(g);
     }
 
+    // Test hook: the pattern kernel is private.
+    static float samplePatternForTest(const MaterialLayer& l, float u, float v) { return samplePattern(l, u, v); }
+
     JsonValue toJsonValue() const {
         auto v4 = [](const Vec4& c) {
             return JsonValue::makeArray({
@@ -503,6 +550,13 @@ public:
             {"name", JsonValue::makeString(name)},
             {"category", JsonValue::makeString(category)},
             {"resolution", JsonValue::makeNumber(resolution)},
+            {"uvScale", JsonValue::makeNumber(uvScale)},
+            {"normalStrength", JsonValue::makeNumber(normalStrength)},
+            {"aoStrength", JsonValue::makeNumber(aoStrength)},
+            {"emissive", v4(emissive)},
+            {"emissiveEnergy", JsonValue::makeNumber(emissiveEnergy)},
+            {"version", JsonValue::makeNumber(double(version))},
+            {"preset", JsonValue::makeString(preset)},
             {"layers", JsonValue::makeArray(std::move(arr))},
         });
     }
@@ -517,6 +571,21 @@ public:
         if (auto* x = v.find("name")) if (x->type() == JsonValue::Type::String) out.name = x->asString();
         if (auto* x = v.find("category")) if (x->type() == JsonValue::Type::String) out.category = x->asString();
         if (auto* x = v.find("resolution")) if (x->type() == JsonValue::Type::Number) out.resolution = std::max(16, int(x->asNumber()));
+        auto num = [&](const char* k, float& dst, float lo, float hi) {
+            if (auto* x = v.find(k)) if (x->type() == JsonValue::Type::Number) dst = fm::clamp(float(x->asNumber()), lo, hi);
+        };
+        num("uvScale", out.uvScale, 0.05f, 32.0f);
+        num("normalStrength", out.normalStrength, 0.0f, 8.0f);
+        num("aoStrength", out.aoStrength, 0.0f, 2.0f);
+        num("emissiveEnergy", out.emissiveEnergy, 0.0f, 16.0f);
+        if (auto* x = v.find("emissive")) {
+            if (x->type() == JsonValue::Type::Array && x->asArray().size() >= 3) {
+                const auto& e = x->asArray();
+                out.emissive = Vec4(float(e[0].asNumber()), float(e[1].asNumber()), float(e[2].asNumber()), 1.0f);
+            }
+        }
+        if (auto* x = v.find("preset")) if (x->type() == JsonValue::Type::String) out.preset = x->asString();
+        if (auto* x = v.find("version")) if (x->type() == JsonValue::Type::Number && x->asNumber() >= 1.0) out.version = std::uint64_t(x->asNumber());
         if (auto* arr = v.find("layers")) {
             if (arr->type() == JsonValue::Type::Array && !arr->asArray().empty()) {
                 out.layers_.clear();
@@ -542,6 +611,7 @@ public:
                         }
                     };
                     s("id", l.id); s("name", l.name); s("pattern", l.pattern);
+                    l.pattern = canonicalPattern(l.pattern);
                     b("visible", l.visible); f("opacity", l.opacity);
                     std::string bm, mt;
                     s("blendMode", bm); l.blendMode = blendModeFromName(bm);
@@ -553,6 +623,10 @@ public:
                     if (auto* p = item.find("octaves")) if (p->type() == JsonValue::Type::Number) l.octaves = std::max(1, int(p->asNumber()));
                     s("maskType", mt); l.maskType = maskTypeFromName(mt);
                     b("maskInvert", l.maskInvert); f("maskThreshold", l.maskThreshold); f("maskContrast", l.maskContrast);
+                    if (l.id.rfind("layer_", 0) == 0) {
+                        int n = std::atoi(l.id.c_str() + 6);
+                        if (n >= out.nextLayerUid_) out.nextLayerUid_ = n + 1;
+                    }
                     out.layers_.push_back(std::move(l));
                 }
             }
@@ -608,6 +682,24 @@ private:
             float wx = su * 2.0f - std::floor(su * 2.0f);
             float wy = sv * 2.0f - std::floor(sv * 2.0f);
             return ((ix + iy) & 1) ? (1.0f - std::abs(wx - 0.5f) * 1.6f) : (1.0f - std::abs(wy - 0.5f) * 1.6f);
+        }
+        if (l.pattern == "checker") {
+            int cx = int(std::floor(su)) & 1, cy = int(std::floor(sv)) & 1;
+            return (cx ^ cy) ? 0.85f : 0.15f;
+        }
+        if (l.pattern == "stripes") {
+            float t = su - std::floor(su);
+            return fm::clamp(0.5f + 0.5f * std::cos(t * 6.283185f), 0.0f, 1.0f);
+        }
+        if (l.pattern == "ripples") {
+            float du = su - std::floor(su) - 0.5f, dv = sv - std::floor(sv) - 0.5f;
+            float r = std::sqrt(du * du + dv * dv);
+            return fm::clamp(0.5f + 0.5f * std::sin(r * 40.0f), 0.0f, 1.0f);
+        }
+        if (l.pattern == "grunge") {
+            float a = noise::fbm2D(su * 1.7f, sv * 1.7f, std::max(2, l.octaves), l.seed) * 0.5f + 0.5f;
+            float b = noise::voronoiF1(su * 3.0f, sv * 3.0f, l.seed + 13);
+            return fm::clamp(a * 0.7f + (1.0f - b) * 0.3f, 0.0f, 1.0f);
         }
         // default fbm
         float f = noise::fbm2D(su, sv, std::max(1, l.octaves), l.seed);

@@ -916,6 +916,15 @@ inline bool nodeTypeIs(const std::string& type, const std::string& base) {
     return false;
 }
 
+// Editor grouping used by the Create dialog filter (main.js: "3D" / "2D" / "Other"):
+// anything under Node3D is 3D; Node2D, Control and the canvas layers are 2D.
+inline const char* nodeTypeGroup(const std::string& type) {
+    if (nodeTypeIs(type, "Node3D")) return "3D";
+    if (nodeTypeIs(type, "Node2D") || nodeTypeIs(type, "Control") ||
+        nodeTypeIs(type, "CanvasLayer") || nodeTypeIs(type, "CanvasModulate")) return "2D";
+    return "Other";
+}
+
 // Built-in signals per class (Godot 4.x + real FM engine/ callback names), inherited down the chain.
 inline std::vector<std::string> nodeSignals(const std::string& type) {
     std::vector<std::string> out;
@@ -1448,6 +1457,7 @@ public:
             if (aid->type() == JsonValue::Type::String && !aid->asString().empty())
                 activeMaterialId_ = aid->asString();
         }
+        if (!findMaterial(activeMaterialId_) && !materials_.empty()) activeMaterialId_ = materials_.front().id;
         std::string open;
         if (auto* o = root.find("open_scene")) if (o->type() == JsonValue::Type::String) open = o->asString();
         if (open.empty()) open = settings_.mainScene;
@@ -1501,6 +1511,38 @@ public:
         return w.str();
     }
 
+    // Bakes a material on the C++ side and returns 5 RGBA8 planes of size*size:
+    // albedo, normal, roughness, metallic, ao (single-channel maps expanded to grey).
+    std::string materialBakeRGBA(const std::string& mid, int size) {
+        const LayeredMaterial* m = findMaterial(mid.empty() ? activeMaterialId_ : mid);
+        if (!m) return std::string();
+        size = std::max(8, std::min(512, size));
+        BakedMaterialMaps maps = m->bakeChannels(size, size);
+        const std::size_t plane = std::size_t(size) * std::size_t(size) * 4;
+        std::string outBytes(plane * 5, '\0');
+        auto put = [&](const Image& img, std::size_t planeIdx) {
+            const int ch = format_channels(img.format());
+            const std::uint8_t* src = img.data();
+            auto* dst = reinterpret_cast<std::uint8_t*>(&outBytes[plane * planeIdx]);
+            const std::size_t n = std::size_t(size) * std::size_t(size);
+            for (std::size_t i = 0; i < n; ++i) {
+                if (ch >= 3) {
+                    dst[i * 4 + 0] = src[i * std::size_t(ch) + 0];
+                    dst[i * 4 + 1] = src[i * std::size_t(ch) + 1];
+                    dst[i * 4 + 2] = src[i * std::size_t(ch) + 2];
+                } else {
+                    dst[i * 4 + 0] = dst[i * 4 + 1] = dst[i * 4 + 2] = src[i * std::size_t(ch)];
+                }
+                dst[i * 4 + 3] = 255;
+            }
+        };
+        put(maps.albedo, 0);
+        put(maps.normal, 1);
+        put(maps.roughness, 2);
+        put(maps.metallic, 3);
+        put(maps.ao, 4);
+        return outBytes;
+    }
     std::string paletteJson() const {
         JsonWriter w;
         w.beginArray();
@@ -1800,7 +1842,8 @@ public:
         // Node catalog (Create New Node dialog).
         w.key("nodeTypes").beginArray();
         for (const auto& t : nodeTypes())
-            w.beginObject().kv("type", t.type).kv("base", t.base).kv("category", t.category).kv("description", t.description).endObject();
+            w.beginObject().kv("type", t.type).kv("base", t.base).kv("category", t.category)
+                .kv("group", nodeTypeGroup(t.type)).kv("description", t.description).endObject();
         w.endArray();
         w.key("meshes").beginArray();
         for (const auto& n : primitiveMeshNames()) w.value(n);
@@ -1824,6 +1867,9 @@ public:
         for (const auto& m : materials_) w.raw(m.toJson());
         w.endArray();
         w.kv("activeMaterialId", activeMaterialId_);
+        w.key("materialPatterns").beginArray();
+        for (const auto& pn : LayeredMaterial::patternNames()) w.value(pn);
+        w.endArray();
         w.endObject();
         return w.str();
     }
@@ -2049,9 +2095,55 @@ private:
         activeMaterialId_ = "mat_brick";
     }
 
+    void touchMaterial(LayeredMaterial& m) { ++m.version; dirty_ = true; }
+    // Resolves the target layer of a mat.layer.* command: "layerId" or 0-based "index"/"from".
+    static MaterialLayer* layerFromArgs(LayeredMaterial& m, const Args& a) {
+        if (a.has("layerId")) return m.findLayer(a.str("layerId"));
+        const char* key = a.has("index") ? "index" : (a.has("from") ? "from" : nullptr);
+        if (!key) return nullptr;
+        double d = a.num(key, -1.0);
+        if (!(d >= 0.0) || d >= double(m.layerCount())) return nullptr;
+        return &m.layers()[std::size_t(d)];
+    }
+    // Applies layer fields; accepts the C++ names and the editor aliases
+    // (color -> baseColor, scale -> uvScale, enabled -> visible, blend -> blendMode).
+    static void applyLayerPatch(MaterialLayer& l, const Args& p) {
+        auto f = [&](const char* k, float& dst, float lo, float hi) {
+            if (p.has(k)) dst = fm::clamp(float(p.num(k, dst)), lo, hi);
+        };
+        auto color = [&](const char* k, Vec4& dst) {
+            Vec3 c;
+            if (p.vec3(k, c)) dst = Vec4(fm::clamp(c.x, 0.0f, 1.0f), fm::clamp(c.y, 0.0f, 1.0f), fm::clamp(c.z, 0.0f, 1.0f), 1.0f);
+        };
+        if (p.has("name")) { std::string n = p.str("name"); if (!n.empty()) l.name = n; }
+        if (p.has("pattern")) l.pattern = LayeredMaterial::canonicalPattern(p.str("pattern"));
+        if (p.has("visible")) l.visible = p.boolean("visible", true);
+        if (p.has("enabled")) l.visible = p.boolean("enabled", true);
+        if (p.has("blendMode")) l.blendMode = blendModeFromName(p.str("blendMode"));
+        if (p.has("blend")) l.blendMode = blendModeFromName(p.str("blend"));
+        if (p.has("maskType")) l.maskType = maskTypeFromName(p.str("maskType"));
+        if (p.has("maskInvert")) l.maskInvert = p.boolean("maskInvert", false);
+        f("opacity", l.opacity, 0.0f, 1.0f);
+        f("metallic", l.metallic, 0.0f, 1.0f);
+        f("roughness", l.roughness, 0.0f, 1.0f);
+        f("height", l.height, 0.0f, 1.0f);
+        f("ao", l.ao, 0.0f, 1.0f);
+        f("normalStrength", l.normalStrength, 0.0f, 8.0f);
+        f("uvScale", l.uvScale, 0.1f, 64.0f);
+        f("scale", l.uvScale, 0.1f, 64.0f);
+        f("uvRotationDeg", l.uvRotationDeg, -360.0f, 360.0f);
+        f("maskThreshold", l.maskThreshold, 0.0f, 1.0f);
+        f("maskContrast", l.maskContrast, 0.0f, 16.0f);
+        if (p.has("seed")) l.seed = std::uint32_t(std::max(0.0, p.num("seed", 42)));
+        if (p.has("octaves")) l.octaves = std::max(1, std::min(8, int(p.num("octaves", 4))));
+        color("baseColor", l.baseColor);
+        color("color", l.baseColor);
+        color("accentColor", l.accentColor);
+    }
+    // Exact lookup: an unknown id is an error for the caller, never a silent fallback.
     LayeredMaterial* findMaterial(const std::string& mid) {
         for (auto& m : materials_) if (m.id == mid) return &m;
-        return materials_.empty() ? nullptr : &materials_[0];
+        return nullptr;
     }
 
     void syncEnvToWorldNodes() {
@@ -2922,60 +3014,125 @@ private:
         }
         if (id == "mat.new") {
             LayeredMaterial m;
-            m.id = "mat_" + std::to_string(materials_.size() + 1);
+            std::size_t n = materials_.size() + 1;
+            do { m.id = "mat_" + std::to_string(n++); } while (findMaterial(m.id));
             m.applyPreset(a.str("preset", "clean_pbr"));
             std::string nm = a.str("name");
             if (!nm.empty()) m.name = nm;
             materials_.push_back(std::move(m));
             activeMaterialId_ = materials_.back().id;
+            w.kv("id", activeMaterialId_);
+            dirty_ = true;
+            return true;
+        }
+        if (id == "mat.delete") {
+            std::string mid = a.str("id", activeMaterialId_);
+            if (materials_.size() <= 1) { err = "the project must keep at least one material"; return false; }
+            auto it = std::find_if(materials_.begin(), materials_.end(), [&](const LayeredMaterial& m) { return m.id == mid; });
+            if (it == materials_.end()) { err = "material not found"; return false; }
+            materials_.erase(it);
+            for (auto& kv : nodes_) if (kv.second.materialId == mid) kv.second.materialId.clear();
+            if (activeMaterialId_ == mid) activeMaterialId_ = materials_.front().id;
             dirty_ = true;
             return true;
         }
         if (id == "mat.preset") {
             if (auto* m = findMaterial(a.str("id", activeMaterialId_))) {
                 m->applyPreset(a.str("preset", "clean_pbr"));
-                dirty_ = true;
+                touchMaterial(*m);
                 return true;
             }
             err = "material not found"; return false;
+        }
+        // Material-level surface parameters ("Surface & Export").
+        if (id == "mat.update") {
+            auto* m = findMaterial(a.str("id", activeMaterialId_));
+            if (!m) { err = "material not found"; return false; }
+            if (a.has("name")) { std::string nm = a.str("name"); if (!nm.empty()) m->name = nm; }
+            if (a.has("category")) m->category = a.str("category");
+            if (a.has("uvScale")) m->uvScale = fm::clamp(float(a.num("uvScale", 1.0)), 0.05f, 32.0f);
+            if (a.has("normalStrength")) m->normalStrength = fm::clamp(float(a.num("normalStrength", 1.0)), 0.0f, 8.0f);
+            if (a.has("aoStrength")) m->aoStrength = fm::clamp(float(a.num("aoStrength", 1.0)), 0.0f, 2.0f);
+            if (a.has("emissiveEnergy")) m->emissiveEnergy = fm::clamp(float(a.num("emissiveEnergy", 0.0)), 0.0f, 16.0f);
+            if (a.has("resolution")) m->resolution = std::max(16, std::min(2048, int(a.num("resolution", 128))));
+            Vec3 e;
+            if (a.vec3("emissive", e)) m->emissive = Vec4(fm::clamp(e.x, 0.0f, 1.0f), fm::clamp(e.y, 0.0f, 1.0f), fm::clamp(e.z, 0.0f, 1.0f), 1.0f);
+            touchMaterial(*m);
+            return true;
         }
         if (id == "mat.layer.add") {
-            if (auto* m = findMaterial(a.str("id", activeMaterialId_))) {
-                MaterialLayer l;
-                l.id.clear();
-                l.name = a.str("name", "Layer");
-                l.pattern = a.str("pattern", "fbm");
-                l.maskType = maskTypeFromName(a.str("maskType", "none"));
-                l.blendMode = blendModeFromName(a.str("blendMode", "normal"));
-                m->addLayer(std::move(l));
-                dirty_ = true;
-                return true;
+            auto* m = findMaterial(a.str("id", activeMaterialId_));
+            if (!m) { err = "material not found"; return false; }
+            MaterialLayer l;
+            l.id.clear();
+            l.name = "Layer " + std::to_string(m->layerCount() + 1);
+            l.pattern = "fbm";
+            l.opacity = 0.85f;
+            // Fields may come flat ({name, pattern, ...}) or nested in "layer".
+            if (const JsonValue* lv = a.get("layer"); lv && lv->type() == JsonValue::Type::Object) {
+                Args la(serializeJson(*lv));
+                applyLayerPatch(l, la);
             }
-            err = "material not found"; return false;
+            applyLayerPatch(l, a);
+            MaterialLayer& added = m->addLayer(std::move(l));
+            w.kv("layerId", added.id);
+            touchMaterial(*m);
+            return true;
+        }
+        if (id == "mat.layer.update") {
+            auto* m = findMaterial(a.str("id", activeMaterialId_));
+            if (!m) { err = "material not found"; return false; }
+            MaterialLayer* l = layerFromArgs(*m, a);
+            if (!l) { err = "layer not found"; return false; }
+            if (const JsonValue* pv = a.get("patch"); pv && pv->type() == JsonValue::Type::Object) {
+                Args pa(serializeJson(*pv));
+                applyLayerPatch(*l, pa);
+            } else {
+                applyLayerPatch(*l, a);
+            }
+            touchMaterial(*m);
+            return true;
         }
         if (id == "mat.layer.remove") {
-            if (auto* m = findMaterial(a.str("id", activeMaterialId_))) {
-                if (!m->removeLayer(a.str("layerId"))) { err = "cannot remove last layer"; return false; }
-                dirty_ = true;
-                return true;
-            }
-            err = "material not found"; return false;
+            auto* m = findMaterial(a.str("id", activeMaterialId_));
+            if (!m) { err = "material not found"; return false; }
+            MaterialLayer* l = layerFromArgs(*m, a);
+            if (!l) { err = "layer not found"; return false; }
+            if (!m->removeLayer(l->id)) { err = "cannot remove last layer"; return false; }
+            touchMaterial(*m);
+            return true;
         }
         if (id == "mat.layer.move") {
-            if (auto* m = findMaterial(a.str("id", activeMaterialId_))) {
-                if (!m->moveLayer(a.str("layerId"), int(a.num("delta", 0)))) { err = "cannot move layer"; return false; }
-                dirty_ = true;
-                return true;
-            }
-            err = "material not found"; return false;
+            auto* m = findMaterial(a.str("id", activeMaterialId_));
+            if (!m) { err = "material not found"; return false; }
+            MaterialLayer* l = layerFromArgs(*m, a);
+            if (!l) { err = "layer not found"; return false; }
+            int delta = int(a.num("delta", a.num("dir", 0)));
+            if (a.has("from") && a.has("to")) delta = int(a.num("to")) - int(a.num("from"));
+            if (!m->moveLayer(l->id, delta)) { err = "cannot move layer"; return false; }
+            touchMaterial(*m);
+            return true;
         }
-        if (id == "mat.apply_to_node") {
+        if (id == "mat.apply_to_node" || id == "mat.apply") {
             Entity target = entityOf(a.id("nodeId") ? a.id("nodeId") : selectedUid_);
             if (!target.isValid()) { err = "select a 3D node first"; return false; }
-            std::string mid = a.str("id", activeMaterialId_);
-            if (!findMaterial(mid)) { err = "material not found"; return false; }
-            nodes_[target].materialId = mid;
+            std::string mid = a.str("materialId", a.str("id", activeMaterialId_));
+            auto* m = findMaterial(mid);
+            if (!m) { err = "material not found"; return false; }
+            NodeData& nd = nodes_[target];
+            nd.materialId = mid;
+            // The viewport draws a flat albedo per node: use the baked average colour.
+            const PBRMaterial sum = m->bakeChannels(16, 16).summary;
+            nd.color = Vec3(sum.albedo.x, sum.albedo.y, sum.albedo.z);
+            log("info", "material", "Applied \"" + m->name + "\" to node #" + std::to_string(nd.uid));
             dirty_ = true;
+            return true;
+        }
+        // WGSL fragment emitted from the C++ layer stack (MaterialNodes.h graph).
+        if (id == "mat.wgsl") {
+            auto* m = findMaterial(a.str("id", activeMaterialId_));
+            if (!m) { err = "material not found"; return false; }
+            w.kv("wgsl", m->emitWgslShader());
             return true;
         }
         // ---------------- run ----------------

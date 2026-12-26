@@ -392,6 +392,76 @@ int main() {
         CHECK(fm::parseJson(h.snapshot(), snap), "snapshot stays valid JSON");
     }
 
+    // ---- node type groups (Create dialog filter in main.js) ---------------------------------
+    {
+        CHECK(std::string(fm::web::nodeTypeGroup("RigidBody3D")) == "3D" && std::string(fm::web::nodeTypeGroup("Node3D")) == "3D", "3D group");
+        CHECK(std::string(fm::web::nodeTypeGroup("Sprite2D")) == "2D" && std::string(fm::web::nodeTypeGroup("Label")) == "2D" &&
+              std::string(fm::web::nodeTypeGroup("CanvasLayer")) == "2D", "2D group (Node2D / Control / canvas)");
+        CHECK(std::string(fm::web::nodeTypeGroup("Timer")) == "Other" && std::string(fm::web::nodeTypeGroup("CanvasItem")) == "Other", "Other group");
+        WebEditorHost g;
+        JsonValue sn = parse(g.snapshot());
+        std::size_t with3d = 0, missing = 0;
+        for (const auto& t : sn.find("nodeTypes")->asArray()) {
+            const JsonValue* gr = t.find("group");
+            if (!gr) { ++missing; continue; }
+            if (gr->asString() == "3D") ++with3d;
+        }
+        CHECK(missing == 0 && with3d > 50, "every node type carries a group in the snapshot");
+    }
+
+    // ---- Material maker: C++ LayeredMaterial commands, bake, strict ids ---------------------
+    {
+        WebEditorHost mh;
+        JsonValue sn = parse(mh.snapshot());
+        const std::string active = sn.find("activeMaterialId")->asString();
+        CHECK(!active.empty() && sn.find("materialPatterns")->asArray().size() >= 12, "active material + pattern list");
+        CHECK(!ok(mh.executeCommand("mat.select", "{\"id\":\"nope\"}")), "unknown material id is an error (no silent fallback)");
+        CHECK(ok(mh.executeCommand("mat.update", "{\"uvScale\":3,\"aoStrength\":9}")), "mat.update on active material");
+        auto activeMat = [&](WebEditorHost& hh) {
+            JsonValue s2 = parse(hh.snapshot());
+            const std::string aid = s2.find("activeMaterialId")->asString();
+            for (const auto& m : s2.find("materials")->asArray()) if (m.find("id")->asString() == aid) return m;
+            return JsonValue();
+        };
+        JsonValue m = activeMat(mh);
+        CHECK(m.find("uvScale")->asNumber() == 3.0 && m.find("aoStrength")->asNumber() == 2.0, "surface params set + clamped");
+        const double v1 = m.find("version")->asNumber();
+        std::string addR = mh.executeCommand("mat.layer.add", "{\"layer\":{\"name\":\"Moss\",\"pattern\":\"worley\",\"color\":[0.1,0.5,0.1],\"scale\":8}}");
+        JsonValue addV = parse(addR);
+        CHECK(ok(addR) && addV.find("layerId"), "mat.layer.add nested layer returns layerId");
+        const std::string lid = addV.find("layerId") ? addV.find("layerId")->asString() : std::string();
+        m = activeMat(mh);
+        bool found = false;
+        for (const auto& l : m.find("layers")->asArray()) {
+            if (l.find("id")->asString() != lid) continue;
+            found = l.find("pattern")->asString() == "voronoi" && l.find("uvScale")->asNumber() == 8.0 &&
+                    l.find("name")->asString() == "Moss";
+        }
+        CHECK(found && m.find("version")->asNumber() > v1, "layer aliases mapped + version bumped");
+        CHECK(ok(mh.executeCommand("mat.layer.update", "{\"layerId\":\"" + lid + "\",\"patch\":{\"enabled\":false,\"blend\":\"overlay\"}}")), "layer update via patch");
+        CHECK(!ok(mh.executeCommand("mat.layer.update", "{\"index\":42,\"patch\":{}}")), "bad index rejected");
+        CHECK(ok(mh.executeCommand("mat.layer.move", "{\"layerId\":\"" + lid + "\",\"dir\":-1}")), "move layer up");
+        const std::string bytes = mh.materialBakeRGBA("", 16);
+        CHECK(bytes.size() == std::size_t(16 * 16 * 4 * 5), "bake returns 5 RGBA planes");
+        CHECK(mh.materialBakeRGBA("nope", 16).empty(), "bake of unknown material is empty");
+        JsonValue wg = parse(mh.executeCommand("mat.wgsl", "{}"));
+        CHECK(wg.find("wgsl") && wg.find("wgsl")->asString().find("fn ") != std::string::npos, "WGSL from MaterialNodes graph");
+        std::string n1 = mh.executeCommand("mat.new", "{\"name\":\"A\"}");
+        std::string n2 = mh.executeCommand("mat.new", "{\"name\":\"B\"}");
+        JsonValue n1v = parse(n1), n2v = parse(n2);
+        CHECK(ok(n1) && ok(n2) && n1v.find("id")->asString() != n2v.find("id")->asString(), "mat.new ids are unique");
+        CHECK(ok(mh.executeCommand("mat.delete", "{\"id\":\"" + n1v.find("id")->asString() + "\"}")), "mat.delete");
+        std::string n3 = mh.executeCommand("mat.new", "{}");
+        CHECK(ok(n3) && parse(n3).find("id")->asString() != n2v.find("id")->asString(), "id stays unique after delete");
+        // round-trip through the project file keeps surface params + layers
+        const std::string proj = mh.projectExport();
+        WebEditorHost mh2;
+        std::string perr;
+        CHECK(mh2.projectImport(proj, perr), "project round-trip");
+        JsonValue m2 = activeMat(mh2);
+        CHECK(m2.find("materials") == nullptr && m2.find("uvScale") && m2.find("uvScale")->asNumber() > 0.0, "material restored");
+    }
+
     // ---- PanelLayout docking (Studio.h) -------------------------------------------------------
     {
         fm::PanelLayout L;
