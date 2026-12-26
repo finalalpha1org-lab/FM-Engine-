@@ -1,0 +1,93 @@
+{
+ "engine_shared_files": 351,
+ "engine_shared_lines": 159918,
+ "test_files": 261,
+ "headers": 324,
+ "cpp": 27,
+ "cpp_not_in_cmake": [
+  "engine/rendering/PrimitiveMeshes.cpp"
+ ],
+ "untested_files": [
+  "engine/core/FMEngine.h",
+  "engine/core/SaveSystem.h",
+  "engine/platform/Window.h",
+  "engine/rhi/opengl/OpenGLBackend.cpp",
+  "engine/rhi/opengl/OpenGLBackend.h",
+  "engine/rhi/vulkan/VulkanBackend.cpp",
+  "engine/rhi/vulkan/VulkanBackend.h"
+ ],
+ "orphan_files": [
+  "engine/core/SaveSystem.h",
+  "engine/platform/Window.h",
+  "engine/rhi/opengl/OpenGLBackend.cpp",
+  "engine/rhi/vulkan/VulkanBackend.cpp"
+ ],
+ "module_cycles": [
+  [
+   "engine/animation",
+   "engine/asset",
+   "engine/audio",
+   "engine/core",
+   "engine/ecs",
+   "engine/editor",
+   "engine/physics",
+   "engine/platform",
+   "engine/rendering",
+   "engine/rhi",
+   "engine/scripting",
+   "shared"
+  ]
+ ],
+ "layer_violations": [
+  [
+   "engine/core",
+   "engine/audio",
+   1
+  ],
+  [
+   "engine/core",
+   "engine/rendering",
+   1
+  ]
+ ],
+ "layer_violation_files": [
+  [
+   "engine/core/FMEngine.h",
+   "engine/audio/Audio.h"
+  ],
+  [
+   "engine/core/ReplicationGraph.h",
+   "engine/rendering/Frustum.h"
+  ]
+ ],
+ "duplicate_type_count": 40,
+ "unresolved_includes": [],
+ "provenance_mentions": {
+  "Godot": 133,
+  "Unreal": 70,
+  "Unity": 58,
+  "FMOD": 9,
+  "Stride": 9,
+  "imgui": 6,
+  "Mirror": 5,
+  "Bullet": 5,
+  "Chaos": 4,
+  "Wwise": 2,
+  "EnTT": 2,
+  "Ogre": 2,
+  "Box2D": 2,
+  "Chipmunk": 2,
+  "Jolt": 2,
+  "Lua": 2,
+  "tinygltf": 1,
+  "stb_image": 1,
+  "miniaudio": 1,
+  "Source engine": 1,
+  "flecs": 1,
+  "Bevy": 1,
+  "bgfx": 1,
+  "FidelityFX": 1,
+  "DLSS": 1
+ },
+ "reached_by_entry_points": 42
+}

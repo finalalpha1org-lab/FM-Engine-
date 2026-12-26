@@ -1608,6 +1608,19 @@ endif()
 target_compile_options(drivers_os_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g)
 target_link_options(drivers_os_test PRIVATE -fsanitize=address,undefined)
 
+# Godot drivers/ network port: NetSocket (net_socket_unix/winsock), IP
+# resolver + interfaces (ip_unix/windows), IPAddress and SyslogLogger.
+# Header-only; loopback TCP/UDP/multicast/Unix sockets plus fuzzing against
+# inet_pton/inet_ntop. See docs/GODOT_DRIVERS_PORT.md.
+add_executable(net_socket_test tests/net_socket_test.cpp)
+target_include_directories(net_socket_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_link_libraries(net_socket_test PRIVATE Threads::Threads)
+if(WIN32)
+    target_link_libraries(net_socket_test PRIVATE ws2_32 advapi32 iphlpapi)
+endif()
+target_compile_options(net_socket_test PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer -g)
+target_link_options(net_socket_test PRIVATE -fsanitize=address,undefined)
+
 # FM Flow — the last three open Blueprint features (docs/FM_FLOW_GAP_MATRIX.md
 # rows 19-21): function graphs (FlowFunctions.h), split struct pins and node
 # reconstruction with orphaned pins.

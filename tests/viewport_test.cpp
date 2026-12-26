@@ -340,8 +340,79 @@ static void test_frame_grid_visibility() {
     CHECK(frame.gridVisible, "Grid visible when enabled");
 }
 
+// Regression tests for the web-editor viewport fixes.
+static void test_viewport_fixes() {
+    SECTION("Viewport: fov in degrees, aspect guard, oriented picking, gizmo");
+    fm::ViewportCamera cam;
+    cam.updateMatrices(800, 600);
+    // perspective(60 deg): P[1][1] = 1 / tan(30 deg) = 1.732.
+    CHECK(std::fabs(cam.projection().m[1][1] - 1.7320508f) < 1e-3f, "fov degrees converted to radians");
+    CHECK(std::fabs(cam.projection().m[0][0] - 1.7320508f * 600.0f / 800.0f) < 1e-3f, "aspect = w/h");
+    cam.updateMatrices(800, 0);
+    CHECK(std::isfinite(cam.projection().m[0][0]), "zero height does not divide by zero");
+    cam.setOrthographic(true);
+    cam.updateMatrices(800, 600);
+    CHECK(std::fabs(cam.projection().m[3][3] - 1.0f) < 1e-5f, "orthographic projection");
+    cam.setOrbit(0.0f, 0.0f, 5.0f);
+    CHECK(std::fabs(cam.position().z - 5.0f) < 1e-4f, "setOrbit places the camera");
+
+    fm::Scene scene;
+    fm::Viewport vp;
+    vp.init(&scene, 800, 600);
+    vp.camera().setOrbit(0.0f, 0.0f, 10.0f);   // looking down -Z at the origin
+    fm::Entity wide = scene.createEntity();
+    scene.getTransform(wide).position = fm::Vec3(0, 0, 0);
+    scene.getTransform(wide).scale = fm::Vec3(6, 1, 1);
+    float sx, sy;
+    CHECK(fm::RayPicker::worldToScreen(fm::Vec3(2.5f, 0, 0), vp.camera().viewProjection(), 800, 600, sx, sy),
+          "worldToScreen in front of camera");
+    CHECK(vp.pickAt(sx, sy) == static_cast<int>(wide.index), "scaled box picked away from its centre");
+    scene.getTransform(wide).rotation = fm::Quat::fromAxisAngle(fm::Vec3(0, 0, 1), 1.5707963f);
+    CHECK(vp.pickAt(sx, sy) == -1, "rotated box no longer covers that point");
+    fm::Entity child = scene.createEntity();
+    scene.getHierarchy(child).parent = wide;
+    scene.getTransform(child).position = fm::Vec3(0.5f, 0, 0);   // local x -> world y (parent rotated)
+    scene.getTransform(wide).scale = fm::Vec3(1, 1, 1);
+    fm::RayPicker::worldToScreen(fm::Vec3(0, 0.5f, 0.6f), vp.camera().viewProjection(), 800, 600, sx, sy);
+    CHECK(vp.pickEntityAt(sx, sy) == child, "child picked at its world (parent-composed) position");
+    vp.setBoundsProvider([&](const fm::Entity& e, fm::Vec3&, fm::Vec3&) { return e != child; });
+    CHECK(vp.pickEntityAt(sx, sy) != child, "bounds provider can make entities unpickable");
+    vp.setBoundsProvider(nullptr);
+
+    // Gizmo: the handle under the cursor wins (not always X).
+    vp.setGizmoTransform(fm::Vec3(0, 0, 0), fm::Quat::identity());
+    float len = vp.gizmoHandleLength();
+    CHECK(len > 0.0f && len < 10.0f, "gizmo handle length scales with depth");
+    fm::RayPicker::worldToScreen(fm::Vec3(0, len * 0.8f, 0), vp.camera().viewProjection(), 800, 600, sx, sy);
+    auto hitY = vp.hitTestGizmo(sx, sy);
+    CHECK(hitY && *hitY == fm::GizmoAxis::Y, "gizmo picks the Y handle under the cursor");
+    fm::RayPicker::worldToScreen(fm::Vec3(len * 0.8f, 0, 0), vp.camera().viewProjection(), 800, 600, sx, sy);
+    auto hitX = vp.hitTestGizmo(sx, sy);
+    CHECK(hitX && *hitX == fm::GizmoAxis::X, "gizmo picks the X handle under the cursor");
+    CHECK(!vp.hitTestGizmo(sx + 200.0f, sy + 200.0f), "gizmo miss far from handles");
+    vp.setGizmoEntity(fm::Vec3(0, 0, 0), fm::Vec3(0, 0, 1.5707963f), fm::Vec3(1, 1, 1));
+    CHECK(std::fabs(vp.gizmo().buildHandles()[0].worldDirection.y - 1.0f) < 1e-3f, "setGizmoEntity applies rotation");
+
+    // Drag: closest-points along the axis under perspective.
+    fm::Ray r0 = vp.pickRay(400, 300), r1 = vp.pickRay(500, 300);
+    fm::Vec3 d = fm::TransformGizmo::computeDragDelta(r0, r1, fm::Vec3(0, 0, 0), fm::Vec3(1, 0, 0));
+    float wx0, wy0;
+    fm::RayPicker::worldToScreen(d, vp.camera().viewProjection(), 800, 600, wx0, wy0);
+    CHECK(std::fabs(wx0 - 500.0f) < 0.5f, "dragged point stays under the cursor");
+    float ang = fm::TransformGizmo::computeDragAngle(vp.pickRay(500, 300), vp.pickRay(400, 200),
+                                                     fm::Vec3(0, 0, 0), fm::Vec3(0, 0, 1));
+    CHECK(std::fabs(ang - 1.5707963f) < 1e-2f, "drag angle about the view axis");
+    float sc = fm::TransformGizmo::computeDragScale(vp.pickRay(500, 300), vp.pickRay(600, 300),
+                                                    fm::Vec3(0, 0, 0), fm::Vec3(1, 0, 0));
+    CHECK(std::fabs(sc - 2.0f) < 1e-2f, "drag scale ratio");
+
+    vp.frameEntity(wide);
+    CHECK(vp.camera().target() == fm::Vec3(0, 0, 0), "frameEntity targets the entity");
+}
+
 int main() {
     std::printf("=== Editor Viewport Step 22 ===\n");
+    test_viewport_fixes();
 
     test_camera_defaults();
     test_camera_orbit();

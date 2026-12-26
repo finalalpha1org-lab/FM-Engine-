@@ -56,17 +56,20 @@ The test suite is verified with AddressSanitizer and UndefinedBehaviorSanitizer.
 
 ## Web Editor Preview
 
-Serve `web-preview/` over HTTP (ES modules do not load reliably from `file://`):
+A Godot-style editor (Project Manager → Editor → Run) driven entirely by the
+C++ engine compiled to WebAssembly. Build the Wasm module, then serve
+`web-preview/` over HTTP:
 
 ```bash
+pip install ziglang==0.14.1        # or activate emsdk and set FM_WASM_TOOLCHAIN=emcc
+web-preview/build-wasm.sh          # -> web-preview/wasm/fm_editor.wasm
 python3 -m http.server 8000 --directory web-preview
 ```
 
-Open `http://localhost:8000`. The browser editor supports adding, selecting,
-duplicating and deleting cubes, editing transforms, undo/redo, and importing
-or downloading scenes as JSON. The JavaScript preview remains editable when
-the optional C++ WebAssembly runtime has not been built; build that runtime
-with `web-preview/build-wasm.sh` after enabling the Emscripten SDK.
+Open `http://localhost:8000`. Scene editing, undo/redo, `.fm` save/load,
+physics and FM Script all run in C++. There is no JavaScript fallback: if the
+Wasm module is missing or fails validation the page shows the error. See
+[docs/WEB_EDITOR.md](docs/WEB_EDITOR.md).
 
 ## Licensing
 

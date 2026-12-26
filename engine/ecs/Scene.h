@@ -94,8 +94,21 @@ public:
     void removeTag(const std::string& tag) { tags_.erase(tag); }
     std::size_t tagCount() const { return tags_.size(); }
 
+    // One name per entity: renaming drops the entity's previous name so the
+    // name map never keeps a stale key (a rename used to leave both names
+    // pointing at the entity, and getEntityByName(old) kept resolving).
     void setName(const Entity& entity, const std::string& name) {
+        for (auto it = names_.begin(); it != names_.end();) {
+            if (it->second == entity && it->first != name) it = names_.erase(it);
+            else ++it;
+        }
         names_[name] = entity;
+    }
+    // Reverse lookup (editor hierarchy, undo of rename). "" = unnamed.
+    std::string getName(const Entity& entity) const {
+        for (const auto& kv : names_)
+            if (kv.second == entity) return kv.first;
+        return std::string();
     }
     Entity getEntityByName(const std::string& name) const {
         auto it = names_.find(name);
@@ -403,6 +416,8 @@ public:
         virtual ~Command() = default;
         virtual void execute() = 0;
         virtual void undo() = 0;
+        // Human-readable name for an editor History panel ("Rename Node").
+        virtual std::string label() const { return std::string(); }
     };
     void executeCommand(std::unique_ptr<Command> cmd) {
         if (!cmd) return;
@@ -428,6 +443,30 @@ public:
     bool canRedo() const { return !redoStack_.empty(); }
     std::size_t undoCount() const { return executed_.size(); }
     std::size_t redoCount() const { return redoStack_.size(); }
+    // Labels of the undo / redo stacks, oldest first (History panel).
+    std::vector<std::string> undoLabels() const {
+        std::vector<std::string> out;
+        for (const auto& c : executed_) out.push_back(c->label());
+        return out;
+    }
+    std::vector<std::string> redoLabels() const {
+        std::vector<std::string> out;
+        for (auto it = redoStack_.rbegin(); it != redoStack_.rend(); ++it) out.push_back((*it)->label());
+        return out;
+    }
+    // World matrix: the entity's local Transform composed with every
+    // ancestor's (parent first), Godot-style. Dead or cyclic parent links
+    // end the chain.
+    Mat4 worldMatrix(const Entity& entity) const {
+        if (!isAlive(entity)) return Mat4::identity();
+        Mat4 m = getTransform(entity).toMatrix();
+        Entity p = getHierarchy(entity).parent;
+        for (int guard = 0; guard < 4096 && p.isValid() && isAlive(p) && p != entity; ++guard) {
+            m = getTransform(p).toMatrix() * m;
+            p = getHierarchy(p).parent;
+        }
+        return m;
+    }
     void clearUndo() { executed_.clear(); }
     void clearRedo() { redoStack_.clear(); }
 

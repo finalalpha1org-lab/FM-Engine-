@@ -1,0 +1,27 @@
+# CMake build of all targets (audit, 2026-12-25)
+# Source: HEAD c4a998f with the three F-01 configure errors patched in a scratch copy
+# (duplicate noise_math_test removed, second save_system_test renamed, misplaced
+# target_compile_options removed). CMake 4.5.1 + Ninja 1.13 from PyPI, GCC 12.2, Debug.
+# Command: cmake -S . -B b -G Ninja -DCMAKE_BUILD_TYPE=Debug && ninja -C b -k 0 -j2
+
+executable targets: 226 (+ FMEngineWebGPU static library)
+linked executables: 116; all 116 ran with exit code 0 (timeout 120 s each)
+failed targets: 111
+note: net_socket_test (added in c4a998f) was among them; its include root is fixed in the
+      audit commit and it now builds under CMake and passes 325/0.
+
+## compile: header not found (FMEngineCore exposes 9 of 20 module roots): 89 targets
+   most common missing headers: shared/Json.h x24, shared/MeshUpload.h x5, shared/SceneFormat.h x3, rendering/SubViewport.h x2, rendering/ProceduralSky.h x2, animation/Cutscene.h x2
+   FMEngineWebGPU advanced_ai_test asset_bundle_test asset_loader_test audio_stream_player_test bloom_test chromatic_aberration_test classdb_test clear_coat_test color_balance_test color_lut_test config_test constraints3d_test contact_shadows_test cutscene_test decal_test depth_of_field_test dithering_test doc_data_test fernite_test film_grain_test flow_blueprint_test flow_exec_test flow_functions_test flow_groups_test flow_macros_test flow_pin_ui_test flow_test fm_doctool gameplay_framework_test gamma_correction_test godot_core_test gpu_bake_test gpu_particles_test grayscale_test hair_test hue_shift_test input_configurator_test input_event_test input_rebinder_test instanced_renderer_test inverse_kinematics_test lens_distortion_test lod_test material_graph_test material_inspector_test material_node_extensions_test morph_targets_test motion_blur_test navmesh3d_test net_socket_test netcode_test network_replication_test network_transports_test networking_rpc_test panel_render_test parallax_mapping_test pbr_gbuffer_test posterize_test procedural_animation_test procedural_sky_test save_system_test_dup scene_manager_system_test scene_manager_test scene_renderer_test script_node_test script_server_test sdf_test sepia_test sharpening_test ssao_test ssr_test sss_test studio_viewport_test subviewport_test temporal_aa_test terrain_erosion_test terrain_test text_server_test tone_mapping_test tween_test ui_canvas_test ui_controls_test ui_data_binding_test ui_theme_test vehicle_physics_test vignette_test volumetric_test water_test
+
+## link: undefined reference (implementation .cpp not in target): 15 targets
+   anim_layers_test audio_voice_manager_test camera_shake_test catmull_rom_test cloth_simulation_test gpu_driven_renderer_test hiz_occlusion_test light2d_test mesh_merger_test navmesh_agent_test procedural_texture_test procedural_world_test sdf_text_test skeleton2d_test text_rendering_test
+
+## link: -lfm_engine_core (target never defined): 6 targets
+   edge_detection_test invert_test pixelation_test ray_tracing_test save_system_test scanlines_test
+
+## compile: C++ error: 1 targets
+   audio_3d_engine_test
+
+## linked and passing
+   advanced_particle_system_test anim_blend_test anim_compression_test anim_events_test anim_state_machine_test animation_player_test animation_test archetype_store_test asset_browser_test audio_3d_spatialization_test audio_3d_test audio_dsp_test audio_gltf_port_test audio_mixer_test audio_occlusion_test backend_bootstrap_test behavior_tree_test bezier_curve_test blend_trees_test bvh_raytracing_gpu_test bvh_raytracing_test camera_test combat_system_test compositor_test compute_particle_test compute_scheduler_test compute_test culling_streaming_test debug_console_test debug_visualizer_test dedicated_server_test dialogue_system_test drivers_os_test drivers_test ecs_imgui_port_test editor_gizmo_picking_test engine_test entity_serialization_test event_system_test fluid_simulation_test fm_engine_demo fm_script_v2_test fog_test full_audit_test gameplay_save_test glm_cornflower_port_test global_illumination_test gltf_animation_test godot_core2_test godot_core3_test godot_core4_test godot_core5_test godot_core6_test godot_core7_test godot_core8_test godot_port_test ibl_test input_manager_test inventory_system_test leak_stress_test lighting_extended_test localization_test lua_bullet_stub_test magic_enum_threadpool_port_test material_binding_contract_test material_instance_test memory_profiler_test motion_matching_test music_system_test native_test navigation_pathfinding_test networking_test noise_math_test object_pool_test opensource_port_test parallel_scheduler_test particle_test path_tracing_test physics2d_test physics_cone_joint_test png_gltf_loading_test post_processing_test prefab_serialization_test procedural_mesh_test profiling_system_test quest_system_test ragdoll_destruction_test reflection_system_test render_graph_test renderdoc_video_test replication_graph_test retargeting_test runtime_ui_test script_test script_vm_test scripting_class_switch_for_test serializer_import_test shader_pipeline_test shadow_test signal_system_test skeletal_tool_test skill_progression_test sprite2d_test sprite_animation_test sprite_framesheet_test status_effects_test test_isolation_test texture_test tilemap_test undo_redo_test utility_ai_test viewport_test virtual_shadow_map_test weather_environment_test webgpu_backend_test world_partition_test
