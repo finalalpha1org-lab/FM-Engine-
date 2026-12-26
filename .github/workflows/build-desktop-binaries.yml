@@ -35,7 +35,18 @@ jobs:
         run: cmake -B build -A x64 -DCMAKE_BUILD_TYPE=Release
 
       - name: Build Windows Executable
-        run: cmake --build build --config Release --target fm_engine_demo --parallel
+        shell: bash
+        run: |
+          set -o pipefail
+          cmake --build build --config Release --target fm_engine_demo --parallel 2>&1 | tee build.log
+      # Job logs are not always downloadable; annotations are. Surface the first
+      # compiler errors so a failure is diagnosable from the checks page / API.
+      - name: Report build errors
+        if: failure()
+        shell: bash
+        run: |
+          grep -E "error|Error|undefined" build.log | grep -v "^--" | head -n 10 | while IFS= read -r l; do echo "::error::${l:0:900}"; done
+          tail -n 5 build.log | while IFS= read -r l; do echo "::warning::${l:0:900}"; done
 
       - name: Package Windows Binary
         shell: bash
@@ -67,7 +78,18 @@ jobs:
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
 
       - name: Build macOS Executable
-        run: cmake --build build --config Release --target fm_engine_demo --parallel
+        shell: bash
+        run: |
+          set -o pipefail
+          cmake --build build --config Release --target fm_engine_demo --parallel 2>&1 | tee build.log
+      # Job logs are not always downloadable; annotations are. Surface the first
+      # compiler errors so a failure is diagnosable from the checks page / API.
+      - name: Report build errors
+        if: failure()
+        shell: bash
+        run: |
+          grep -E "error|Error|undefined" build.log | grep -v "^--" | head -n 10 | while IFS= read -r l; do echo "::error::${l:0:900}"; done
+          tail -n 5 build.log | while IFS= read -r l; do echo "::warning::${l:0:900}"; done
 
       - name: Package macOS Binary
         run: |
@@ -104,7 +126,18 @@ jobs:
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release
 
       - name: Build Linux Executable
-        run: cmake --build build --config Release --target fm_engine_demo --parallel
+        shell: bash
+        run: |
+          set -o pipefail
+          cmake --build build --config Release --target fm_engine_demo --parallel 2>&1 | tee build.log
+      # Job logs are not always downloadable; annotations are. Surface the first
+      # compiler errors so a failure is diagnosable from the checks page / API.
+      - name: Report build errors
+        if: failure()
+        shell: bash
+        run: |
+          grep -E "error|Error|undefined" build.log | grep -v "^--" | head -n 10 | while IFS= read -r l; do echo "::error::${l:0:900}"; done
+          tail -n 5 build.log | while IFS= read -r l; do echo "::warning::${l:0:900}"; done
 
       - name: Package Linux Binary
         run: |
