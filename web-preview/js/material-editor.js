@@ -317,6 +317,7 @@ void main() {
     let selectedLayerIdx = 0;
     let showGraph = true;
     let showWgsl = false;
+    let previewExpanded = false;
     let yaw = 0.55, pitch = 0.35, autoSpin = true;
     let lastRenderKey = '';
     let lastSynthKey = '';
@@ -521,7 +522,7 @@ void main() {
 
       const center = h('div', { class: 'mc-col mc-center' },
         h('div', { class: 'mc-hdr' },
-          h('span', { class: 'mc-title', text: '3D PBR & Map Synthesizer · ' + mat.name }),
+          h('span', { class: 'mc-title', text: '3D PBR · ' + mat.name }),
           h('div', { class: 'row' },
             ['sphere', 'cube', 'torus'].map((sh) =>
               h('button', {
@@ -534,10 +535,16 @@ void main() {
               class: autoSpin ? 'on' : '',
               text: 'Spin',
               onclick: () => { autoSpin = !autoSpin; render(true); },
+            }),
+            h('button', {
+              class: previewExpanded ? 'on' : '',
+              text: previewExpanded ? '⊟ Compact' : '⛶ Expand',
+              title: 'Toggle preview size',
+              onclick: () => { previewExpanded = !previewExpanded; render(true); },
             })
           )
         ),
-        h('div', { class: 'mc-stage' }, previewCanvas),
+        h('div', { class: 'mc-stage' + (previewExpanded ? ' expanded' : '') }, previewCanvas),
         chStrip
       );
 
