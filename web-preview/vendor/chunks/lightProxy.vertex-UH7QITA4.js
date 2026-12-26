@@ -1,0 +1,1 @@
+import{a,b}from"./chunk-FSVQHZT2.js";import"./chunk-UIZNHVGG.js";import"./chunk-EJ6DT3ND.js";import"./chunk-TV65FEQR.js";import"./chunk-4GOEMLPW.js";import"./chunk-OGCPYIWW.js";b();export{a as lightProxyVertexShader};

@@ -1,0 +1,1 @@
+import{a as r,b as o}from"./chunk-4GOEMLPW.js";import{b as n}from"./chunk-OGCPYIWW.js";var e,a,s,t=n(()=>{o();e="kernelBlurVaryingDeclaration",a="varying sampleCoord{X}: vec2f;";r.IncludesShadersStoreWGSL[e]||(r.IncludesShadersStoreWGSL[e]=a);s={name:e,shader:a}});export{s as a,t as b};

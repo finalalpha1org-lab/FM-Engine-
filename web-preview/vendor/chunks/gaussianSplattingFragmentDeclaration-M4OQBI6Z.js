@@ -1,0 +1,1 @@
+import{a,b}from"./chunk-W4LHREPR.js";import"./chunk-5N2CJEAI.js";import"./chunk-BS3RCCFA.js";import"./chunk-4GOEMLPW.js";import"./chunk-OGCPYIWW.js";b();export{a as gaussianSplattingFragmentDeclaration};

@@ -21,17 +21,23 @@ app.get('/api/health', (_req, res) => {
 
 // Serve the existing web-preview editor UI and JS modules directly.
 app.use(express.static(WEB_ROOT, {
-  etag: true,
-  lastModified: true,
+  etag: false,
+  lastModified: false,
   setHeaders(res, filePath) {
-    if (filePath.endsWith('.js') || filePath.endsWith('.html')) {
-      res.setHeader('Cache-Control', 'no-cache');
+    if (filePath.endsWith('.js') || filePath.endsWith('.mjs') || filePath.endsWith('.html') || filePath.endsWith('.css')) {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     }
   },
 }));
 
+// Never return HTML fallback for missing JS/CSS/vendor module files (prevents MIME type errors).
+app.get(['/vendor/*', '/js/*', '*.js', '*.mjs', '*.css', '*.wasm'], (_req, res) => {
+  res.status(404).type('text/plain').send('Asset not found');
+});
+
 // Fallback to index.html for SPA/deep paths.
 app.get('*', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
   res.sendFile(path.join(WEB_ROOT, 'index.html'));
 });
 

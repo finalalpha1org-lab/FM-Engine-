@@ -3,7 +3,10 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>FM Engine — Editor</title>
+<title>FM Engine Editor</title>
+<meta name="description" content="Godot-style FM Engine web editor powered by Three.js, Babylon.js, Jolt Physics, Rapier 3D, CodeMirror 6, and FM Flow.">
+<meta property="og:title" content="FM Engine Editor">
+<meta property="og:description" content="Godot-style FM Engine web editor powered by Three.js, Babylon.js, Jolt Physics, Rapier 3D, CodeMirror 6, and FM Flow.">
 <style>
   :root {
     --bg: #1d2229; --bg2: #232933; --panel: #2a303c; --panel2: #313847; --line: #171b21;
@@ -41,21 +44,40 @@
     padding: 14px 18px; border-radius: 6px; font-family: var(--mono); font-size: 12px; }
 
   /* ---------- project manager ---------- */
-  #pm { position: fixed; inset: 0; display: flex; flex-direction: column; }
-  #pm header { display: flex; align-items: center; gap: 16px; padding: 10px 16px; background: var(--bg2); border-bottom: 1px solid var(--line); }
-  #pm header .title { font-size: 16px; font-weight: 600; }
+  #pm { position: fixed; inset: 0; display: flex; flex-direction: column; background: var(--bg); }
+  #pm header { display: flex; align-items: center; gap: 12px; padding: 12px 18px; background: var(--bg2); border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  #pm header .title { font-size: 16px; font-weight: 700; letter-spacing: .2px; color: #eef3fa; }
+  #pm .pm-tabs { display: flex; gap: 4px; background: #181c23; border: 1px solid #303744; border-radius: 4px; padding: 2px; }
+  #pm .pm-tabs button { border: 0; background: transparent; padding: 5px 10px; font-size: 12px; color: var(--dim); border-radius: 3px; }
+  #pm .pm-tabs button.on { background: var(--sel); color: #fff; font-weight: 600; }
   #pm .body { flex: 1; display: flex; min-height: 0; }
-  #pm .list { flex: 1; overflow: auto; padding: 10px; }
-  #pm .side { width: 180px; padding: 10px; display: flex; flex-direction: column; gap: 6px; border-left: 1px solid var(--line); background: var(--bg2); }
-  #pm .side hr { border: 0; border-top: 1px solid var(--line); margin: 6px 0; }
-  .proj { display: flex; gap: 12px; align-items: center; padding: 8px 10px; border-radius: 4px; cursor: pointer; }
-  .proj:hover { background: var(--panel); }
-  .proj.sel { background: var(--sel); }
-  .proj .ico { width: 40px; height: 40px; border-radius: 6px; background: linear-gradient(135deg, #478cbf, #2d5f86); display: flex;
-    align-items: center; justify-content: center; font-weight: 700; color: #fff; }
-  .proj .name { font-weight: 600; }
-  .proj .meta { color: var(--dim); font-size: 11px; }
-  #pm .empty { color: var(--dim); padding: 40px; text-align: center; }
+  #pm .list { flex: 1; overflow: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px; }
+  #pm .side { width: 210px; padding: 14px; display: flex; flex-direction: column; gap: 8px; border-left: 1px solid var(--line); background: var(--bg2); flex-shrink: 0; }
+  #pm .side button { min-height: 36px; text-align: left; padding: 6px 12px; font-weight: 500; }
+  #pm .side hr { border: 0; border-top: 1px solid var(--line); margin: 4px 0; }
+  #pm .side button.danger:not(:disabled) { color: #ffb8bd; border-color: #6b333a; background: #362025; }
+  #pm .side button.danger:not(:disabled):hover { background: #4a2830; }
+  .proj { display: flex; gap: 12px; align-items: center; padding: 10px 12px; border-radius: 6px; border: 1px solid #2b3240; background: #212731; cursor: pointer; transition: background .12s, border-color .12s; }
+  .proj:hover { background: var(--panel); border-color: #3f4a5d; }
+  .proj.sel { background: #283f5c; border-color: #5d95db; }
+  .proj .ico { width: 42px; height: 42px; border-radius: 6px; background: linear-gradient(135deg, #478cbf, #28567c); display: flex;
+    align-items: center; justify-content: center; font-weight: 700; font-size: 13px; color: #fff; flex-shrink: 0; }
+  .proj .ico.cat-2d { background: linear-gradient(135deg, #4b8fe2, #2b4c80); }
+  .proj .ico.cat-ui { background: linear-gradient(135deg, #46a87a, #276348); }
+  .proj .proj-info { flex: 1; min-width: 0; }
+  .proj .name { font-weight: 600; font-size: 14px; color: #eef3fa; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .proj .meta { color: var(--dim); font-size: 12px; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .proj .pm-star { background: transparent; border: 1px solid transparent; padding: 4px 8px; min-width: 34px; min-height: 34px; font-size: 15px; color: var(--dim); border-radius: 4px; flex-shrink: 0; }
+  .proj .pm-star:hover { background: #ffffff10; color: #f4d06f; }
+  .proj .pm-star.on { color: #f4c84a; }
+  #pm .empty { color: var(--dim); padding: 48px 20px; text-align: center; border: 1px dashed #343c4b; border-radius: 6px; }
+  .tpl-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .tpl-card { text-align: left; padding: 10px 12px; border-radius: 5px; border: 1px solid #353d4c; background: #1a1f27; display: flex; flex-direction: column; gap: 4px; }
+  .tpl-card:hover { border-color: #516178; background: #222833; }
+  .tpl-card.on { border-color: #639bff; background: #263f60; }
+  .tpl-card .tpl-cat { font-size: 11px; color: var(--accent2); font-weight: 600; text-transform: uppercase; letter-spacing: .5px; }
+  .tpl-card .tpl-title { font-size: 13px; font-weight: 600; color: #eef3fa; }
+  .tpl-card .tpl-desc { font-size: 11px; color: var(--dim); line-height: 1.35; }
 
   /* ---------- editor shell ---------- */
   #editor { position: fixed; inset: 0; display: flex; flex-direction: column; }
@@ -111,9 +133,17 @@
   .toolrow { display: flex; gap: 4px; padding: 4px; align-items: center; border-bottom: 1px solid var(--line); flex-shrink: 0; }
   .scroll { overflow: auto; flex: 1; min-height: 0; }
   #center { flex: 1; display: flex; flex-direction: column; min-width: 0; }
-  #scenetabs { display: flex; align-items: stretch; height: 28px; background: var(--bg); border-bottom: 1px solid var(--line); flex-shrink: 0; }
-  #scenetabs .stab { display: flex; align-items: center; gap: 8px; padding: 0 12px; background: var(--bg2); box-shadow: inset 0 2px 0 var(--accent); }
-  #vptools { display: flex; gap: 4px; align-items: center; padding: 3px 6px; background: var(--bg2); border-bottom: 1px solid var(--line); flex-shrink: 0; }
+  #scenetabs { display: flex; align-items: stretch; min-height: 30px; background: var(--bg); border-bottom: 1px solid var(--line); flex-shrink: 0; overflow-x: auto; }
+  #scenetabs .stab { display: flex; align-items: center; gap: 6px; padding: 0 10px; background: var(--bg2); box-shadow: inset 0 2px 0 var(--accent); flex-shrink: 0; }
+  #scenetabs .qbar { display: flex; align-items: center; gap: 3px; padding: 2px 6px; margin-left: auto; flex-shrink: 0; }
+  #scenetabs .qbtn { padding: 2px 8px; font-size: 11px; border-radius: 3px; background: #1e232c; border: 1px solid #353c49; color: var(--dim); white-space: nowrap; }
+  #scenetabs .qbtn:hover { color: var(--text); border-color: #4f5b70; }
+  #scenetabs .qbtn.on { background: #26415e; border-color: var(--accent); color: #fff; }
+  #scenetabs .qbtn.add { background: #233b2d; border-color: #3f7d57; color: #9fe6a9; font-weight: 600; }
+  #scenetabs .qbtn.add:hover { background: #2d4c39; color: #c8f7ce; }
+  #vptools { display: flex; gap: 4px; align-items: center; justify-content: flex-start; padding: 3px 6px; background: var(--bg2); border-bottom: 1px solid var(--line); flex-shrink: 0; overflow-x: auto; min-width: 0; max-width: 100%; }
+  #vptools > * { flex-shrink: 0; }
+  #vptools .grow { flex: 1 1 auto; min-width: 4px; }
   #vptools .sep { width: 1px; align-self: stretch; background: #3b4352; margin: 0 4px; }
   #vpwrap { flex: 1; position: relative; min-height: 0; background: #000; }
   #vp { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; touch-action: none; }
@@ -123,17 +153,65 @@
   #vpempty .card { pointer-events: auto; background: #232933ee; border: 1px solid #3b4352; border-radius: 6px; padding: 14px 18px; display: flex; flex-direction: column; gap: 6px; }
   #vpempty .card .t { font-weight: 600; margin-bottom: 4px; }
   #vpempty .card button { text-align: left; }
+  #vp2dwrap { flex: 1; display: flex; flex-direction: column; min-height: 0; background: #181d24; position: relative; }
+  .vp2d-bar { display: flex; gap: 4px; align-items: center; padding: 3px 6px; background: var(--bg2); border-bottom: 1px solid var(--line); flex-shrink: 0; overflow-x: auto; }
+  .vp2d-bar > * { flex-shrink: 0; }
+  .vp2d-bar .sep { width: 1px; align-self: stretch; background: #3b4352; margin: 0 4px; }
+  .vp2d-zoom { min-width: 44px; text-align: center; font-size: 11px; }
+  .vp2d-stage { flex: 1; position: relative; min-height: 0; overflow: hidden; }
+  .vp2d-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; touch-action: none; }
+  .vp2d-info { position: absolute; left: 8px; top: 6px; font-size: 11px; color: #d8dde5; text-shadow: 0 1px 2px #000; pointer-events: none; }
+  .vp2d-empty { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); background: #232933e0; border: 1px solid #3b4352; border-radius: 4px; padding: 5px 12px; font-size: 12px; color: var(--dim); pointer-events: none; white-space: nowrap; }
   #scriptws { flex: 1; display: flex; min-height: 0; }
+  #flowws { flex: 1; display: flex; min-height: 0; }
+  #materialws { flex: 1; display: grid; grid-template-columns: 240px 1fr 290px; min-height: 0; background: var(--bg); overflow: hidden; }
+  .mc-col { display: flex; flex-direction: column; min-height: 0; overflow: auto; padding: 8px; gap: 8px; background: var(--bg2); border-right: 1px solid var(--line); }
+  .mc-col.mc-right { border-right: 0; border-left: 1px solid var(--line); }
+  .mc-col.mc-center { background: #14181f; padding: 8px 10px; }
+  .mc-hdr { display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-shrink: 0; }
+  .mc-title { font-weight: 600; font-size: 12px; color: var(--accent2); }
+  .mc-presets { display: flex; flex-wrap: wrap; gap: 4px; }
+  .mc-presets button { font-size: 11px; padding: 2px 7px; }
+  .mc-list { display: flex; flex-direction: column; gap: 3px; max-height: 110px; overflow: auto; background: #191e26; border: 1px solid #2e3543; border-radius: 4px; padding: 4px; }
+  .mc-item { display: flex; justify-content: space-between; padding: 4px 8px; border-radius: 3px; cursor: pointer; font-size: 12px; }
+  .mc-item:hover { background: #ffffff0c; }
+  .mc-item.sel { background: var(--sel); color: #fff; }
+  .mc-sect { padding: 3px 6px; background: var(--panel); border-radius: 3px; font-weight: 600; font-size: 11px; color: var(--accent2); }
+  .mc-props { display: grid; grid-template-columns: 96px 1fr; gap: 5px 6px; align-items: center; font-size: 12px; }
+  .mc-props label { color: var(--dim); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mc-props input[type=range] { width: 100%; accent-color: var(--accent); }
+  .mc-actions { display: flex; flex-direction: column; gap: 6px; margin-top: auto; padding-top: 6px; }
+  .mc-stage { flex: 1; min-height: 180px; display: flex; align-items: center; justify-content: center; background: #10141a; border: 1px solid #2b3240; border-radius: 6px; overflow: hidden; }
+  .mc-glcanvas { width: 100%; height: 100%; max-height: 360px; object-fit: contain; touch-action: none; cursor: grab; display: block; }
+  .mc-channels { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; flex-shrink: 0; }
+  .mc-ch { display: flex; flex-direction: column; align-items: center; gap: 3px; background: #1a1f28; border: 1px solid #2d3545; border-radius: 4px; padding: 4px; font-size: 10px; color: var(--dim); }
+  .mc-ch canvas { width: 100%; aspect-ratio: 1; border-radius: 3px; display: block; }
+  .mc-layers { display: flex; flex-direction: column; gap: 4px; max-height: 150px; overflow: auto; }
+  .mc-layer { display: flex; align-items: center; gap: 5px; padding: 4px 6px; background: #1a1e26; border: 1px solid #2e3542; border-radius: 4px; cursor: pointer; font-size: 12px; }
+  .mc-layer.sel { background: #283f5c; border-color: #5d95db; }
+  .mc-layer.off { opacity: 0.52; }
+  .mc-swatch { width: 14px; height: 14px; border-radius: 3px; border: 1px solid #fff3; flex-shrink: 0; }
+  .mc-graph { width: 100%; height: auto; background: #171b22; border: 1px solid #2d3442; border-radius: 4px; }
+  .mc-wgsl { max-height: 180px; overflow: auto; background: #141820; border: 1px solid #2d3442; border-radius: 4px; padding: 6px; font-size: 10px; white-space: pre-wrap; color: #9fc4f8; }
+  .env-presets { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; margin: 4px 0; }
+  .env-presets button { font-size: 11px; padding: 4px 6px; text-align: center; }
+  .env-metrics { background: #191e26; border: 1px solid #2d3544; border-radius: 4px; padding: 6px 8px; font-family: var(--mono); font-size: 11px; color: #9ec8f2; display: grid; grid-template-columns: 1fr 1fr; gap: 3px 8px; margin: 4px 0; }
   #scriptlist { width: 200px; background: var(--bg2); border-right: 1px solid var(--line); overflow: auto; }
   #scriptlist .it { padding: 4px 10px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #scriptlist .it.on { background: var(--sel); }
-  #scriptmain { flex: 1; display: flex; flex-direction: column; min-width: 0; }
-  #codewrap { flex: 1; display: flex; min-height: 0; background: #1a1e25; font-family: var(--mono); font-size: 13px; line-height: 19px; }
-  #gutter { padding: 6px 8px; text-align: right; color: #5b6475; user-select: none; overflow: hidden; white-space: pre; min-width: 44px; }
+  #scriptmain { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+  #codewrap { flex: 1; display: flex; min-height: 120px; background: #1a1e25; font-family: var(--mono); font-size: 14px; line-height: 21px; overflow: hidden; }
+  #gutter { padding: 8px 8px; text-align: right; color: #5b6475; user-select: none; overflow: hidden; white-space: pre; min-width: 44px; }
   #gutter .bad { color: var(--err); font-weight: 700; }
-  #code { flex: 1; resize: none; border: 0; border-radius: 0; background: transparent; padding: 6px 8px; line-height: 19px;
-    font-family: var(--mono); font-size: 13px; white-space: pre; tab-size: 4; }
-  #scripterrs { max-height: 90px; overflow: auto; font-family: var(--mono); font-size: 12px; padding: 3px 8px; background: var(--bg2); border-top: 1px solid var(--line); }
+  #gutter .warn { color: var(--warn); font-weight: 700; }
+  #code { flex: 1; resize: none; border: 0; border-radius: 0; background: transparent; padding: 8px 10px 40px 8px; line-height: 21px;
+    font-family: var(--mono); font-size: 14px; white-space: pre; tab-size: 4; color: #cdd3dc; -webkit-user-select: text; user-select: text; touch-action: manipulation; }
+  #scripterrs { max-height: 140px; overflow: auto; font-family: var(--mono); font-size: 12px; padding: 4px 8px; background: var(--bg2); border-top: 1px solid var(--line); flex-shrink: 0; }
+  #scripterrs .err { color: var(--err); cursor: pointer; padding: 1px 0; }
+  #scripterrs .warn { color: var(--warn); cursor: pointer; padding: 1px 0; }
+  #scripterrs .ok { color: var(--ok); padding: 1px 0; }
+  #scripterrs .dbg { color: #8ab4ff; padding: 2px 0; border-top: 1px solid #ffffff12; margin-top: 3px; white-space: pre-wrap; }
+  #scripterrs .err:hover, #scripterrs .warn:hover { text-decoration: underline; }
   .log .l { padding: 1px 0; border-bottom: 1px solid #ffffff08; }
   .log .src { color: var(--dim); }
   .log .l.error { color: var(--err); } .log .l.warning { color: var(--warn); }
@@ -148,6 +226,10 @@
   .tree .n .badge { font-size: 10px; padding: 0 4px; border-radius: 3px; background: #ffffff14; color: var(--dim); }
   .tree .n .eye { margin-left: auto; opacity: .7; }
   .tico { width: 16px; height: 16px; border-radius: 3px; display: inline-flex; align-items: center; justify-content: center; font-size: 10px; font-weight: 700; flex-shrink: 0; }
+  .delbtn { padding: 1px 6px; min-width: 0; min-height: 0; font-size: 11px; background: #4a2328; border: 1px solid #8a3d47; color: #ffd4d8; border-radius: 3px; cursor: pointer; flex-shrink: 0; }
+  .delbtn:hover { background: #6b2e36; }
+  .qbtn.del { background: #4a2328; border-color: #8a3d47; color: #ffd4d8; }
+  .qbtn.del:disabled { opacity: 0.4; }
   .t3d { background: #d0483f33; color: #ff8a80; } .t2d { background: #4a7fd033; color: #8ab4ff; } .tnode { background: #ffffff1a; color: #ddd; }
   .tphys { background: #5bb36a33; color: #9fe6a9; } .tcam { background: #b48ad633; color: #d7b6f5; } .tlight { background: #e6c04d33; color: #ffe08a; }
 
@@ -183,25 +265,72 @@
   .picklist .pi.sel { background: var(--sel); }
   .picklist .pi .cat { margin-left: auto; color: var(--dim); font-size: 11px; }
   #dlg-create .desc { min-height: 36px; color: var(--dim); font-size: 12px; }
+  .create-groups { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-bottom: 4px; }
+  .create-groups button { padding: 5px 6px; font-size: 11px; font-weight: 600; border-radius: 4px; background: #1a1f28; border: 1px solid #353c49; color: var(--dim); cursor: pointer; }
+  .create-groups button.on { background: #2c4c85; border-color: #639bff; color: #fff; }
+  .create-cats { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 2px; }
+  .create-cats button { padding: 3px 8px; font-size: 11px; border-radius: 999px; background: #1e232b; border: 1px solid #353c49; color: var(--dim); cursor: pointer; }
+  .create-cats button.on { background: var(--sel); border-color: #5b8fe6; color: #fff; }
+  .create-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+  .create-head .cnt { font-size: 11px; color: var(--dim); font-weight: 400; }
+  .sig-grp { border: 1px solid #2d333f; border-radius: 4px; margin-bottom: 6px; background: #1b2028; overflow: hidden; }
+  .sig-grp-h { display: flex; align-items: center; gap: 6px; padding: 4px 7px; font-size: 11px; font-weight: 600; background: #222833; cursor: pointer; user-select: none; }
+  .sig-grp-h .cat { margin-left: auto; color: var(--dim); font-weight: 400; }
+  .sig-grp-b { padding: 2px 6px 4px; }
   #toast { position: fixed; bottom: 34px; left: 50%; transform: translateX(-50%); background: #3a2328; border: 1px solid #7a3340; color: #ffd0d0;
     padding: 6px 14px; border-radius: 4px; z-index: 100; max-width: 70vw; }
-  /* Landscape only: the editor layout needs width. Portrait screens get a
-     rotate hint covering the UI (the engine keeps running underneath). */
-  #rotate-hint { display: none; }
-  @media (orientation: portrait) {
-    #rotate-hint { display: flex; position: fixed; inset: 0; z-index: 1000; background: var(--bg); color: var(--text);
-      flex-direction: column; align-items: center; justify-content: center; gap: 14px; text-align: center; padding: 24px; }
-    #rotate-hint .icon { font-size: 56px; transform: rotate(90deg); }
+  /* ---------- Responsive Portrait & Narrow-Screen Layout ---------- */
+  @media (orientation: portrait), (max-width: 820px) {
+    #topbar { height: auto; flex-wrap: wrap; padding: 4px; gap: 4px; }
+    .menus { order: 1; flex-wrap: wrap; }
+    .menu > .mbtn { padding: 3px 6px; font-size: 12px; }
+    .runbar { order: 2; margin-left: auto; }
+    .modes { order: 3; width: 100%; margin: 0; overflow-x: auto; justify-content: flex-start; border-top: 1px solid var(--line); padding-top: 3px; }
+    .modes button { padding: 4px 10px; font-size: 12px; white-space: nowrap; }
+    #vptools { overflow-x: auto; flex-wrap: nowrap; justify-content: flex-start; -webkit-overflow-scrolling: touch; gap: 3px; padding: 3px 6px; }
+    #vptools > * { flex-shrink: 0; }
+    #vptools .grow { display: none; }
+    #materialws { grid-template-columns: 1fr; overflow: auto; }
+    .mc-col { border-right: 0; border-bottom: 1px solid var(--line); overflow: visible; }
+    .mc-channels { grid-template-columns: repeat(3, 1fr); }
+    #vp-hint, .vp2d-hint { display: none; }
+    .vp2d-empty { font-size: 11px; max-width: 92%; white-space: normal; text-align: center; }
+    #workspace { flex-direction: column; overflow: hidden; }
+    #center { order: 0; flex: 1 1 56%; min-height: 38vh; width: 100%; }
+    .splitter { display: none; }
+    .zone.side { width: 100% !important; max-height: 36vh; min-height: 120px; border-top: 1px solid var(--line); }
+    .zone.side[data-zone="left"] { order: 2; }
+    .zone.side[data-zone="right"] { order: 3; }
+    .zone.side.collapsed { width: 100% !important; height: auto !important; min-height: 0; max-height: none; }
+    .zone.side.collapsed .ztabs { flex-direction: row; overflow-x: auto; }
+    .zone.side.collapsed .ztabs .tab { display: flex; opacity: .82; box-shadow: none; background: var(--bg); color: var(--dim); }
+    .zone.side.collapsed .zbody { display: none; }
+    .zone.bottom { width: 100% !important; height: 180px; max-height: 30vh; }
+    .zone.bottom.collapsed { height: auto !important; min-height: 0; }
+    .zone.bottom.collapsed .ztabs { overflow-x: auto; }
+    .zone.bottom.collapsed .ztabs .tab { opacity: .82; box-shadow: none; background: var(--bg); color: var(--dim); }
+    .zone.ztabs .tab, .zone .ztabs .tab { padding: 7px 10px; }
+    .tree .n { padding-top: 6px; padding-bottom: 6px; }
+    .zone.float { left: 8px !important; right: 8px !important; top: 44px !important; width: auto !important; max-height: 60vh; }
+    #navgizmo { width: 64px; height: 64px; right: 6px; top: 6px; }
+    #scriptws { flex-direction: column; }
+    #scriptlist { width: 100%; max-height: 86px; border-right: 0; border-bottom: 1px solid var(--line); }
+    dialog { min-width: 0; width: min(94vw, 520px); max-height: 90vh; overflow: auto; }
+    #dlg-settings .db { min-width: 0 !important; }
+    #dlg-settings .prop { grid-template-columns: 1fr !important; }
+    #pm .body { flex-direction: column; }
+    #pm .side { width: 100%; border-left: 0; border-top: 1px solid var(--line); display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; padding: 10px; }
+    #pm .side hr { display: none; }
+    #pm .side button { min-height: 44px; text-align: center; }
+    #pm header { flex-wrap: wrap; gap: 8px; padding: 10px 12px; }
+    #pm-filter { width: 100% !important; max-width: 100%; min-height: 38px; }
+    #pm .pm-tabs { width: 100%; overflow-x: auto; }
+    #pm .pm-tabs button { flex: 1; min-height: 36px; white-space: nowrap; }
+    .tpl-grid { grid-template-columns: 1fr; }
   }
 </style>
 </head>
 <body>
-
-<div id="rotate-hint" role="alert">
-  <div class="icon">&#x1F4F1;</div>
-  <div><b>Rotate your device</b></div>
-  <div>The FM Engine editor works in landscape orientation only.</div>
-</div>
 
 <!-- ================= Boot / fatal error (strict loader, no fallback) ================= -->
 <div id="boot">
@@ -220,22 +349,35 @@
 <div id="pm" hidden>
   <header>
     <div class="title">FM Engine — Project Manager</div>
-    <input id="pm-filter" placeholder="Filter projects" style="width:240px">
+    <input id="pm-filter" aria-label="Filter projects" placeholder="Search projects, templates, backends…" style="width:240px">
+    <div class="pm-tabs" id="pm-cats" role="tablist" aria-label="Project categories">
+      <button type="button" class="on" data-cat="all">All</button>
+      <button type="button" data-cat="starred">Starred</button>
+      <button type="button" data-cat="3d">3D</button>
+      <button type="button" data-cat="2d">2D / UI</button>
+    </div>
+    <select id="pm-sort" aria-label="Sort projects">
+      <option value="recent">Sort: Last Edited</option>
+      <option value="name">Sort: Name</option>
+      <option value="starred">Sort: Starred First</option>
+    </select>
     <div class="grow"></div>
     <span class="dim mono" id="pm-version"></span>
   </header>
   <div class="body">
-    <div class="list" id="pm-list"></div>
+    <div class="list" id="pm-list" role="listbox" aria-label="Saved projects"></div>
     <div class="side">
-      <button class="primary" id="pm-new">New Project</button>
-      <button id="pm-import">Import…</button>
+      <button type="button" class="primary" id="pm-new">+ New Project…</button>
+      <button type="button" id="pm-import">Import .fm…</button>
       <input type="file" id="pm-import-file" accept=".fm,.fmproj,application/octet-stream" hidden>
       <hr>
-      <button id="pm-edit" disabled>Edit</button>
-      <button id="pm-run" disabled>Run</button>
-      <button id="pm-rename" disabled>Rename</button>
-      <button id="pm-export" disabled>Export .fm</button>
-      <button id="pm-remove" disabled>Remove</button>
+      <button type="button" id="pm-edit" disabled>Edit</button>
+      <button type="button" id="pm-run" disabled>Run</button>
+      <button type="button" id="pm-dup" disabled>Duplicate</button>
+      <button type="button" id="pm-rename" disabled>Rename</button>
+      <button type="button" id="pm-export" disabled>Export .fm</button>
+      <button type="button" id="pm-export-zip" disabled>Export HTML5 (.zip)</button>
+      <button type="button" id="pm-remove" class="danger" disabled>Remove</button>
     </div>
   </div>
 </div>
@@ -245,7 +387,7 @@
   <div id="topbar">
     <div class="menus" id="menus"></div>
     <div class="modes" id="modes">
-      <button data-mode="2d">2D</button><button data-mode="3d">3D</button><button data-mode="script">Script</button><button data-mode="game">Game</button>
+      <button data-mode="2d">2D</button><button data-mode="3d">3D</button><button data-mode="script">Script</button><button data-mode="flow">Flow</button><button data-mode="materials">Materials</button><button data-mode="game">Game</button>
     </div>
     <div class="runbar">
       <button id="run-play" title="Run Project (F5)">▶</button>
@@ -259,7 +401,19 @@
     <div class="zone side" data-zone="left"><div class="ztabs"></div><div class="zbody"></div></div>
     <div class="splitter v" data-zone="left" title="Drag to resize · double-click to collapse"></div>
     <div id="center">
-      <div id="scenetabs"><div class="stab"><span id="scene-title">[empty]</span></div></div>
+      <div id="scenetabs">
+        <div class="stab"><span id="scene-title">[empty]</span></div>
+        <div class="qbar">
+          <button class="qbtn add" id="qbtn-add-node" title="Add Node (3D / 2D / UI / Physics / Gameplay)">＋ Node</button>
+          <button class="qbtn del" id="qbtn-del-node" title="Delete Selected Node (Del)">🗑 Delete</button>
+          <button class="qbtn" data-qpanel="hierarchy" title="Show/Hide Scene Hierarchy">Scene</button>
+          <button class="qbtn" data-qpanel="inspector" title="Show/Hide Inspector">Inspector</button>
+          <button class="qbtn" data-qpanel="environment" title="Show/Hide Environment, Sky &amp; GI">Env</button>
+          <button class="qbtn" data-qpanel="node" title="Show/Hide Node Signals &amp; Groups">Signals</button>
+          <button class="qbtn" data-qpanel="assets" title="Show/Hide FileSystem">Files</button>
+          <button class="qbtn" data-qpanel="output" title="Show/Hide Output Log">Output</button>
+        </div>
+      </div>
       <div id="vptools">
         <button class="icon" data-tool="select" title="Select Mode (Q)">⬚</button>
         <button class="icon" data-tool="move" title="Move Mode (W)">✥</button>
@@ -272,6 +426,30 @@
         <button id="view-persp" title="Toggle perspective / orthogonal (Numpad 5)">Perspective</button>
         <button id="view-grid" title="Toggle grid">Grid</button>
         <button id="view-focus" title="Focus selection (F)">Focus</button>
+        <div class="sep"></div>
+        <select id="sel-add-mesh" title="Add 3D Mesh Instance" style="padding:2px 4px;font-size:12px">
+          <option value="">＋ Add Mesh…</option>
+          <option value="box">Cube</option>
+          <option value="sphere">Sphere</option>
+          <option value="quadsphere">Quad Sphere</option>
+          <option value="cylinder">Cylinder</option>
+          <option value="cone">Cone</option>
+          <option value="pyramid">Pyramid</option>
+          <option value="capsule">Capsule</option>
+          <option value="plane">Plane</option>
+          <option value="torus">Torus</option>
+        </select>
+        <div class="sep"></div>
+        <select id="sel-renderer" title="Viewport renderer backend" style="padding:2px 4px;font-size:12px">
+          <option value="three">Three.js</option>
+          <option value="fm-rhi">FM RHI</option>
+          <option value="babylon">Babylon.js</option>
+        </select>
+        <select id="sel-physics" title="3D physics backend" style="padding:2px 4px;font-size:12px">
+          <option value="jolt">Jolt</option>
+          <option value="rapier">Rapier</option>
+          <option value="fm-ref">FM Ref</option>
+        </select>
         <div class="grow"></div>
         <span class="dim" id="vp-hint"></span>
       </div>
@@ -288,18 +466,25 @@
           </div>
         </div>
       </div>
+      <div id="vp2dwrap" hidden></div>
       <div id="scriptws" hidden>
         <div id="scriptlist"></div>
         <div id="scriptmain">
-          <div class="toolrow">
+          <div class="toolrow" style="flex-wrap:wrap;gap:4px;">
             <span id="script-target" class="grow dim">No script selected</span>
-            <button id="script-check">Check</button>
+            <button id="script-new" title="Create new FM Script">+ New</button>
+            <button id="script-check" title="Check syntax & rules">Check</button>
+            <button id="script-debug" title="Run script in debugger">▶ Debug</button>
+            <button id="script-step" title="Step next line" hidden>⤵ Step</button>
+            <button id="script-stopdbg" title="Stop debugger" hidden>■ Stop</button>
             <button class="primary" id="script-apply" title="Ctrl+S">Apply</button>
           </div>
-          <div id="codewrap"><div id="gutter">1</div><textarea id="code" spellcheck="false" wrap="off"></textarea></div>
+          <div id="codewrap"><div id="gutter">1</div><textarea id="code" inputmode="text" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" enterkeyhint="enter" wrap="off"></textarea></div>
           <div id="scripterrs"></div>
         </div>
       </div>
+      <div id="flowws" hidden></div>
+      <div id="materialws" hidden></div>
       <div class="splitter h" data-zone="bottom" title="Drag to resize · double-click to collapse"></div>
       <div class="zone bottom" data-zone="bottom"><div class="ztabs"></div><div class="zbody"></div></div>
     </div>
@@ -333,6 +518,7 @@
         <div class="scroll tree" id="fs"></div>
     </section>
     <section class="panel" data-panel="inspector"><div class="scroll" id="rpane-inspector"></div></section>
+    <section class="panel" data-panel="environment"><div class="scroll" id="rpane-environment"></div></section>
     <section class="panel" data-panel="node"><div class="scroll" id="rpane-node"></div></section>
     <section class="panel" data-panel="history"><div class="scroll hist" id="rpane-history"></div></section>
     <section class="panel" data-panel="output">
@@ -341,15 +527,28 @@
     </section>
     <section class="panel" data-panel="debugger"><div class="pane" id="pane-debugger"></div></section>
     <section class="panel" data-panel="profiler"><div class="pane" id="pane-profiler"></div></section>
+    <section class="panel" data-panel="animation">
+      <div class="toolrow">
+        <select id="anim-clip" style="min-width:140px"></select>
+        <button id="anim-new">＋ Clip</button>
+        <button id="anim-play">▶ Play</button>
+        <button id="anim-key">◆ Key Transform</button>
+        <input id="anim-scrub" type="range" min="0" max="4" step="0.02" value="0" class="grow">
+        <span id="anim-time" class="mono dim">0.00s</span>
+      </div>
+      <div class="pane" id="pane-animation"></div>
+    </section>
   </div>
   <div id="statusbar"><span id="st-engine"></span><span id="st-scene"></span><span id="st-stats"></span><div class="grow"></div><span id="st-play"></span></div>
 </div>
 
 <!-- ================= Dialogs ================= -->
 <dialog id="dlg-create">
-  <div class="dh">Create New Node</div>
+  <div class="dh create-head"><span>Create New Node</span><span class="cnt" id="create-count"></span></div>
   <div class="db">
-    <input id="create-search" placeholder="Search">
+    <input id="create-search" placeholder="Search 300+ nodes…">
+    <div class="create-groups" id="create-groups"></div>
+    <div class="create-cats" id="create-cats"></div>
     <div class="picklist" id="create-list"></div>
     <div class="desc" id="create-desc"></div>
     <div class="derr" id="create-err"></div>
@@ -378,17 +577,55 @@
   <div class="db"><input id="palette-search" placeholder="Command palette — type to filter"><div class="picklist" id="palette-list" style="height:320px"></div><div class="derr" id="palette-err"></div></div>
 </dialog>
 
+<dialog id="dlg-newproj">
+  <div class="dh">Create New Project</div>
+  <div class="db" style="width:min(540px, 90vw);max-width:92vw">
+    <div class="prop"><label for="np-name">Project Name</label><input id="np-name" type="text" value="New Game Project"></div>
+    <div class="dim" style="font-size:12px;margin-top:2px">Starter Template</div>
+    <div class="tpl-grid" id="np-templates"></div>
+    <div class="prop"><label for="np-renderer">Renderer</label>
+      <select id="np-renderer">
+        <option value="three">Three.js (WebGL PBR + Sky + GI)</option>
+        <option value="babylon">Babylon.js (WebGL PBR + Sky + GI)</option>
+        <option value="fm-rhi">FM RHI (Native WebGL2 + Sky + GI)</option>
+      </select>
+    </div>
+    <div class="prop"><label for="np-physics">Physics Engine</label>
+      <select id="np-physics">
+        <option value="jolt">Jolt Physics WASM</option>
+        <option value="rapier">Rapier 3D WASM</option>
+        <option value="fm-ref">FM Reference Physics</option>
+      </select>
+    </div>
+    <div class="derr" id="np-err"></div>
+  </div>
+  <div class="df"><button type="button" id="np-cancel">Cancel</button><button type="button" class="primary" id="np-ok">Create &amp; Edit</button></div>
+</dialog>
+
 <dialog id="dlg-settings">
   <div class="dh">Project Settings</div>
   <div class="db" id="settings-body" style="min-width:520px"></div>
   <div class="df"><button id="settings-close" class="primary">Close</button></div>
 </dialog>
 
+<dialog id="dlg-confirm">
+  <div class="dh" id="confirm-title">Confirm Action</div>
+  <div class="db"><div id="confirm-msg" style="line-height:1.45"></div></div>
+  <div class="df"><button type="button" id="confirm-cancel">Cancel</button><button type="button" class="primary" id="confirm-ok">Confirm</button></div>
+</dialog>
+
 <div id="toast" hidden></div>
 
-<script src="js/abi.js"></script>
-<script src="js/wasm.js"></script>
-<script src="js/renderer.js"></script>
-<script src="js/main.js"></script>
+<script src="js/abi.js?v=4.9"></script>
+<script src="js/wasm.js?v=4.9"></script>
+<script src="js/env-mat-helpers.js?v=4.9"></script>
+<script src="js/engine-core.js?v=4.9"></script>
+<script src="js/pm-helpers.js?v=4.9"></script>
+<script src="js/editor-2d.js?v=4.9"></script>
+<script src="js/flow-editor.js?v=4.9"></script>
+<script src="js/material-editor.js?v=4.9"></script>
+<script src="js/renderer.js?v=4.9"></script>
+<script type="module" src="vendor/vendor-entry.js?v=4.9"></script>
+<script src="js/main.js?v=4.9"></script>
 </body>
 </html>

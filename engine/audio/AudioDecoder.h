@@ -418,14 +418,10 @@ inline bool AudioDecoder::decodeMP3(const std::uint8_t* data, std::size_t size,
         pos += hdr.frameSize;
     }
 
-    // Generate silence samples for the duration (placeholder —
-    // a full MP3 decoder would fill in actual PCM data).
-    out.samples.assign(static_cast<std::size_t>(out.duration * out.sampleRate) *
-                               out.channels,
-                       0);
-
-    // Return true if we found at least one valid frame header.
-    return out.sampleRate > 0;
+    // PCM decoding (Huffman + IMDCT) is not implemented in this header-only
+    // decoder; do not fabricate silent samples and report success.
+    out.samples.clear();
+    return false;
 }
 
 // ============================================================================
@@ -451,9 +447,10 @@ inline bool AudioDecoder::decodeOGG(const std::uint8_t* data, std::size_t size,
             out.sampleRate = sr;
             out.duration = static_cast<float>(size) /
                            (static_cast<float>(out.sampleRate) * 2);
-            out.samples.assign(static_cast<std::size_t>(out.duration *
-                                    out.sampleRate) * out.channels, 0);
-            return out.sampleRate > 0;
+            // Vorbis bitstream decoding is not implemented yet; do not return
+            // fabricated silence as decoded audio.
+            out.samples.clear();
+            return false;
         }
     }
 
@@ -518,9 +515,10 @@ inline bool AudioDecoder::decodeFLAC(const std::uint8_t* data, std::size_t size,
 
     out.duration = static_cast<float>(totalSamples) /
                    (sampleRate > 0 ? static_cast<float>(sampleRate) : 1.0f);
-    out.samples.assign(static_cast<std::size_t>(totalSamples) * out.channels, 0);
-
-    return out.sampleRate > 0;
+    // FLAC frame decoding is not implemented yet; do not return fabricated
+    // silence as decoded audio.
+    out.samples.clear();
+    return false;
 }
 
 // ============================================================================

@@ -1,0 +1,3 @@
+import{b as i}from"./chunk-PZQB2LKW.js";import{a as o,b as n}from"./chunk-4GOEMLPW.js";import{b as f}from"./chunk-OGCPYIWW.js";var r,e,u,c=f(()=>{n();i();r="backgroundUboDeclaration",e=`uniform vPrimaryColor: vec4f;uniform vPrimaryColorShadow: vec4f;uniform vDiffuseInfos : vec2f;uniform diffuseMatrix : mat4x4f;uniform fFovMultiplier: f32;uniform pointSize: f32;uniform shadowLevel: f32;uniform alpha: f32;uniform vBackgroundCenter: vec3f;uniform vReflectionControl: vec4f;uniform projectedGroundInfos: vec2f;uniform vReflectionInfos : vec2f;uniform reflectionMatrix : mat4x4f;uniform vReflectionMicrosurfaceInfos : vec3f;
+#include<sceneUboDeclaration>
+`;o.IncludesShadersStoreWGSL[r]||(o.IncludesShadersStoreWGSL[r]=e);u={name:r,shader:e}});export{u as a,c as b};

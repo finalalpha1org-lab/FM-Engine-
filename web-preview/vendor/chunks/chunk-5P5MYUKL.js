@@ -1,0 +1,1 @@
+import{b as u}from"./chunk-OGCPYIWW.js";function l(t){if(!t)return null;if(typeof t=="string")return t;if(typeof t.play=="function")return null;let n=t.name;return typeof n=="string"?n:null}function a(t,n){if(n&&typeof n.play=="function")return n;let o=l(n);return o!==null?t.configuration.coordinator.getSoundAsset(o):null}var i=u(()=>{});export{l as a,a as b,i as c};

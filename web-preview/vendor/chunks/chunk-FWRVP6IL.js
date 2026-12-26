@@ -1,0 +1,1 @@
+import{b as o}from"./chunk-OGCPYIWW.js";function r(){return typeof window<"u"}function u(){return typeof navigator<"u"}function d(){return typeof document<"u"}function f(n){let t="",e=n.firstChild;for(;e;)e.nodeType===3&&(t+=e.textContent),e=e.nextSibling;return t}var i=o(()=>{});export{r as a,u as b,d as c,f as d,i as e};

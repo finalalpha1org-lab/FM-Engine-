@@ -29,9 +29,12 @@
 // ============================================================================
 #pragma once
 
+#include "EnvironmentState.h"
 #include "HierarchyEditor.h"
+#include "ProjectManager.h"
 #include "Studio.h"
 #include "Viewport.h"
+#include "../material/LayeredMaterial.h"
 #include "../rendering/PrimitiveMeshes.h"
 #include "../scripting/ScriptInterpreter.h"
 #include "../../shared/Json.h"
@@ -187,6 +190,7 @@ public:
                    static_cast<float>(a[2].asNumber()));
         return true;
     }
+    const JsonValue& raw() const { return v_; }
 
 private:
     JsonValue v_;
@@ -347,15 +351,555 @@ struct NodeTypeInfo {
 
 inline const std::vector<NodeTypeInfo>& nodeTypes() {
     static const std::vector<NodeTypeInfo> types = {
-        {"Node", "", "Node", "", "none", "Base class for all scene objects."},
+        // ====================================================================
+        // OTHER NODES — Core, Managers, AI, Gameplay, Net, Anim, Audio
+        // ====================================================================
+        {"Node", "", "Core", "", "none", "Base class for all scene tree nodes."},
+        {"NodeGroup", "Node", "Other", "", "none", "Logical container grouping non-spatial nodes."},
+        {"Timer", "Node", "Other", "", "none", "Countdown timer firing timeout() (core/Timer.h)."},
+        {"SignalBus", "Node", "Other", "", "none", "Global decoupled pub/sub signal hub (core/SignalSystem.h)."},
+        {"EventQueueNode", "Node", "Other", "", "none", "Deferred event queue dispatcher."},
+        {"ResourcePreloader", "Node", "Other", "", "none", "Preloads scene, mesh, audio & shader resources."},
+        {"LocalizationNode", "Node", "Other", "", "none", "Locale & translation table node (core/Localization.h)."},
+        {"VideoPlayer", "Node", "Other", "", "none", "Video stream playback node (media/VideoPlayer.h)."},
+        {"SubViewport", "Node", "Other", "", "none", "Nested offscreen render viewport (rendering/SubViewport.h)."},
+        {"InputMapNode", "Node", "Other", "", "none", "Input action bindings & remapping (InputConfigurator.h)."},
+        {"GamepadNode", "Node", "Other", "", "none", "Controller rumble, axis & button events."},
+        {"TouchGestureNode", "Node", "Other", "", "none", "Swipe, pinch, double-tap & long-press recognizer."},
+        {"DebugDrawNode", "Node", "Other", "", "none", "Runtime debug gizmo/line overlay node."},
+        {"ProfilerMarkerNode", "Node", "Other", "", "none", "Custom CPU/GPU timing scope marker."},
+        {"ShaderGlobalsNode", "Node", "Other", "", "none", "Global shader uniform parameter controller."},
+        {"ReplayRecorderNode", "Node", "Other", "", "none", "Records & plays back deterministic input replays."},
+        // ---- World & Environment Managers ----
+        {"SceneManager", "Node", "World", "", "none", "Scene lifecycle & streaming manager (core/SceneManagerSystem.h)."},
+        {"SaveGameNode", "Node", "World", "", "none", "Save/load checkpoint manager (core/SaveSystem.h, GameplaySave.h)."},
+        {"CloudSaveNode", "Node", "World", "", "none", "Cloud save slot synchronization manager."},
+        {"WorldEnvironment", "Node", "World", "", "none", "Sky, fog, IBL & lighting environment (rendering/Environment.h)."},
+        {"ProceduralSkyNode", "Node", "World", "", "none", "Physically-based dynamic sky dome (rendering/ProceduralSky.h)."},
+        {"TimeOfDayNode", "Node", "World", "", "none", "Sun arc, day/night cycle & sky tint controller."},
+        {"WeatherEnvironment", "Node", "World", "", "none", "Rain, snow, wind & cloud controller (rendering/WeatherEnvironment.h)."},
+        {"PostProcessNode", "Node", "World", "", "none", "Bloom/SSAO/SSR/DoF/LUT stack (rendering/PostProcessing.h)."},
+        {"WorldPartition", "Node", "World", "", "none", "Open-world grid cell streaming (world/WorldPartition.h)."},
+        {"ProceduralWorld", "Node", "World", "", "none", "Procedural biome/chunk world generator (gameplay/ProceduralWorld.h)."},
+        {"SpawnerNode", "Node", "World", "", "none", "Configurable prefab/node spawner manager."},
+        {"PoolManagerNode", "Node", "World", "", "none", "Zero-allocation object pool controller."},
+        // ---- Networking & Multiplayer ----
+        {"HTTPRequest", "Node", "Net", "", "none", "Async HTTP request client (core/HTTPClient.h)."},
+        {"WebSocketClient", "Node", "Net", "", "none", "Realtime WebSocket client connection."},
+        {"WebSocketServer", "Node", "Net", "", "none", "Realtime WebSocket server listener."},
+        {"WebRTCPeerNode", "Node", "Net", "", "none", "Peer-to-peer WebRTC data/media channel."},
+        {"MultiplayerSpawner", "Node", "Net", "", "none", "Replicates spawned scene nodes across peers (core/Networking.h)."},
+        {"MultiplayerSynchronizer", "Node", "Net", "", "none", "Synchronizes node state & RPC updates (core/NetworkingRPC.h)."},
+        {"DedicatedServerNode", "Node", "Net", "", "none", "Headless dedicated server host controller (core/DedicatedServer.h)."},
+        {"LobbyNode", "Node", "Net", "", "none", "Multiplayer room & player roster controller."},
+        {"MatchmakingNode", "Node", "Net", "", "none", "Queue & matchmaking session coordinator."},
+        {"VoiceChatNode", "Node", "Net", "", "none", "Spatial/channel voice chat stream node."},
+        {"LeaderboardNode", "Node", "Net", "", "none", "Score submission & leaderboard query node."},
+        // ---- Animation (non-spatial) ----
+        {"AnimationPlayer", "Node", "Anim", "", "none", "Plays keyframed & skeletal clips (SkeletalAnimationPlayer.h)."},
+        {"AnimationTree", "Node", "Anim", "", "none", "State machine & blend tree graph (AnimStateMachine.h)."},
+        {"Tween", "Node", "Anim", "", "none", "Procedural property/method interpolator (animation/Tween.h)."},
+        {"CutscenePlayer", "Node", "Anim", "", "none", "Multi-track cinematic cutscene sequencer (animation/Cutscene.h)."},
+        {"TimelinePlayer", "Node", "Anim", "", "none", "Event & camera timeline director."},
+        {"SequencerNode", "Node", "Anim", "", "none", "Procedural action/cue sequencer."},
+        {"AnimationEventNode", "Node", "Anim", "", "none", "Timeline event dispatcher (animation/AnimEvents.h)."},
+        {"MotionMatcher", "Node", "Anim", "", "none", "Pose database motion matching controller (animation/MotionMatching.h)."},
+        // ---- Audio (non-spatial) ----
+        {"AudioStreamPlayer", "Node", "Audio", "", "none", "Non-positional audio stream player (audio/AudioStreamPlayer.h)."},
+        {"MusicPlayer", "Node", "Audio", "", "none", "Adaptive music & crossfade controller (audio/MusicSystem.h)."},
+        {"AudioBusNode", "Node", "Audio", "", "none", "Audio mixer bus & DSP effect chain (AudioMixer.h, AudioDSP.h)."},
+        {"AudioEffectReverb", "Node", "Audio", "", "none", "Algorithmic reverb DSP effect."},
+        {"AudioEffectEQ", "Node", "Audio", "", "none", "Multi-band parametric equalizer DSP effect."},
+        {"AudioEffectCompressor", "Node", "Audio", "", "none", "Dynamic range compressor/limiter DSP."},
+        {"AudioEffectDelay", "Node", "Audio", "", "none", "Stereo echo/delay feedback DSP effect."},
+        {"AudioSpectrumAnalyzer", "Node", "Audio", "", "none", "Realtime FFT frequency spectrum analyzer."},
+        // ---- Gameplay & AI ----
+        {"GameStateNode", "Node", "Gameplay", "", "none", "Match/game state machine (gameplay/GameplayFramework.h)."},
+        {"DialogueNode", "Node", "Gameplay", "", "none", "Branching dialogue session controller (gameplay/DialogueSystem.h)."},
+        {"QuestNode", "Node", "Gameplay", "", "none", "Quest & objective tracker (gameplay/QuestSystem.h)."},
+        {"ObjectiveNode", "Node", "Gameplay", "", "none", "Single trackable mission/stage objective."},
+        {"CombatNode", "Node", "Gameplay", "", "none", "Health, damage, combo & death component (gameplay/CombatSystem.h)."},
+        {"StatusEffectsNode", "Node", "Gameplay", "", "none", "Buffs, debuffs, DoT & regen tracker (gameplay/StatusEffects.h)."},
+        {"StatsNode", "Node", "Gameplay", "", "none", "Strength, speed, armor & attribute modifiers."},
+        {"InventoryNode", "Node", "Gameplay", "", "none", "Item slots, stacking & equipment (gameplay/InventorySystem.h)."},
+        {"LootTableNode", "Node", "Gameplay", "", "none", "Weighted random item/reward drop generator."},
+        {"CraftingNode", "Node", "Gameplay", "", "none", "Recipe verification & item crafting node."},
+        {"EconomyNode", "Node", "Gameplay", "", "none", "Currency wallets, shops & transaction ledger."},
+        {"SkillProgressionNode", "Node", "Gameplay", "", "none", "XP, levels & skill unlock tree (gameplay/SkillProgression.h)."},
+        {"FactionNode", "Node", "Gameplay", "", "none", "Team allegiance & reputation matrix."},
+        {"AchievementNode", "Node", "Gameplay", "", "none", "Milestone unlock & progress tracker."},
+        {"WaveSpawnerNode", "Node", "Gameplay", "", "none", "Timed enemy wave progression controller."},
+        {"ProjectileManagerNode", "Node", "Gameplay", "", "none", "High-volume pooled projectile simulation."},
+        {"StateMachineNode", "Node", "AI", "", "none", "Finite state machine controller."},
+        {"StateNode", "Node", "AI", "", "none", "Single state entry inside StateMachineNode."},
+        {"BehaviorTreeNode", "Node", "AI", "", "none", "Hierarchical AI behavior tree runner."},
+        {"BlackboardNode", "Node", "AI", "", "none", "Shared AI memory key-value blackboard."},
+        {"AIPerceptionNode", "Node", "AI", "", "none", "Sight, hearing & damage sense evaluator."},
+        {"PathfinderNode", "Node", "AI", "", "none", "A* / NavMesh query pathfinder helper."},
+
+        // ====================================================================
+        // 3D NODES — 3D Workspace (Spatial, Physics3D, VFX, Nav3D, Audio3D, XR)
+        // ====================================================================
         {"Node3D", "Node", "3D", "", "none", "Most basic 3D node: a transform in 3D space."},
-        {"MeshInstance3D", "Node3D", "3D", "box", "none", "Displays a built-in primitive mesh."},
-        {"StaticBody3D", "Node3D", "3D", "box", "static", "Physics body that does not move (floors, walls)."},
-        {"RigidBody3D", "Node3D", "3D", "sphere", "rigid", "Physics body simulated by the physics engine."},
-        {"Camera3D", "Node3D", "3D", "", "none", "Camera used for the running game view."},
-        {"DirectionalLight3D", "Node3D", "3D", "", "none", "Sun-like light from a direction."},
+        {"Marker3D", "Node3D", "3D", "", "none", "Editor position/transform reference marker in 3D."},
+        {"SpawnPoint3D", "Node3D", "3D", "", "none", "Player/entity 3D spawn locator."},
+        {"Waypoint3D", "Node3D", "3D", "", "none", "Patrol or route waypoint marker in 3D."},
+        {"Checkpoint3D", "Node3D", "3D", "", "none", "3D stage checkpoint trigger anchor."},
+        {"RemoteTransform3D", "Node3D", "3D", "", "none", "Pushes its 3D transform to another target Node3D."},
+        {"VisibleOnScreenNotifier3D", "Node3D", "3D", "", "none", "Emits signals when entering or leaving camera view."},
+        {"MeshInstance3D", "Node3D", "3D", "box", "none", "Displays a built-in primitive or glTF mesh (PrimitiveMeshes.h)."},
+        {"StaticMesh3D", "MeshInstance3D", "3D", "box", "none", "Static baked-lighting 3D mesh instance."},
+        {"MultiMeshInstance3D", "Node3D", "3D", "box", "none", "GPU-instanced mesh batch renderer (rendering/InstancedRenderer.h)."},
+        {"InstancedFoliage3D", "MultiMeshInstance3D", "3D", "plane", "none", "Scattered grass/tree foliage GPU batch."},
+        {"GridMap", "Node3D", "3D", "", "none", "3D grid-based voxel/modular tile placement map."},
+        {"LODGroup3D", "Node3D", "3D", "", "none", "Distance-based Level-of-Detail mesh switcher."},
+        {"Sprite3D", "Node3D", "3D", "quad", "none", "2D sprite quad placed in 3D world space."},
+        {"AnimatedSprite3D", "Node3D", "3D", "quad", "none", "Frame-animated sprite billboard in 3D space."},
+        {"Billboard3D", "Node3D", "3D", "quad", "none", "Always-camera-facing 3D quad."},
+        {"Label3D", "Node3D", "3D", "quad", "none", "Signed-distance-field 3D world text (rendering/SDFText.h)."},
+        {"Portal3D", "Node3D", "3D", "quad", "none", "Seamless render/teleport portal plane."},
+        {"SubViewport3D", "Node3D", "3D", "quad", "none", "3D screen surface rendering a nested viewport."},
+        {"CSGBox3D", "Node3D", "3D", "box", "none", "Constructive solid geometry box primitive."},
+        {"CSGSphere3D", "Node3D", "3D", "sphere", "none", "Constructive solid geometry sphere primitive."},
+        {"CSGCylinder3D", "Node3D", "3D", "cylinder", "none", "Constructive solid geometry cylinder primitive."},
+        {"CSGTorus3D", "Node3D", "3D", "torus", "none", "Constructive solid geometry torus primitive."},
+        {"CSGPolygon3D", "Node3D", "3D", "box", "none", "Extruded constructive solid geometry polygon."},
+        {"CSGMesh3D", "Node3D", "3D", "box", "none", "Boolean CSG operation on a custom mesh."},
+        {"CSGCombiner3D", "Node3D", "3D", "", "none", "Combines child CSG shapes via union/intersect/subtract."},
+        // ---- Physics 3D ----
+        {"StaticBody3D", "Node3D", "Physics", "box", "static", "Immovable 3D physics body (floors, walls)."},
+        {"RigidBody3D", "Node3D", "Physics", "sphere", "rigid", "Dynamic 3D rigid body simulated by Jolt/Rapier/FM physics."},
+        {"CharacterBody3D", "Node3D", "Physics", "capsule", "none", "Kinematic 3D character controller (CharacterController.h)."},
+        {"AnimatableBody3D", "Node3D", "Physics", "box", "static", "Moving kinematic platform physics body."},
+        {"Area3D", "Node3D", "Physics", "", "none", "3D trigger volume emitting body/area enter & exit signals."},
+        {"TriggerBox3D", "Area3D", "Physics", "", "none", "Box-shaped 3D event trigger zone."},
+        {"BuoyancyVolume3D", "Area3D", "Physics", "", "none", "Fluid buoyancy lift volume for RigidBody3D."},
+        {"ForceField3D", "Area3D", "Physics", "", "none", "Radial/directional impulse & wind force zone."},
+        {"CollisionShape3D", "Node3D", "Physics", "", "none", "Collision shape attached as a child of a 3D physics body."},
+        {"BoxCollider3D", "CollisionShape3D", "Physics", "", "none", "Axis-aligned 3D box collider shape."},
+        {"SphereCollider3D", "CollisionShape3D", "Physics", "", "none", "3D sphere collider shape."},
+        {"CapsuleCollider3D", "CollisionShape3D", "Physics", "", "none", "3D capsule collider shape."},
+        {"CylinderCollider3D", "CollisionShape3D", "Physics", "", "none", "3D cylinder collider shape."},
+        {"MeshCollider3D", "CollisionShape3D", "Physics", "", "none", "Convex/trimesh 3D mesh collider."},
+        {"SoftBody3D", "Node3D", "Physics", "sphere", "none", "Deformable soft body mesh (physics/SoftBody.h)."},
+        {"Cloth3D", "Node3D", "Physics", "plane", "none", "Simulated fabric cloth sheet (physics/ClothSimulation.h)."},
+        {"ClothCollider3D", "Node3D", "Physics", "", "none", "Capsule/sphere blocker for Cloth3D simulation."},
+        {"VehicleBody3D", "Node3D", "Physics", "box", "none", "Wheeled vehicle physics body (physics/Vehicle.h)."},
+        {"VehicleWheel3D", "Node3D", "Physics", "cylinder", "none", "Suspension & friction wheel child of VehicleBody3D."},
+        {"Ragdoll3D", "Node3D", "Physics", "", "none", "Articulated ragdoll skeleton body (RagdollDestruction.h)."},
+        {"Destructible3D", "Node3D", "Physics", "box", "none", "Fracture/destruction chaos body (physics/ChaosPhysics.h)."},
+        {"Joint3D", "Node3D", "Physics", "", "none", "Base 3D physics constraint joint (physics/Constraints3D.h)."},
+        {"HingeJoint3D", "Joint3D", "Physics", "", "none", "Single-axis hinge 3D physics joint."},
+        {"SliderJoint3D", "Joint3D", "Physics", "", "none", "Linear sliding 3D physics joint."},
+        {"SpringJoint3D", "Joint3D", "Physics", "", "none", "Elastic spring-damper 3D joint."},
+        {"ConeTwistJoint3D", "Joint3D", "Physics", "", "none", "Ball-socket cone/twist limit 3D joint."},
+        {"SixDOFJoint3D", "Joint3D", "Physics", "", "none", "Configurable 6-axis degree-of-freedom joint."},
+        {"FixedJoint3D", "Joint3D", "Physics", "", "none", "Rigidly locks two 3D bodies together."},
+        {"PinJoint3D", "Joint3D", "Physics", "", "none", "Anchor point pin joint between 3D bodies."},
+        {"RayCast3D", "Node3D", "Physics", "", "none", "3D scene raycast query sensor (physics/SceneQuery.h)."},
+        {"ShapeCast3D", "Node3D", "Physics", "", "none", "3D swept-volume shape cast query (physics/SceneQuery.h)."},
+        // ---- Camera, Lighting, VFX & Environment 3D ----
+        {"Camera3D", "Node3D", "3D", "", "none", "Perspective/ortho camera for Game view (ecs/Camera.h)."},
+        {"SpringArm3D", "Node3D", "3D", "", "none", "Collision-avoiding 3rd-person camera boom arm."},
+        {"CameraShake3D", "Node3D", "3D", "", "none", "Procedural trauma/noise camera shake (CameraShake.h)."},
+        {"DirectionalLight3D", "Node3D", "3D", "", "none", "Sun-like parallel directional light (rhi/Lighting.h)."},
+        {"PointLight3D", "Node3D", "3D", "", "none", "Omnidirectional 3D point light (rhi/Lighting.h)."},
+        {"SpotLight3D", "Node3D", "3D", "", "none", "Cone-shaped 3D spotlight (rhi/Lighting.h)."},
+        {"ReflectionProbe", "Node3D", "3D", "", "none", "Local cubemap reflection/IBL probe (GlobalIllumination.h)."},
+        {"PlanarReflection3D", "Node3D", "3D", "plane", "none", "Mirror-sharp planar reflection surface."},
+        {"LightmapGI", "Node3D", "3D", "", "none", "Baked global illumination lightmap node (GlobalIllumination.h)."},
+        {"LightmapProbe", "Node3D", "3D", "", "none", "Single dynamic-object indirect lighting probe."},
+        {"VoxelGI", "Node3D", "3D", "", "none", "Realtime voxel-cone global illumination volume."},
+        {"SDFGINode", "Node3D", "3D", "", "none", "Signed-distance-field realtime global illumination."},
+        {"FogVolume", "Node3D", "3D", "", "none", "Localized volumetric fog region (Fog.h, Volumetric.h)."},
+        {"VolumetricFogNode", "Node3D", "3D", "", "none", "Scene-wide participating media volumetric fog."},
+        {"CloudVolume3D", "Node3D", "3D", "", "none", "Raymarched volumetric 3D cloud layer."},
+        {"LensFlare3D", "Node3D", "3D", "", "none", "Optical sun/light screen-space flare node."},
+        {"GPUParticles3D", "Node3D", "3D", "", "none", "GPU-driven 3D particle emitter (GPUParticles.h)."},
+        {"GPUParticlesAttractor3D", "Node3D", "3D", "", "none", "Force/attractor field for particles (AdvancedParticleSystem.h)."},
+        {"GPUParticlesAttractorBox3D", "GPUParticlesAttractor3D", "3D", "", "none", "Box-shaped GPU particle force field."},
+        {"GPUParticlesAttractorSphere3D", "GPUParticlesAttractor3D", "3D", "", "none", "Spherical GPU particle attractor field."},
+        {"GPUParticlesCollisionBox3D", "Node3D", "3D", "", "none", "Box bounce collider for GPU particles."},
+        {"GPUParticlesCollisionSphere3D", "Node3D", "3D", "", "none", "Sphere bounce collider for GPU particles."},
+        {"RibbonTrail3D", "Node3D", "3D", "", "none", "Motion-history ribbon trail for projectiles & swords."},
+        {"BeamEffect3D", "Node3D", "3D", "", "none", "Procedural laser/lightning beam VFX."},
+        {"FluidVolume3D", "Node3D", "3D", "", "none", "GPU fluid/smoke simulation volume (GPUFluidSimulation.h)."},
+        {"Terrain3D", "Node3D", "3D", "plane", "none", "Heightmap chunked 3D terrain (rendering/Terrain.h)."},
+        {"Water3D", "Node3D", "3D", "plane", "none", "Stylized/reflective 3D water surface (rendering/Water.h)."},
+        {"Decal", "Node3D", "3D", "quad", "none", "Projected 3D surface decal (rendering/Decal.h)."},
+        {"Hair3D", "Node3D", "3D", "", "none", "Strand-based 3D hair/fur renderer (rendering/Hair.h)."},
+        {"OccluderInstance3D", "Node3D", "3D", "", "none", "Hi-Z / software occlusion blocker (rendering/Occlusion.h)."},
+        // ---- Paths, Navigation, Rigging, Audio 3D & XR ----
+        {"Path3D", "Node3D", "3D", "", "none", "3D Bezier/Catmull-Rom spline curve (math/BezierCurve.h)."},
+        {"PathFollow3D", "Node3D", "3D", "", "none", "Moves along a parent Path3D spline."},
+        {"NavigationRegion3D", "Node3D", "World", "", "none", "Baked walkable 3D NavMesh region (navigation/NavMesh3D.h)."},
+        {"NavigationAgent3D", "Node3D", "World", "", "none", "3D NavMesh pathfinding & steering agent (NavMeshAgent.h)."},
+        {"NavigationObstacle3D", "Node3D", "World", "", "none", "Dynamic 3D avoidance obstacle (navigation/Navigation.h)."},
+        {"NavigationLink3D", "Node3D", "World", "", "none", "Jump/drop off-mesh connector between 3D nav regions."},
+        {"Skeleton3D", "Node3D", "Anim", "", "none", "3D bone hierarchy for skinning (animation/Skeleton.h)."},
+        {"BoneAttachment3D", "Node3D", "Anim", "", "none", "Attaches child node to a Skeleton3D bone."},
+        {"IKSolver3D", "Node3D", "Anim", "", "none", "Inverse kinematics limb solver (InverseKinematics.h)."},
+        {"IKTarget3D", "Node3D", "Anim", "", "none", "Target/pole locator for IKSolver3D."},
+        {"BlendShape3D", "Node3D", "Anim", "", "none", "Morph target facial/mesh blend controller."},
+        {"CharacterRig3D", "Node3D", "Anim", "", "none", "High-level humanoid rig retargeting node."},
+        {"AudioStreamPlayer3D", "Node3D", "Audio", "", "none", "Spatial 3D audio source with attenuation (audio/Audio3D.h)."},
+        {"AudioListener3D", "Node3D", "Audio", "", "none", "Spatial 3D audio listener (audio/Audio3D.h)."},
+        {"AudioOcclusion3D", "Node3D", "Audio", "", "none", "Audio wall occlusion probe (AudioOcclusionSystem.h)."},
+        {"AudioReverbZone3D", "Node3D", "Audio", "", "none", "Box/sphere 3D acoustic reverb zone."},
+        {"XROrigin3D", "Node3D", "XR", "", "none", "VR/AR tracking space origin anchor."},
+        {"XRCamera3D", "Node3D", "XR", "", "none", "Stereo head-mounted display XR camera."},
+        {"XRController3D", "Node3D", "XR", "", "none", "Tracked VR/XR hand controller pose & inputs."},
+        {"XRAnchor3D", "Node3D", "XR", "", "none", "World-locked AR/MR spatial anchor."},
+
+        // ====================================================================
+        // 2D NODES — 2D Workspace (2D Canvas, Physics2D, Nav2D, Anim2D, Audio2D)
+        // ====================================================================
         {"Node2D", "Node", "2D", "", "none", "Most basic 2D node: a transform in the XY plane."},
-        {"Sprite2D", "Node2D", "2D", "quad", "none", "Coloured quad in the 2D plane."},
+        {"Marker2D", "Node2D", "2D", "", "none", "Editor position/transform reference marker in 2D."},
+        {"SpawnPoint2D", "Node2D", "2D", "", "none", "2D entity/player spawn locator."},
+        {"Checkpoint2D", "Node2D", "2D", "", "none", "2D stage checkpoint anchor."},
+        {"YSort2D", "Node2D", "2D", "", "none", "Depth-sorts child 2D nodes by Y position."},
+        {"CanvasGroup", "Node2D", "2D", "", "none", "Batches child 2D draws into a single blended surface."},
+        {"BackBufferCopy", "Node2D", "2D", "", "none", "Copies backbuffer region for 2D refraction/screen shaders."},
+        {"RemoteTransform2D", "Node2D", "2D", "", "none", "Pushes its 2D transform to another target Node2D."},
+        {"VisibleOnScreenNotifier2D", "Node2D", "2D", "", "none", "Emits signals when entering or leaving 2D camera view."},
+        {"VisibleOnScreenEnabler2D", "VisibleOnScreenNotifier2D", "2D", "", "none", "Automatically pauses off-screen 2D subtrees."},
+        {"Sprite2D", "Node2D", "2D", "quad", "none", "Coloured 2D shape/sprite in the XY plane (SpriteRenderer2D.h)."},
+        {"AnimatedSprite2D", "Node2D", "2D", "quad", "none", "Frame-based animated 2D sprite (SpriteAnimation.h)."},
+        {"SpriteMask2D", "Node2D", "2D", "quad", "none", "Stencil clipping mask for sibling 2D sprites."},
+        {"NinePatchRect2D", "Node2D", "2D", "quad", "none", "9-slice stretchable 2D world sprite."},
+        {"Polygon2D", "Node2D", "2D", "", "none", "Arbitrary filled 2D polygon shape."},
+        {"Line2D", "Node2D", "2D", "", "none", "Polyline stroke ribbon through 2D points."},
+        {"Trail2D", "Line2D", "2D", "", "none", "Dynamic motion-trail ribbon behind moving 2D nodes."},
+        {"Text2D", "Node2D", "2D", "", "none", "Crisp world-space 2D text label."},
+        {"MeshInstance2D", "Node2D", "2D", "quad", "none", "Draws a 2D mesh/polygon geometry."},
+        {"MultiMeshInstance2D", "Node2D", "2D", "quad", "none", "GPU-instanced 2D sprite/mesh batch."},
+        {"TileMap2D", "Node2D", "2D", "", "none", "Grid-based 2D tilemap layer (rendering/Tilemap.h)."},
+        {"TileMapLayer", "TileMap2D", "2D", "", "none", "Single sortable tile layer inside a 2D world."},
+        {"ParallaxBackground", "Node2D", "2D", "", "none", "Scrolling parallax layer root in 2D."},
+        {"ParallaxLayer", "Node2D", "2D", "", "none", "Single depth layer under ParallaxBackground."},
+        {"Parallax2D", "Node2D", "2D", "", "none", "Modern standalone scrolling parallax node."},
+        {"FogLayer2D", "Node2D", "2D", "", "none", "Atmospheric 2D mist/fog overlay band."},
+        {"LightBeam2D", "Node2D", "2D", "", "none", "Volumetric additive 2D god-ray shaft."},
+        // ---- Physics 2D ----
+        {"StaticBody2D", "Node2D", "Physics", "", "none", "Immovable 2D physics body (Physics2D.h)."},
+        {"OneWayPlatform2D", "StaticBody2D", "Physics", "", "none", "Jump-through one-way 2D platform."},
+        {"RigidBody2D", "Node2D", "Physics", "", "none", "Dynamic 2D rigid body (Physics2D.h)."},
+        {"CharacterBody2D", "Node2D", "Physics", "", "none", "Kinematic 2D character body (Physics2D.h)."},
+        {"AnimatableBody2D", "Node2D", "Physics", "", "none", "Moving kinematic 2D platform body."},
+        {"SpringPlatform2D", "Node2D", "Physics", "", "none", "Bounce pad triggering impulse on contact."},
+        {"Area2D", "Node2D", "Physics", "", "none", "2D trigger region emitting body/area signals (physics/Area2D.h)."},
+        {"TriggerArea2D", "Area2D", "Physics", "", "none", "Reusable 2D event trigger zone."},
+        {"CollisionShape2D", "Node2D", "Physics", "", "none", "2D collision shape attached as a child of a 2D body."},
+        {"Joint2D", "Node2D", "Physics", "", "none", "2D physics constraint joint (Physics2D.h)."},
+        {"PinJoint2D", "Joint2D", "Physics", "", "none", "Pivot pin hinge joint for 2D bodies."},
+        {"DampedSpringJoint2D", "Joint2D", "Physics", "", "none", "Spring-damper distance joint in 2D."},
+        {"GrooveJoint2D", "Joint2D", "Physics", "", "none", "Sliding groove track joint in 2D."},
+        {"RayCast2D", "Node2D", "Physics", "", "none", "2D line raycast query sensor."},
+        {"ShapeCast2D", "Node2D", "Physics", "", "none", "2D swept shape cast query sensor."},
+        // ---- Camera, Light, Audio, Particles, Paths, Nav & Rig 2D ----
+        {"Camera2D", "Node2D", "2D", "", "none", "2D viewport camera in the XY plane (rendering/Camera2D.h)."},
+        {"ScreenShake2D", "Node2D", "2D", "", "none", "2D trauma-based screen shake controller."},
+        {"PointLight2D", "Node2D", "2D", "", "none", "2D radial light source (rendering/Light2D.h)."},
+        {"DirectionalLight2D", "Node2D", "2D", "", "none", "2D parallel directional light (rendering/Light2D.h)."},
+        {"LightOccluder2D", "Node2D", "2D", "", "none", "2D shadow occluder polygon (rendering/Light2D.h)."},
+        {"Skeleton2D", "Node2D", "Anim", "", "none", "2D bone hierarchy for cutout rigs (animation/Skeleton2D.h)."},
+        {"Bone2D", "Node2D", "Anim", "", "none", "Single bone node inside Skeleton2D."},
+        {"CPUParticles2D", "Node2D", "2D", "", "none", "2D particle emitter (rendering/ParticleSystem.h)."},
+        {"AudioStreamPlayer2D", "Node2D", "Audio", "", "none", "Positional 2D audio source with distance pan/falloff."},
+        {"AudioListener2D", "Node2D", "Audio", "", "none", "Positional 2D audio listener."},
+        {"Path2D", "Node2D", "2D", "", "none", "2D Bezier/Catmull-Rom spline path."},
+        {"PathFollow2D", "Node2D", "2D", "", "none", "Moves along a parent Path2D spline."},
+        {"NavigationRegion2D", "Node2D", "World", "", "none", "Walkable 2D navigation polygon region."},
+        {"NavigationAgent2D", "Node2D", "World", "", "none", "2D pathfinding & steering agent (NavMeshAgent.h)."},
+        {"NavigationObstacle2D", "Node2D", "World", "", "none", "Dynamic 2D avoidance obstacle."},
+        {"NavigationLink2D", "Node2D", "World", "", "none", "Connects disjoint 2D navigation polygons."},
+        {"TouchScreenButton", "Node2D", "2D", "", "none", "Mobile touch-screen virtual button."},
+        {"TouchJoystick2D", "Node2D", "2D", "", "none", "Mobile virtual analog thumbstick."},
+
+        // ====================================================================
+        // UI / CONTROL NODES — Used inside the 2D Workspace (UICanvas/UIControls)
+        // ====================================================================
+        {"Control", "Node", "UI", "", "none", "Base class for interactive UI widgets (ui/UIControls.h)."},
+        {"CanvasLayer", "Node", "UI", "", "none", "Screen-space HUD/UI canvas layer (ui/UICanvas.h)."},
+        {"CanvasModulate", "Node", "UI", "", "none", "Global 2D canvas tint modulator (rendering/Light2D.h)."},
+        {"Panel", "Control", "UI", "", "none", "Styled background panel widget (UIPanel)."},
+        {"PanelContainer", "Control", "UI", "", "none", "Container that wraps children in a styled Panel."},
+        {"MarginContainer", "Control", "UI", "", "none", "Container adding outer margin padding."},
+        {"CenterContainer", "Control", "UI", "", "none", "Container centering its child widget."},
+        {"AspectRatioContainer", "Control", "UI", "", "none", "Preserves child width-to-height aspect ratio."},
+        {"HBoxContainer", "Control", "UI", "", "none", "Arranges child widgets horizontally."},
+        {"VBoxContainer", "Control", "UI", "", "none", "Arranges child widgets vertically."},
+        {"GridContainer", "Control", "UI", "", "none", "Arranges child widgets in a grid."},
+        {"HFlowContainer", "Control", "UI", "", "none", "Wraps child widgets horizontally across rows."},
+        {"VFlowContainer", "Control", "UI", "", "none", "Wraps child widgets vertically across columns."},
+        {"ScrollContainer", "Control", "UI", "", "none", "Scrollable viewport for child UI widgets."},
+        {"TabContainer", "Control", "UI", "", "none", "Multi-tabbed UI container widget."},
+        {"SplitContainer", "Control", "UI", "", "none", "Resizable split pane UI container."},
+        {"HSplitContainer", "SplitContainer", "UI", "", "none", "Horizontal resizable split pane."},
+        {"VSplitContainer", "SplitContainer", "UI", "", "none", "Vertical resizable split pane."},
+        {"FoldableContainer", "Control", "UI", "", "none", "Collapsible accordion UI container."},
+        {"SubViewportContainer", "Control", "UI", "", "none", "Displays a nested SubViewport inside UI."},
+        {"ColorRect", "Control", "UI", "", "none", "Solid colored rectangular UI element."},
+        {"ReferenceRect", "Control", "UI", "", "none", "Editor layout border reference rectangle."},
+        {"NinePatchRect", "Control", "UI", "", "none", "9-slice stretchable UI frame texture."},
+        {"TextureRect", "Control", "UI", "", "none", "Displays a 2D texture/image inside UI."},
+        {"Label", "Control", "UI", "", "none", "Single/multi-line text display widget (UILabel)."},
+        {"RichTextLabel", "Control", "UI", "", "none", "Formatted rich-text display widget."},
+        {"FloatingTextUI", "Label", "UI", "", "none", "Animated damage/score popup text."},
+        {"Button", "Control", "UI", "", "none", "Clickable push button emitting pressed() (UIButton)."},
+        {"TextureButton", "Button", "UI", "", "none", "Image-backed push button widget."},
+        {"LinkButton", "Button", "UI", "", "none", "Hyperlink-styled button widget."},
+        {"MenuButton", "Button", "UI", "", "none", "Button that opens a popup menu."},
+        {"ColorPickerButton", "Button", "UI", "", "none", "Opens a color picker popup on click."},
+        {"CheckBox", "Control", "UI", "", "none", "Toggle checkbox emitting toggled() (UICheckbox)."},
+        {"RadioButton", "CheckBox", "UI", "", "none", "Mutually exclusive option selector button."},
+        {"ToggleSwitch", "CheckBox", "UI", "", "none", "Mobile-friendly sliding on/off toggle."},
+        {"OptionButton", "Control", "UI", "", "none", "Dropdown selector emitting item_selected() (UIDropdown)."},
+        {"HSlider", "Control", "UI", "", "none", "Horizontal value slider emitting value_changed() (UISlider)."},
+        {"VSlider", "Control", "UI", "", "none", "Vertical value slider widget."},
+        {"SpinBox", "Control", "UI", "", "none", "Numeric stepper input box widget."},
+        {"LineEdit", "Control", "UI", "", "none", "Single-line text input (UITextInput)."},
+        {"TextEdit", "Control", "UI", "", "none", "Multi-line editable text box widget."},
+        {"CodeEdit", "TextEdit", "UI", "", "none", "Code editor widget with line numbers & breakpoints."},
+        {"HScrollBar", "Control", "UI", "", "none", "Horizontal scrollbar emitting value_changed() (UIScrollbar)."},
+        {"VScrollBar", "Control", "UI", "", "none", "Vertical scrollbar widget."},
+        {"ProgressBar", "Control", "UI", "", "none", "Horizontal progress/health bar widget."},
+        {"HealthBarUI", "ProgressBar", "UI", "", "none", "HUD health/stamina bar with smooth lag fill."},
+        {"ItemList", "Control", "UI", "", "none", "Selectable vertical list of items."},
+        {"Tree", "Control", "UI", "", "none", "Hierarchical expandable tree view widget."},
+        {"GraphEdit", "Control", "UI", "", "none", "Node-graph canvas for visual scripting & shaders."},
+        {"GraphNode", "Control", "UI", "", "none", "Connectable node card inside GraphEdit."},
+        {"MinimapControl", "Control", "UI", "", "none", "Top-down HUD radar/minimap widget."},
+        {"CrosshairUI", "Control", "UI", "", "none", "Dynamic expanding shooter reticle widget."},
+        {"VirtualJoystickUI", "Control", "UI", "", "none", "Screen-space mobile virtual thumbstick."},
+        {"HSeparator", "Control", "UI", "", "none", "Horizontal visual divider rule."},
+        {"VSeparator", "Control", "UI", "", "none", "Vertical visual divider rule."},
+        {"TooltipPanel", "Panel", "UI", "", "none", "Floating hover tooltip popup panel."},
+        {"Popup", "Control", "UI", "", "none", "Base floating modal/non-modal popup."},
+        {"PopupPanel", "Popup", "UI", "", "none", "Styled popup container panel."},
+        {"PopupMenu", "Popup", "UI", "", "none", "Selectable context/dropdown popup menu."},
+        {"Window", "Control", "UI", "", "none", "Floating in-game UI dialog/window."},
+        {"AcceptDialog", "Window", "UI", "", "none", "OK alert dialog window."},
+        {"ConfirmationDialog", "AcceptDialog", "UI", "", "none", "OK / Cancel confirmation dialog window."},
+        {"FileDialog", "ConfirmationDialog", "UI", "", "none", "Open/Save file browser dialog window."},
+        // ====================================================================
+        // EXTENDED GODOT 4.x + FM ENGINE COMPLETE NODE CATALOG
+        // ====================================================================
+        // ---- Core, Resource, Viewport, Net, Multiplayer & Audio Effects ----
+        {"CanvasItem", "Node", "Other", "", "none", "Abstract base class for 2D & UI drawable canvas items (Godot)."},
+        {"Viewport", "Node", "Other", "", "none", "Base render viewport managing world, camera & input routing."},
+        {"SceneTreeTimer", "Node", "Other", "", "none", "One-shot scene tree delay timer emitting timeout()."},
+        {"HTTPClient", "Node", "Net", "", "none", "Low-level HTTP/HTTPS client connection node."},
+        {"TCPServer", "Node", "Net", "", "none", "TCP socket listener accepting client connections."},
+        {"UDPServer", "Node", "Net", "", "none", "UDP datagram listener and peer router."},
+        {"PacketPeer", "Node", "Net", "", "none", "Abstract reliable/unreliable packet transport peer."},
+        {"ENetMultiplayerPeer", "PacketPeer", "Net", "", "none", "ENet UDP multiplayer transport peer."},
+        {"WebRTCMultiplayerPeer", "PacketPeer", "Net", "", "none", "WebRTC peer-to-peer multiplayer transport."},
+        {"WebSocketMultiplayerPeer", "PacketPeer", "Net", "", "none", "WebSocket multiplayer transport peer."},
+        {"MultiplayerAPI", "Node", "Net", "", "none", "High-level RPC & multiplayer session coordinator."},
+        {"AudioEffectNode", "Node", "Audio", "", "none", "Base audio bus DSP effect node."},
+        {"AudioEffectAmplify", "AudioEffectNode", "Audio", "", "none", "Linear volume gain/attenuation audio effect."},
+        {"AudioEffectBandLimitFilter", "AudioEffectNode", "Audio", "", "none", "Band-limit resonance filter DSP effect."},
+        {"AudioEffectBandPassFilter", "AudioEffectNode", "Audio", "", "none", "Band-pass frequency filter DSP effect."},
+        {"AudioEffectCapture", "AudioEffectNode", "Audio", "", "none", "Captures live audio buffer samples for analysis."},
+        {"AudioEffectChorus", "AudioEffectNode", "Audio", "", "none", "Stereo chorus modulation DSP effect."},
+        {"AudioEffectDistortion", "AudioEffectNode", "Audio", "", "none", "Overdrive, clip & waveshaper distortion effect."},
+        {"AudioEffectFilter", "AudioEffectNode", "Audio", "", "none", "Generic biquad frequency filter DSP effect."},
+        {"AudioEffectHardLimiter", "AudioEffectNode", "Audio", "", "none", "Brickwall peak hard limiter DSP effect."},
+        {"AudioEffectHighPassFilter", "AudioEffectNode", "Audio", "", "none", "High-pass cutoff frequency filter DSP effect."},
+        {"AudioEffectHighShelfFilter", "AudioEffectNode", "Audio", "", "none", "High-shelf treble EQ filter DSP effect."},
+        {"AudioEffectLimiter", "AudioEffectNode", "Audio", "", "none", "Soft-knee dynamic audio limiter DSP effect."},
+        {"AudioEffectLowPassFilter", "AudioEffectNode", "Audio", "", "none", "Low-pass cutoff frequency filter DSP effect."},
+        {"AudioEffectLowShelfFilter", "AudioEffectNode", "Audio", "", "none", "Low-shelf bass EQ filter DSP effect."},
+        {"AudioEffectNotchFilter", "AudioEffectNode", "Audio", "", "none", "Narrow band-reject notch filter DSP effect."},
+        {"AudioEffectPanner", "AudioEffectNode", "Audio", "", "none", "Stereo left/right panner DSP effect."},
+        {"AudioEffectPhaser", "AudioEffectNode", "Audio", "", "none", "Multi-stage phase shifter DSP effect."},
+        {"AudioEffectPitchShift", "AudioEffectNode", "Audio", "", "none", "Realtime pitch-shifting DSP effect."},
+        {"AudioEffectRecord", "AudioEffectNode", "Audio", "", "none", "Records audio bus output into a playable clip."},
+        {"AudioEffectStereoEnhance", "AudioEffectNode", "Audio", "", "none", "Stereo width & mid/side enhancer DSP effect."},
+        {"AudioListener", "Node", "Audio", "", "none", "Generic non-spatial audio listener sink."},
+        {"ShaderMaterialNode", "Node", "Other", "", "none", "Custom shader material parameter controller."},
+        {"VisualShaderNode", "ShaderMaterialNode", "Other", "", "none", "Node-graph visual shader controller."},
+        {"ResourceNode", "Node", "Other", "", "none", "Generic scene-attached Resource container node."},
+        {"PackedSceneNode", "ResourceNode", "Other", "", "none", "Reusable packed scene prefab reference node."},
+        {"MeshLibraryNode", "ResourceNode", "Other", "", "none", "Indexed 3D mesh collection for GridMap."},
+        {"TileSetNode", "ResourceNode", "Other", "", "none", "Tile definitions, collisions & terrains for TileMap."},
+        {"MaterialLibraryNode", "ResourceNode", "Other", "", "none", "Shared PBR material palette library."},
+        {"CameraAttributesNode", "ResourceNode", "World", "", "none", "Exposure, DoF & auto-exposure camera attributes."},
+        {"EnvironmentNode", "ResourceNode", "World", "", "none", "Sky, tonemap, SSR, SSAO & glow settings resource."},
+        {"FogMaterialNode", "ResourceNode", "World", "", "none", "Density, albedo & emission material for FogVolume."},
+        {"VoxelGIData", "ResourceNode", "World", "", "none", "Baked voxel GI octree lighting data resource."},
+        {"LightmapGIData", "ResourceNode", "World", "", "none", "Baked lightmap atlas texture & probe data."},
+        {"Occluder3D", "ResourceNode", "World", "", "none", "Geometry data resource for OccluderInstance3D."},
+        {"PerformanceMonitor", "Node", "Other", "", "none", "FPS, draw calls, memory & frame-time telemetry node."},
+        {"ConsoleNode", "Node", "Other", "", "none", "In-game developer command console node."},
+        {"EditorPluginNode", "Node", "Other", "", "none", "Custom editor extension plugin entry node."},
+        {"FileAccessNode", "Node", "Other", "", "none", "Async local/virtual filesystem read-write helper."},
+        {"ConfigFileNode", "Node", "Other", "", "none", "INI/CFG key-value configuration persistence node."},
+        {"JSONStoreNode", "Node", "Other", "", "none", "Typed JSON document load/save helper node."},
+        {"WorkerThreadPoolNode", "Node", "Other", "", "none", "Background worker task dispatcher node."},
+        {"MutexNode", "Node", "Other", "", "none", "Thread synchronization guard helper node."},
+        {"CryptoNode", "Node", "Other", "", "none", "Hashing, UUID & symmetric token utility node."},
+        {"ExpressionNode", "Node", "Other", "", "none", "Evaluates dynamic math/logic expressions at runtime."},
+        {"UndoRedoNode", "Node", "Other", "", "none", "Command history undo/redo stack manager node."},
+        {"AnalyticsNode", "Node", "Other", "", "none", "Custom gameplay telemetry & funnel event logger."},
+        {"CrashReporterNode", "Node", "Other", "", "none", "Structured error & stack-trace reporting hook."},
+        {"ModLoaderNode", "Node", "Other", "", "none", "Plugin/mod package discovery & loader node."},
+        {"DialogueChoiceNode", "DialogueNode", "Gameplay", "", "none", "Interactive branching dialogue choice item."},
+        {"LootDropNode", "Node", "Gameplay", "", "none", "Runtime world loot pickup spawner controller."},
+        {"DamageDealerNode", "Node", "Gameplay", "", "none", "Hitbox damage payload & elemental tag config."},
+        {"HurtboxNode", "Node", "Gameplay", "", "none", "Damage receiver & invulnerability-frame handler."},
+        {"CooldownNode", "Timer", "Gameplay", "", "none", "Ability/skill cooldown tracker emitting ready()."},
+        {"ComboTrackerNode", "Node", "Gameplay", "", "none", "Input combo window & multiplier tracker."},
+        {"ScoreManagerNode", "Node", "Gameplay", "", "none", "Score, combo bonus, high-score & multiplier node."},
+        {"RoundManagerNode", "GameStateNode", "Gameplay", "", "none", "Turn/round timer & phase transition manager."},
+        {"SpawnDirectorNode", "SpawnerNode", "Gameplay", "", "none", "Adaptive intensity-based AI/enemy director."},
+        {"UtilityAINode", "Node", "AI", "", "none", "Score-based utility AI decision selector."},
+        {"GOAPAgentNode", "Node", "AI", "", "none", "Goal-Oriented Action Planning AI controller."},
+        {"SteeringControllerNode", "Node", "AI", "", "none", "Seek, flee, wander, flock & avoid steering hub."},
+        {"CrowdManagerNode", "Node", "AI", "", "none", "High-count boid/crowd simulation manager."},
+
+        // ---- 3D Extended Godot 4.x Nodes (Spatial, Visual, Light, CSG, Physics, Skeleton, Particles, XR) ----
+        {"VisualInstance3D", "Node3D", "3D", "", "none", "Base class for visible 3D renderable instances."},
+        {"GeometryInstance3D", "VisualInstance3D", "3D", "", "none", "Base class for 3D geometry with materials & shadows."},
+        {"CSGShape3D", "GeometryInstance3D", "3D", "", "none", "Base class for constructive solid geometry nodes."},
+        {"CSGPrimitive3D", "CSGShape3D", "3D", "box", "none", "Base primitive shape node for CSG boolean modeling."},
+        {"Light3D", "VisualInstance3D", "3D", "", "none", "Base class for all 3D light emitters."},
+        {"OmniLight3D", "Light3D", "3D", "", "none", "Godot omnidirectional point light emitter."},
+        {"ReflectionProbe3D", "VisualInstance3D", "3D", "", "none", "3D cubemap reflection & specular probe."},
+        {"DecalProjector3D", "VisualInstance3D", "3D", "quad", "none", "Box-projected PBR texture decal in 3D."},
+        {"CPUParticles3D", "GeometryInstance3D", "3D", "", "none", "CPU-simulated 3D particle emitter."},
+        {"SoftBodyMesh3D", "MeshInstance3D", "3D", "sphere", "none", "Mesh-backed deformable soft-body simulation node."},
+        {"ImporterMeshInstance3D", "Node3D", "3D", "box", "none", "Staging mesh instance produced by asset importers."},
+        {"RootMotionView", "Node3D", "3D", "", "none", "Editor helper visualizing animation root motion."},
+        {"LightmapperNode", "Node3D", "3D", "", "none", "Scene lightmap baking coordinator node."},
+        {"AudioStreamPolyphonic3D", "AudioStreamPlayer3D", "Audio", "", "none", "Multi-voice polyphonic spatial 3D audio player."},
+        {"AudioStreamInteractive3D", "AudioStreamPlayer3D", "Audio", "", "none", "Adaptive transition-based 3D audio player."},
+        {"CollisionObject3D", "Node3D", "Physics", "", "none", "Abstract base for 3D collidable physics objects."},
+        {"PhysicsBody3D", "CollisionObject3D", "Physics", "", "none", "Abstract base for 3D physics bodies."},
+        {"CollisionPolygon3D", "Node3D", "Physics", "", "none", "Extruded 2D polygon collider shape in 3D."},
+        {"WorldBoundaryShape3D", "CollisionShape3D", "Physics", "", "none", "Infinite half-space ground plane collider in 3D."},
+        {"SeparationRayShape3D", "CollisionShape3D", "Physics", "", "none", "Spring-like ray separation collider for characters."},
+        {"ConvexPolygonShape3D", "CollisionShape3D", "Physics", "", "none", "Convex hull 3D collision shape."},
+        {"ConcavePolygonShape3D", "CollisionShape3D", "Physics", "", "none", "Static triangle-mesh 3D collision shape."},
+        {"HeightMapShape3D", "CollisionShape3D", "Physics", "", "none", "Terrain heightfield 3D collision shape."},
+        {"VehicleWheelMesh3D", "VehicleWheel3D", "Physics", "cylinder", "none", "Visual wheel mesh paired with VehicleWheel3D."},
+        {"PhysicalBone3D", "PhysicsBody3D", "Physics", "", "none", "Single simulated bone collider inside a ragdoll."},
+        {"PhysicalBoneSimulator3D", "Node3D", "Physics", "", "none", "Drives physical ragdoll bone simulation for Skeleton3D."},
+        {"Generic6DOFJoint3D", "Joint3D", "Physics", "", "none", "Godot generic 6-DOF angular/linear constraint joint."},
+        {"SkeletonModifier3D", "Node3D", "Anim", "", "none", "Base node modifying Skeleton3D bone poses per frame."},
+        {"SkeletonIK3D", "SkeletonModifier3D", "Anim", "", "none", "Godot legacy FABRIK 3D skeleton IK solver."},
+        {"LookAtModifier3D", "SkeletonModifier3D", "Anim", "", "none", "Orients a skeleton bone toward a 3D target node."},
+        {"RetargetModifier3D", "SkeletonModifier3D", "Anim", "", "none", "Transfers animation poses between skeleton profiles."},
+        {"SpringBoneSimulator3D", "SkeletonModifier3D", "Anim", "", "none", "Secondary physics motion for hair, capes & tails."},
+        {"AimModifier3D", "SkeletonModifier3D", "Anim", "", "none", "Constraints bone aiming along a target axis."},
+        {"ConvertTransformModifier3D", "SkeletonModifier3D", "Anim", "", "none", "Maps position/rotation/scale between bones."},
+        {"CopyTransformModifier3D", "SkeletonModifier3D", "Anim", "", "none", "Copies transform components from a source bone."},
+        {"GPUParticlesCollision3D", "VisualInstance3D", "3D", "", "none", "Base class for GPU particle collision volumes."},
+        {"GPUParticlesCollisionHeightField3D", "GPUParticlesCollision3D", "3D", "", "none", "Realtime heightfield collider for GPU particles."},
+        {"GPUParticlesCollisionSDF3D", "GPUParticlesCollision3D", "3D", "", "none", "Signed-distance-field mesh collider for GPU particles."},
+        {"GPUParticlesAttractorVectorField3D", "GPUParticlesAttractor3D", "3D", "", "none", "3D vector-field force volume for GPU particles."},
+        {"OpenXRHand", "Node3D", "XR", "", "none", "OpenXR tracked hand skeleton pose node."},
+        {"OpenXRFaceTracker", "Node3D", "XR", "", "none", "OpenXR facial blendshape tracking node."},
+        {"OpenXRVisibilityMask", "Node3D", "XR", "", "none", "OpenXR headset lens occlusion stencil mask."},
+        {"XRHandModifier3D", "SkeletonModifier3D", "XR", "", "none", "Drives Skeleton3D fingers from XR hand tracking."},
+        {"XRFaceModifier3D", "Node3D", "XR", "", "none", "Drives mesh blendshapes from XR facial tracking."},
+        {"XRBodyModifier3D", "SkeletonModifier3D", "XR", "", "none", "Drives full-body Skeleton3D from XR trackers."},
+        {"XRNode3D", "Node3D", "XR", "", "none", "Base tracked XR pose node."},
+        {"CubeMesh3D", "MeshInstance3D", "3D", "box", "none", "Primitive 3D cube mesh node."},
+        {"SphereMesh3D", "MeshInstance3D", "3D", "sphere", "none", "Primitive 3D sphere mesh node."},
+        {"QuadSphereMesh3D", "MeshInstance3D", "3D", "quadsphere", "none", "Evenly tessellated 3D quad sphere mesh node."},
+        {"CylinderMesh3D", "MeshInstance3D", "3D", "cylinder", "none", "Primitive 3D cylinder mesh node."},
+        {"ConeMesh3D", "MeshInstance3D", "3D", "cone", "none", "Primitive 3D cone mesh node."},
+        {"PyramidMesh3D", "MeshInstance3D", "3D", "pyramid", "none", "Primitive 3D pyramid mesh node."},
+        {"CapsuleMesh3D", "MeshInstance3D", "3D", "capsule", "none", "Primitive 3D capsule mesh node."},
+        {"PlaneMesh3D", "MeshInstance3D", "3D", "plane", "none", "Primitive 3D plane mesh node."},
+        {"TorusMesh3D", "MeshInstance3D", "3D", "torus", "none", "Primitive 3D torus ring mesh node."},
+        {"PrismMesh3D", "MeshInstance3D", "3D", "pyramid", "none", "Triangular 3D prism mesh node."},
+        {"TubeTrailMesh3D", "MeshInstance3D", "3D", "cylinder", "none", "Cylindrical ribbon mesh for 3D particle trails."},
+        {"TextMesh3D", "MeshInstance3D", "3D", "quad", "none", "Extruded 3D geometric text mesh."},
+
+        // ---- 2D Extended Godot 4.x Nodes (Physics2D, Shapes2D, Particles, Light2D, Skeleton2D, Tiles) ----
+        {"CollisionObject2D", "Node2D", "Physics", "", "none", "Abstract base for 2D collidable physics objects."},
+        {"PhysicsBody2D", "CollisionObject2D", "Physics", "", "none", "Abstract base for 2D physics bodies."},
+        {"CollisionPolygon2D", "Node2D", "Physics", "", "none", "Custom polygon 2D collision shape."},
+        {"WorldBoundaryShape2D", "CollisionShape2D", "Physics", "", "none", "Infinite 2D ground line collider shape."},
+        {"SegmentShape2D", "CollisionShape2D", "Physics", "", "none", "Single line segment 2D collider shape."},
+        {"RectangleShape2D", "CollisionShape2D", "Physics", "", "none", "Axis-aligned rectangle 2D collider shape."},
+        {"CircleShape2D", "CollisionShape2D", "Physics", "", "none", "Circular radius 2D collider shape."},
+        {"CapsuleShape2D", "CollisionShape2D", "Physics", "", "none", "Rounded capsule 2D collider shape."},
+        {"PolygonCollider2D", "CollisionShape2D", "Physics", "", "none", "Convex polygon 2D collider shape."},
+        {"Light2D", "Node2D", "2D", "", "none", "Abstract base class for 2D light emitters."},
+        {"GPUParticles2D", "Node2D", "2D", "", "none", "GPU-accelerated 2D particle emitter."},
+        {"AudioStreamPolyphonic2D", "AudioStreamPlayer2D", "Audio", "", "none", "Multi-voice polyphonic positional 2D audio."},
+        {"RemoteTransformGroup2D", "RemoteTransform2D", "2D", "", "none", "Syncs transform to multiple target Node2D nodes."},
+        {"AnimatedTexture2D", "Sprite2D", "2D", "quad", "none", "2D sprite driven by an animated frame texture."},
+        {"PolygonPathFinder2D", "Node2D", "World", "", "none", "2D polygon-based A* waypoint pathfinder."},
+        {"VisibilityEnabler2D", "VisibleOnScreenEnabler2D", "2D", "", "none", "Alias for screen-based 2D script/physics culling."},
+        {"ScreenNotifier2D", "VisibleOnScreenNotifier2D", "2D", "", "none", "Lightweight 2D camera-bounds notifier."},
+        {"PhysicalBone2D", "PhysicsBody2D", "Physics", "", "none", "Physics-driven 2D ragdoll bone."},
+        {"SkeletonModification2D", "Node2D", "Anim", "", "none", "Base modifier operating on Skeleton2D bones."},
+        {"LookAt2D", "Node2D", "2D", "", "none", "Continuously rotates a 2D node to face a target."},
+        {"NinePatchSprite2D", "NinePatchRect2D", "2D", "quad", "none", "9-slice stretchable 2D sprite for panels/bars."},
+        {"ColorRect2D", "Node2D", "2D", "quad", "none", "World-space solid colored 2D rectangle."},
+        {"GradientRect2D", "Node2D", "2D", "quad", "none", "World-space linear/radial gradient 2D quad."},
+        {"CanvasTextureNode", "Node2D", "2D", "quad", "none", "Normal- and specular-mapped 2D sprite texture."},
+        {"TileMapPattern2D", "TileMap2D", "2D", "", "none", "Reusable stamped 2D tile pattern chunk."},
+        {"ShadowCaster2D", "LightOccluder2D", "2D", "", "none", "Casts real-time soft 2D shadows from lights."},
+        {"Water2D", "Node2D", "2D", "quad", "none", "Animated reflective 2D water surface band."},
+        {"Foliage2D", "Sprite2D", "2D", "quad", "none", "Wind-swaying 2D grass/bush/tree sprite."},
+        {"PlatformMover2D", "AnimatableBody2D", "Physics", "", "none", "Spline/waypoint moving 2D game platform."},
+        {"Rope2D", "Line2D", "2D", "", "none", "Simulated Verlet chain rope in 2D."},
+        {"Rectangle2D", "Sprite2D", "2D", "quad", "none", "Built-in 2D rectangle shape node."},
+        {"Triangle2D", "Sprite2D", "2D", "triangle", "none", "Built-in 2D triangle shape node."},
+        {"Circle2D", "Sprite2D", "2D", "circle", "none", "Built-in 2D circle shape node."},
+        {"PolygonShape2D", "Sprite2D", "2D", "polygon", "none", "Built-in 2D hexagon/polygon shape node."},
+        {"Star2D", "Sprite2D", "2D", "star", "none", "Built-in 2D star shape node."},
+        {"Diamond2D", "Sprite2D", "2D", "diamond", "none", "Built-in 2D diamond shape node."},
+
+        // ---- UI / Control Extended Godot 4.x + Game UI Widgets (2D Workspace) ----
+        {"BaseButton", "Control", "UI", "", "none", "Abstract base class for clickable UI button widgets."},
+        {"Range", "Control", "UI", "", "none", "Abstract base class for numeric sliders, bars & spinboxes."},
+        {"Container", "Control", "UI", "", "none", "Abstract layout container arranging child Control nodes."},
+        {"BoxContainer", "Container", "UI", "", "none", "Base horizontal/vertical linear box layout container."},
+        {"FlowContainer", "Container", "UI", "", "none", "Base wrapping row/column flow layout container."},
+        {"TextureProgressBar", "Range", "UI", "", "none", "Image-backed linear or radial progress gauge."},
+        {"ColorPicker", "BoxContainer", "UI", "", "none", "Full HSV/RGB/Hex interactive color picker widget."},
+        {"ColorRectUI", "ColorRect", "UI", "", "none", "Solid tinted UI backdrop rectangle."},
+        {"VideoStreamPlayer", "Control", "UI", "", "none", "In-UI video clip playback control widget."},
+        {"MenuBar", "BoxContainer", "UI", "", "none", "Desktop-style top dropdown menu bar widget."},
+        {"CharFXLabel", "RichTextLabel", "UI", "", "none", "Animated wave/shake/typewriter effect text label."},
+        {"StatusBar", "BoxContainer", "UI", "", "none", "Bottom status indicator bar widget."},
+        {"Toolbar", "BoxContainer", "UI", "", "none", "Action button toolbar strip widget."},
+        {"DockContainer", "Container", "UI", "", "none", "Resizable multi-pane dockable layout host."},
+        {"BreadcrumbBar", "BoxContainer", "UI", "", "none", "Clickable path navigation breadcrumb bar."},
+        {"AvatarWidget", "TextureRect", "UI", "", "none", "Circular user/character portrait avatar badge."},
+        {"BadgeWidget", "Label", "UI", "", "none", "Compact notification counter or status badge."},
+        {"CardWidget", "PanelContainer", "UI", "", "none", "Elevated content card with header & actions."},
+        {"CarouselContainer", "Container", "UI", "", "none", "Horizontal swipeable slide carousel container."},
+        {"ModalBackdrop", "ColorRect", "UI", "", "none", "Dimmed click-outside overlay behind modals."},
+        {"ToastNotification", "PanelContainer", "UI", "", "none", "Auto-dismissing corner toast alert widget."},
+        {"Snackbar", "PanelContainer", "UI", "", "none", "Bottom action confirmation snackbar widget."},
+        {"Accordion", "FoldableContainer", "UI", "", "none", "Multi-section collapsible accordion widget."},
+        {"DrawerPanel", "PanelContainer", "UI", "", "none", "Slide-out side navigation or inspector drawer."},
+        {"SearchBar", "LineEdit", "UI", "", "none", "Filtered search input with clear action."},
+        {"TagInput", "BoxContainer", "UI", "", "none", "Editable chip/tag token entry control."},
+        {"KeybindButton", "Button", "UI", "", "none", "Click-to-rebind keyboard/gamepad input button."},
+        {"SettingsPanel", "PanelContainer", "UI", "", "none", "Structured graphics/audio/controls settings UI."},
+        {"Slider2D", "Control", "UI", "", "none", "Two-axis XY pad range slider control."},
+        {"CurveEditor", "Control", "UI", "", "none", "Interactive Bezier easing/response curve editor."},
+        {"GradientEditor", "Control", "UI", "", "none", "Multi-stop color gradient ramp editor widget."},
+        {"TimelineControl", "Control", "UI", "", "none", "Scrubbable keyframe/event timeline UI control."},
+        {"AssetBrowserUI", "Control", "UI", "", "none", "Filterable thumbnail project asset browser widget."},
+        {"InspectorControl", "Control", "UI", "", "none", "Dynamic property grid editor control."},
+        {"SceneTreeControl", "Tree", "UI", "", "none", "Hierarchical scene node tree editor control."},
+        {"DialogBoxUI", "PanelContainer", "UI", "", "none", "RPG/story dialogue box with speaker & choices."},
+        {"InventoryGridUI", "GridContainer", "UI", "", "none", "Slot-based drag/drop game inventory grid UI."},
+        {"QuestTrackerUI", "VBoxContainer", "UI", "", "none", "HUD list displaying active quest objectives."},
+        {"ChatBoxUI", "PanelContainer", "UI", "", "none", "Multiplayer chat log & message input panel."},
+        {"ScoreboardUI", "PanelContainer", "UI", "", "none", "Match leaderboard & player score table UI."},
+        {"LoadingScreenUI", "Control", "UI", "", "none", "Full-screen scene transition progress screen."},
     };
     return types;
 }
@@ -372,17 +916,181 @@ inline bool nodeTypeIs(const std::string& type, const std::string& base) {
     return false;
 }
 
-// Built-in signals per class (Godot names), inherited down the chain.
+// Built-in signals per class (Godot 4.x + real FM engine/ callback names), inherited down the chain.
 inline std::vector<std::string> nodeSignals(const std::string& type) {
     std::vector<std::string> out;
     std::vector<const NodeTypeInfo*> chain;
     for (const NodeTypeInfo* i = findNodeType(type); i; i = (*i->base ? findNodeType(i->base) : nullptr)) chain.push_back(i);
     for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
         std::string t = (*it)->type;
-        if (t == "Node") out.insert(out.end(), {"ready", "renamed", "tree_entered", "tree_exiting"});
-        if (t == "Node3D" || t == "Node2D") out.push_back("visibility_changed");
-        if (t == "RigidBody3D" || t == "StaticBody3D") out.insert(out.end(), {"body_entered", "body_exited"});
-        if (t == "RigidBody3D") out.push_back("sleeping_state_changed");
+        if (t == "Node") out.insert(out.end(), {"ready", "renamed", "child_entered_tree", "child_exiting_tree", "child_order_changed", "tree_entered", "tree_exiting", "process_frame"});
+        else if (t == "Timer") out.push_back("timeout");
+        else if (t == "SignalBus") out.push_back("signal_dispatched");
+        else if (t == "EventQueueNode") out.insert(out.end(), {"event_queued", "event_processed"});
+        else if (t == "ResourcePreloader") out.insert(out.end(), {"resource_loaded", "preload_completed"});
+        else if (t == "InputMapNode") out.insert(out.end(), {"action_pressed", "action_released", "mapping_changed"});
+        else if (t == "GamepadNode") out.insert(out.end(), {"joy_connected", "joy_disconnected", "button_pressed", "axis_changed"});
+        else if (t == "TouchGestureNode") out.insert(out.end(), {"swipe", "pinch", "double_tap", "long_press"});
+        else if (t == "ReplayRecorderNode") out.insert(out.end(), {"recording_started", "recording_stopped", "playback_finished"});
+        else if (t == "SceneManager") out.insert(out.end(), {"scene_state_changed", "scene_loaded", "scene_unloaded", "stream_completed"});
+        else if (t == "SaveGameNode" || t == "CloudSaveNode") out.insert(out.end(), {"save_completed", "load_completed", "save_failed"});
+        else if (t == "LocalizationNode") out.push_back("locale_changed");
+        else if (t == "HTTPRequest") out.insert(out.end(), {"request_completed", "request_failed", "progress_changed"});
+        else if (t == "HTTPClient") out.insert(out.end(), {"connected", "response_received", "request_failed"});
+        else if (t == "TCPServer" || t == "UDPServer") out.insert(out.end(), {"client_connected", "packet_received"});
+        else if (t == "PacketPeer") out.insert(out.end(), {"packet_received", "connection_changed"});
+        else if (t == "MultiplayerAPI") out.insert(out.end(), {"connected_to_server", "connection_failed", "peer_connected", "peer_disconnected", "server_disconnected"});
+        else if (t == "WebSocketClient") out.insert(out.end(), {"connected", "disconnected", "message_received", "error_occurred"});
+        else if (t == "WebSocketServer") out.insert(out.end(), {"client_connected", "client_disconnected", "message_received"});
+        else if (t == "WebRTCPeerNode") out.insert(out.end(), {"peer_ready", "data_received", "connection_failed"});
+        else if (t == "MultiplayerSpawner") out.insert(out.end(), {"spawned", "despawned"});
+        else if (t == "MultiplayerSynchronizer") out.insert(out.end(), {"synchronized", "delta_synchronized", "state_updated"});
+        else if (t == "DedicatedServerNode") out.insert(out.end(), {"peer_connected", "peer_disconnected", "server_started", "server_stopped"});
+        else if (t == "LobbyNode") out.insert(out.end(), {"lobby_created", "player_joined", "player_left", "lobby_ready"});
+        else if (t == "MatchmakingNode") out.insert(out.end(), {"match_found", "queue_cancelled", "match_failed"});
+        else if (t == "VoiceChatNode") out.insert(out.end(), {"speaking_started", "speaking_stopped", "muted_changed"});
+        else if (t == "LeaderboardNode") out.insert(out.end(), {"scores_loaded", "score_submitted"});
+        else if (t == "AnimationPlayer") out.insert(out.end(), {"animation_started", "animation_finished", "animation_changed", "finished"});
+        else if (t == "AnimationTree") out.insert(out.end(), {"state_changed", "transition_started", "transition_finished", "animation_finished"});
+        else if (t == "Tween") out.insert(out.end(), {"started", "step_finished", "loop_finished", "finished"});
+        else if (t == "CutscenePlayer" || t == "TimelinePlayer" || t == "SequencerNode") out.insert(out.end(), {"started", "stopped", "paused", "resumed", "finished", "track_fired", "time_changed"});
+        else if (t == "AnimationEventNode") out.push_back("event_fired");
+        else if (t == "MotionMatcher") out.push_back("pose_matched");
+        else if (t == "AudioStreamPlayer" || t == "AudioStreamPlayer3D" || t == "AudioStreamPlayer2D") out.insert(out.end(), {"started", "stopped", "paused", "resumed", "finished", "loop_finished", "clip_changed"});
+        else if (t == "MusicPlayer") out.insert(out.end(), {"state_changed", "track_started", "track_stopped", "transition_complete"});
+        else if (t == "AudioBusNode") out.insert(out.end(), {"volume_changed", "muted_changed"});
+        else if (t == "AudioEffectNode") out.insert(out.end(), {"parameter_changed", "bypass_changed"});
+        else if (t == "AudioEffectRecord") out.insert(out.end(), {"recording_started", "recording_stopped"});
+        else if (t == "AudioEffectCapture") out.push_back("buffer_ready");
+        else if (t == "AudioSpectrumAnalyzer") out.push_back("beat_detected");
+        else if (t == "VideoPlayer" || t == "VideoStreamPlayer") out.insert(out.end(), {"playback_started", "playback_stopped", "finished"});
+        else if (t == "Viewport" || t == "SubViewport" || t == "SubViewport3D") out.insert(out.end(), {"size_changed", "gui_focus_changed"});
+        else if (t == "CanvasItem") out.insert(out.end(), {"draw", "visibility_changed", "item_rect_changed", "hidden"});
+        else if (t == "SceneTreeTimer") out.push_back("timeout");
+        else if (t == "ResourceNode") out.insert(out.end(), {"changed", "setup_local_to_scene_requested"});
+        else if (t == "PerformanceMonitor") out.push_back("sample_updated");
+        else if (t == "ConsoleNode") out.insert(out.end(), {"command_executed", "output_logged"});
+        else if (t == "EditorPluginNode") out.insert(out.end(), {"scene_changed", "selection_changed"});
+        else if (t == "FileAccessNode" || t == "ConfigFileNode" || t == "JSONStoreNode") out.insert(out.end(), {"file_loaded", "file_saved", "io_error"});
+        else if (t == "WorkerThreadPoolNode") out.insert(out.end(), {"task_completed", "task_failed"});
+        else if (t == "ExpressionNode") out.insert(out.end(), {"evaluated", "parse_error"});
+        else if (t == "UndoRedoNode") out.insert(out.end(), {"history_changed", "undone", "redone"});
+        else if (t == "AnalyticsNode") out.push_back("event_sent");
+        else if (t == "CrashReporterNode") out.push_back("report_captured");
+        else if (t == "ModLoaderNode") out.insert(out.end(), {"mod_loaded", "mod_unloaded"});
+        else if (t == "WorldEnvironment" || t == "WeatherEnvironment" || t == "ProceduralSkyNode" || t == "PostProcessNode" || t == "ShaderGlobalsNode") out.push_back("environment_changed");
+        else if (t == "TimeOfDayNode") out.insert(out.end(), {"environment_changed", "dawn_started", "dusk_started", "day_changed"});
+        else if (t == "WorldPartition" || t == "ProceduralWorld") out.insert(out.end(), {"cell_loaded", "cell_unloaded", "world_generated"});
+        else if (t == "SpawnerNode" || t == "WaveSpawnerNode") out.insert(out.end(), {"entity_spawned", "wave_started", "wave_cleared"});
+        else if (t == "PoolManagerNode") out.insert(out.end(), {"pool_expanded", "item_acquired", "item_released"});
+        else if (t == "GameStateNode") out.insert(out.end(), {"game_state_changed", "match_started", "match_ended"});
+        else if (t == "DialogueNode") out.insert(out.end(), {"dialogue_started", "dialogue_ended", "text_changed", "branch_selected"});
+        else if (t == "QuestNode" || t == "ObjectiveNode") out.insert(out.end(), {"quest_started", "quest_completed", "quest_failed", "objective_updated"});
+        else if (t == "CombatNode") out.insert(out.end(), {"damage_taken", "health_changed", "combo_changed", "hit_landed", "died"});
+        else if (t == "StatusEffectsNode") out.insert(out.end(), {"effect_applied", "effect_removed", "dot_damage", "regen_heal"});
+        else if (t == "StatsNode") out.insert(out.end(), {"stat_changed", "modifier_added", "modifier_removed"});
+        else if (t == "InventoryNode") out.insert(out.end(), {"item_added", "item_removed", "item_equipped", "inventory_changed"});
+        else if (t == "LootTableNode") out.push_back("loot_rolled");
+        else if (t == "LootDropNode") out.insert(out.end(), {"picked_up", "expired"});
+        else if (t == "DamageDealerNode") out.push_back("damage_dealt");
+        else if (t == "HurtboxNode") out.insert(out.end(), {"hit_received", "invulnerability_ended"});
+        else if (t == "ComboTrackerNode") out.insert(out.end(), {"combo_step", "combo_broken"});
+        else if (t == "ScoreManagerNode") out.insert(out.end(), {"score_changed", "high_score_beaten"});
+        else if (t == "CraftingNode") out.insert(out.end(), {"item_crafted", "recipe_unlocked"});
+        else if (t == "EconomyNode") out.insert(out.end(), {"balance_changed", "purchase_completed", "purchase_failed"});
+        else if (t == "SkillProgressionNode") out.insert(out.end(), {"xp_gained", "level_up", "skill_unlocked"});
+        else if (t == "FactionNode") out.push_back("reputation_changed");
+        else if (t == "AchievementNode") out.insert(out.end(), {"achievement_unlocked", "progress_updated"});
+        else if (t == "ProjectileManagerNode") out.insert(out.end(), {"projectile_fired", "projectile_impact"});
+        else if (t == "StateMachineNode") out.insert(out.end(), {"state_entered", "state_exited", "transition_completed"});
+        else if (t == "BehaviorTreeNode") out.insert(out.end(), {"tick_completed", "node_succeeded", "node_failed"});
+        else if (t == "UtilityAINode" || t == "GOAPAgentNode") out.insert(out.end(), {"plan_changed", "action_selected"});
+        else if (t == "SteeringControllerNode" || t == "CrowdManagerNode") out.push_back("steering_updated");
+        else if (t == "BlackboardNode") out.push_back("value_changed");
+        else if (t == "AIPerceptionNode") out.insert(out.end(), {"target_sensed", "target_lost", "sound_heard"});
+        else if (t == "PathfinderNode") out.insert(out.end(), {"path_computed", "path_failed"});
+        else if (t == "Node3D" || t == "Node2D") out.insert(out.end(), {"visibility_changed", "transform_changed"});
+        else if (t == "VisualInstance3D" || t == "GeometryInstance3D") out.push_back("material_changed");
+        else if (t == "CSGShape3D") out.push_back("csg_rebuilt");
+        else if (t == "Light3D" || t == "Light2D") out.push_back("light_changed");
+        else if (t == "VisibleOnScreenNotifier3D" || t == "VisibleOnScreenNotifier2D") out.insert(out.end(), {"screen_entered", "screen_exited"});
+        else if (t == "Checkpoint3D" || t == "Checkpoint2D") out.push_back("checkpoint_reached");
+        else if (t == "Portal3D") out.push_back("entity_teleported");
+        else if (t == "LODGroup3D") out.push_back("lod_changed");
+        else if (t == "GridMap") out.insert(out.end(), {"cell_changed", "map_rebuilt"});
+        else if (t == "CollisionObject3D" || t == "CollisionObject2D") out.insert(out.end(), {"input_event", "mouse_entered", "mouse_exited"});
+        else if (t == "PhysicsBody3D" || t == "PhysicsBody2D") out.insert(out.end(), {"body_entered", "body_exited"});
+        else if (t == "StaticBody3D" || t == "StaticBody2D" || t == "AnimatableBody3D" || t == "AnimatableBody2D" || t == "SoftBody3D" || t == "Cloth3D" || t == "SpringPlatform2D") out.insert(out.end(), {"body_entered", "body_exited", "input_event"});
+        else if (t == "RigidBody3D" || t == "RigidBody2D") out.insert(out.end(), {"body_entered", "body_exited", "sleeping_state_changed", "input_event"});
+        else if (t == "CharacterBody3D" || t == "CharacterBody2D") out.insert(out.end(), {"body_entered", "body_exited", "grounded_changed", "jumped"});
+        else if (t == "VehicleBody3D") out.insert(out.end(), {"body_entered", "body_exited", "wheel_slip_changed"});
+        else if (t == "Destructible3D") out.insert(out.end(), {"fractured", "piece_detached", "body_entered"});
+        else if (t == "Ragdoll3D") out.insert(out.end(), {"ragdoll_activated", "body_entered"});
+        else if (t == "Area3D" || t == "Area2D") out.insert(out.end(), {"body_entered", "body_exited", "area_entered", "area_exited", "mouse_entered", "mouse_exited"});
+        else if (t == "Joint3D" || t == "Joint2D") out.push_back("joint_broken");
+        else if (t == "RayCast3D" || t == "RayCast2D" || t == "ShapeCast3D" || t == "ShapeCast2D") out.insert(out.end(), {"hit_changed", "target_entered", "target_exited"});
+        else if (t == "Camera3D") out.insert(out.end(), {"current_changed", "shake_finished"});
+        else if (t == "CameraShake3D" || t == "ScreenShake2D") out.insert(out.end(), {"shake_started", "shake_finished"});
+        else if (t == "Camera2D") out.insert(out.end(), {"current_changed", "zoom_changed"});
+        else if (t == "DirectionalLight3D" || t == "PointLight3D" || t == "SpotLight3D" || t == "PointLight2D" || t == "DirectionalLight2D") out.push_back("light_changed");
+        else if (t == "GPUParticles3D" || t == "CPUParticles3D" || t == "CPUParticles2D" || t == "GPUParticles2D") out.insert(out.end(), {"emission_started", "finished"});
+        else if (t == "Terrain3D") out.insert(out.end(), {"chunk_loaded", "height_changed"});
+        else if (t == "Path3D" || t == "Path2D") out.push_back("curve_changed");
+        else if (t == "PathFollow3D" || t == "PathFollow2D") out.push_back("path_completed");
+        else if (t == "NavigationRegion3D" || t == "NavigationRegion2D") out.insert(out.end(), {"navigation_mesh_changed", "bake_finished"});
+        else if (t == "NavigationAgent3D" || t == "NavigationAgent2D") out.insert(out.end(), {"target_reached", "path_changed", "navigation_finished", "velocity_computed", "link_reached"});
+        else if (t == "NavigationLink3D" || t == "NavigationLink2D") out.push_back("link_traversed");
+        else if (t == "Skeleton3D" || t == "Skeleton2D") out.push_back("pose_updated");
+        else if (t == "SkeletonModifier3D" || t == "SkeletonModification2D") out.push_back("modification_processed");
+        else if (t == "IKSolver3D") out.push_back("target_reached");
+        else if (t == "BlendShape3D") out.push_back("weight_changed");
+        else if (t == "AudioOcclusion3D") out.push_back("occlusion_changed");
+        else if (t == "AudioReverbZone3D") out.insert(out.end(), {"zone_entered", "zone_exited"});
+        else if (t == "XROrigin3D") out.insert(out.end(), {"session_started", "session_ended"});
+        else if (t == "XRController3D") out.insert(out.end(), {"button_pressed", "button_released", "trigger_changed"});
+        else if (t == "XRAnchor3D") out.insert(out.end(), {"anchor_updated", "anchor_lost"});
+        else if (t == "OpenXRHand" || t == "OpenXRFaceTracker") out.push_back("tracking_updated");
+        else if (t == "Sprite2D" || t == "Sprite3D") out.push_back("texture_changed");
+        else if (t == "AnimatedSprite2D" || t == "AnimatedSprite3D") out.insert(out.end(), {"animation_changed", "animation_finished", "frame_changed"});
+        else if (t == "TileMap2D") out.insert(out.end(), {"cell_changed", "map_rebuilt"});
+        else if (t == "TouchScreenButton") out.insert(out.end(), {"pressed", "released"});
+        else if (t == "TouchJoystick2D" || t == "VirtualJoystickUI") out.insert(out.end(), {"axis_changed", "released"});
+        else if (t == "CanvasLayer") out.push_back("visibility_changed");
+        else if (t == "Control") out.insert(out.end(), {"visibility_changed", "mouse_entered", "mouse_exited", "focus_entered", "focus_exited", "resized", "gui_input", "minimum_size_changed"});
+        else if (t == "BaseButton" || t == "Button") out.insert(out.end(), {"pressed", "button_down", "button_up", "toggled"});
+        else if (t == "Range") out.insert(out.end(), {"value_changed", "changed"});
+        else if (t == "Container") out.push_back("sort_children");
+        else if (t == "ColorPicker") out.insert(out.end(), {"color_changed", "preset_added", "preset_removed"});
+        else if (t == "CheckBox") out.push_back("toggled");
+        else if (t == "HSlider" || t == "VSlider" || t == "Slider2D") out.insert(out.end(), {"value_changed", "drag_started", "drag_ended"});
+        else if (t == "HScrollBar" || t == "VScrollBar" || t == "SpinBox" || t == "ProgressBar") out.push_back("value_changed");
+        else if (t == "TabContainer") out.insert(out.end(), {"tab_changed", "tab_selected"});
+        else if (t == "SplitContainer") out.push_back("dragged");
+        else if (t == "FoldableContainer") out.push_back("folding_changed");
+        else if (t == "LineEdit") out.insert(out.end(), {"text_changed", "text_submitted"});
+        else if (t == "TextEdit") out.insert(out.end(), {"text_changed", "caret_changed"});
+        else if (t == "CodeEdit") out.insert(out.end(), {"breakpoint_toggled", "symbol_lookup"});
+        else if (t == "Label" || t == "RichTextLabel") out.insert(out.end(), {"text_changed", "meta_clicked"});
+        else if (t == "OptionButton") out.insert(out.end(), {"item_selected", "item_focused"});
+        else if (t == "ColorPickerButton") out.insert(out.end(), {"color_changed", "popup_closed"});
+        else if (t == "ItemList") out.insert(out.end(), {"item_selected", "item_activated"});
+        else if (t == "Tree") out.insert(out.end(), {"item_selected", "item_collapsed", "item_activated"});
+        else if (t == "GraphEdit") out.insert(out.end(), {"connection_request", "disconnection_request", "node_selected"});
+        else if (t == "GraphNode") out.insert(out.end(), {"dragged", "resize_request", "close_request"});
+        else if (t == "CarouselContainer") out.push_back("slide_changed");
+        else if (t == "ToastNotification" || t == "Snackbar") out.insert(out.end(), {"shown", "dismissed", "action_clicked"});
+        else if (t == "KeybindButton") out.push_back("binding_changed");
+        else if (t == "CurveEditor" || t == "GradientEditor") out.push_back("curve_changed");
+        else if (t == "TimelineControl") out.insert(out.end(), {"scrubbed", "keyframe_selected"});
+        else if (t == "DialogBoxUI") out.insert(out.end(), {"choice_selected", "dialogue_finished"});
+        else if (t == "InventoryGridUI") out.insert(out.end(), {"slot_clicked", "item_dropped"});
+        else if (t == "ChatBoxUI") out.push_back("message_submitted");
+        else if (t == "Popup") out.insert(out.end(), {"about_to_popup", "popup_hide"});
+        else if (t == "PopupMenu") out.insert(out.end(), {"id_pressed", "index_pressed"});
+        else if (t == "Window") out.insert(out.end(), {"close_requested", "size_changed", "about_to_popup"});
+        else if (t == "AcceptDialog") out.push_back("confirmed");
+        else if (t == "ConfirmationDialog") out.push_back("canceled");
+        else if (t == "FileDialog") out.insert(out.end(), {"file_selected", "dir_selected"});
     }
     return out;
 }
@@ -411,6 +1119,12 @@ struct NodeData {
     bool visible = true;
     float fov = 75.0f;                // Camera3D (degrees)
     float energy = 1.0f;              // DirectionalLight3D
+    std::string skyPreset = "studio"; // WorldEnvironment: studio | clear_day | sunset | night | overcast | custom
+    float sunElevation = 28.0f;       // WorldEnvironment: degrees
+    float bloomIntensity = 0.25f;     // WorldEnvironment: [0..2]
+    float exposure = 1.08f;           // WorldEnvironment: [0.2..3]
+    float fogDensity = 0.0f;          // WorldEnvironment: [0..0.08]
+    std::string materialId;           // Assigned LayeredMaterial id
 
     void write(JsonWriter& w) const {
         w.beginObject();
@@ -418,6 +1132,8 @@ struct NodeData {
         w.key("color").vec3(color);
         w.kv("body", body).kv("mass", mass).kv("restitution", restitution).kv("friction", friction);
         w.kv("script", script).kv("visible", visible).kv("fov", fov).kv("energy", energy);
+        w.kv("skyPreset", skyPreset).kv("sunElevation", sunElevation).kv("bloomIntensity", bloomIntensity)
+         .kv("exposure", exposure).kv("fogDensity", fogDensity).kv("materialId", materialId);
         w.key("groups").beginArray();
         for (const auto& g : groups) w.value(g);
         w.endArray();
@@ -457,6 +1173,13 @@ struct NodeData {
         if (auto* x = v.find("visible")) if (x->type() == JsonValue::Type::Bool) d.visible = x->asBool();
         f("fov", d.fov);
         f("energy", d.energy);
+        s("skyPreset", d.skyPreset);
+        if (d.skyPreset.empty()) d.skyPreset = "studio";
+        f("sunElevation", d.sunElevation);
+        f("bloomIntensity", d.bloomIntensity);
+        f("exposure", d.exposure);
+        f("fogDensity", d.fogDensity);
+        s("materialId", d.materialId);
         d.groups.clear();
         if (auto* x = v.find("groups"))
             if (x->type() == JsonValue::Type::Array)
@@ -565,6 +1288,10 @@ public:
 
     // ---- project ------------------------------------------------------------
     void projectNew(const std::string& name) {
+        projectNewWithTemplate(name, "empty_3d");
+    }
+
+    void projectNewWithTemplate(const std::string& name, const std::string& templateId) {
         stopGame();
         clearScene();
         files_.clear();
@@ -576,6 +1303,52 @@ public:
         recent_.clear();
         scenePath_.clear();
         dirs_.insert("res://");
+        dirs_.insert("res://scripts/");
+        const ProjectTemplateInfo* tpl = ProjectManager::findTemplate(templateId);
+        const std::string tid = tpl ? tpl->id : std::string("empty_3d");
+        mode_ = tpl ? tpl->recommendedMode : std::string("3d");
+        if (tid == "platformer_2d") {
+            Entity root = createNode("Node2D", "Main2D", nullEntity);
+            createNode("Camera2D", "MainCamera2D", root);
+            Entity player = createNode("CharacterBody2D", "Player", root);
+            scene_.getTransform(player).position = Vec3(0, 60, 0);
+            Entity floorNode = createNode("StaticBody2D", "Ground", root);
+            scene_.getTransform(floorNode).position = Vec3(0, -80, 0);
+            scene_.getTransform(floorNode).scale = Vec3(6.0f, 0.8f, 1.0f);
+            select(uidOf(root));
+        } else if (tid == "ui_showcase") {
+            Entity root = createNode("Control", "MenuRoot", nullEntity);
+            Entity title = createNode("Label", "TitleLabel", root);
+            scene_.getTransform(title).position = Vec3(0, 80, 0);
+            Entity btn = createNode("Button", "StartButton", root);
+            scene_.getTransform(btn).position = Vec3(0, 0, 0);
+            select(uidOf(root));
+        } else if (tid == "starter_3d") {
+            Entity root = createNode("Node3D", "Main", nullEntity);
+            createNode("DirectionalLight3D", "SunLight", root);
+            Entity env = createNode("WorldEnvironment", "WorldEnv", root);
+            nodes_[env].skyPreset = "clear_day";
+            createNode("Camera3D", "MainCamera", root);
+            Entity ground = createNode("StaticBody3D", "Ground", root);
+            scene_.getTransform(ground).scale = Vec3(14.0f, 0.5f, 14.0f);
+            scene_.getTransform(ground).position = Vec3(0, -0.25f, 0);
+            Entity player = createNode("CharacterBody3D", "Player", root);
+            scene_.getTransform(player).position = Vec3(0, 1.0f, 0);
+            select(uidOf(root));
+        } else {
+            Entity root = createNode("Node3D", "Main", nullEntity);
+            createNode("DirectionalLight3D", "SunLight", root);
+            createNode("Camera3D", "MainCamera", root);
+            select(uidOf(root));
+        }
+        env_ = WorldEnvironmentSettings();
+        if (tid == "starter_3d") env_.applyPreset("clear_day");
+        else env_.applyPreset("studio");
+        giSummary_ = env_.evaluateGI();
+        initDefaultMaterials();
+        scenePath_ = "res://main.fm";
+        settings_.mainScene = scenePath_;
+        writeFile(scenePath_, packContainer(kSceneMagic, sceneJson()), true);
         dirty_ = false;
         bump();
     }
@@ -597,6 +1370,11 @@ public:
         }
         w.endArray();
         w.kv("open_scene", scenePath_);
+        w.key("environment").raw(env_.toJson());
+        w.key("materials").beginArray();
+        for (const auto& m : materials_) w.raw(m.toJson());
+        w.endArray();
+        w.kv("activeMaterialId", activeMaterialId_);
         w.key("editor").beginObject();
         const auto& cam = session_.viewport().camera();
         w.kv("yaw", cam.yaw()).kv("pitch", cam.pitch()).kv("distance", cam.distance());
@@ -655,6 +1433,25 @@ public:
                 if (auto* l = ed->find("layout"))
                     if (l->type() == JsonValue::Type::String) setLayoutJson(l->asString());
             }
+        }
+        if (auto* ev = root.find("environment")) {
+            WorldEnvironmentSettings::fromValue(*ev, env_);
+            giSummary_ = env_.evaluateGI();
+        }
+        if (auto* mats = root.find("materials")) {
+            if (mats->type() == JsonValue::Type::Array && !mats->asArray().empty()) {
+                materials_.clear();
+                for (const auto& mv : mats->asArray()) {
+                    LayeredMaterial lm;
+                    if (LayeredMaterial::fromValue(mv, lm)) materials_.push_back(std::move(lm));
+                }
+                if (materials_.empty()) initDefaultMaterials();
+                else activeMaterialId_ = materials_[0].id;
+            }
+        }
+        if (auto* aid = root.find("activeMaterialId")) {
+            if (aid->type() == JsonValue::Type::String && !aid->asString().empty())
+                activeMaterialId_ = aid->asString();
         }
         std::string open;
         if (auto* o = root.find("open_scene")) if (o->type() == JsonValue::Type::String) open = o->asString();
@@ -1021,6 +1818,17 @@ public:
         w.endObject();
         w.kv("profiler", session_.formatProfiler());
         w.kv("physicsDebug", runWorld_ ? std::string("bodies: ") + std::to_string(runWorld_->bodyCount()) : std::string("not running"));
+        w.key("environment").raw(env_.toJson());
+        w.key("giSummary").beginObject()
+         .kv("baked", giSummary_.baked).kv("bounces", giSummary_.bounces).kv("sampleCount", giSummary_.sampleCount)
+         .kv("indirectEnergy", giSummary_.totalIndirectEnergy);
+        w.key("skyAverage").vec3(giSummary_.skyAverageRadiance);
+        w.key("groundBounce").vec3(giSummary_.groundBounceRadiance);
+        w.endObject();
+        w.key("materials").beginArray();
+        for (const auto& m : materials_) w.raw(m.toJson());
+        w.endArray();
+        w.kv("activeMaterialId", activeMaterialId_);
         w.endObject();
         return w.str();
     }
@@ -1223,6 +2031,57 @@ private:
     float camera_[kCameraFloats] = {};
     std::vector<float> draws_, lines_, overlay_;
 
+    // world environment + layered material library
+    WorldEnvironmentSettings env_;
+    GIKernelSummary giSummary_;
+    std::vector<LayeredMaterial> materials_;
+    std::string activeMaterialId_ = "mat_standard";
+
+    void initDefaultMaterials() {
+        materials_.clear();
+        auto addP = [&](const char* id, const char* preset) {
+            LayeredMaterial m;
+            m.id = id;
+            m.applyPreset(preset);
+            materials_.push_back(std::move(m));
+        };
+        addP("mat_standard", "clean_pbr");
+        addP("mat_brick", "mossy_brick");
+        addP("mat_steel", "brushed_steel");
+        addP("mat_wood", "aged_wood");
+        addP("mat_rock", "volcanic_rock");
+        addP("mat_painted", "painted_metal");
+        activeMaterialId_ = "mat_brick";
+    }
+
+    LayeredMaterial* findMaterial(const std::string& mid) {
+        for (auto& m : materials_) if (m.id == mid) return &m;
+        return materials_.empty() ? nullptr : &materials_[0];
+    }
+
+    void syncEnvToWorldNodes() {
+        forEachNode([&](const Entity&, NodeData& nd) {
+            if (nd.type == "WorldEnvironment" || nd.type == "ProceduralSkyNode" || nd.type == "WeatherEnvironment") {
+                nd.skyPreset = env_.skyPreset;
+                nd.sunElevation = env_.sunElevation;
+                nd.bloomIntensity = env_.bloomIntensity;
+                nd.exposure = env_.exposure;
+                nd.fogDensity = env_.fogDensity;
+            }
+        });
+    }
+
+    void syncSunToDirectionalLights() {
+        Vec3 eul = env_.directionalLightEulerDeg();
+        forEachNode([&](const Entity& ent, NodeData& nd) {
+            if (nd.type == "DirectionalLight3D") {
+                nd.color = env_.sunColor;
+                nd.energy = env_.sunEnergy;
+                scene_.getTransform(ent).rotation = quatFromEulerYXZ(eul);
+            }
+        });
+    }
+
     void bump() { ++stateVersion_; }
 
     // Registers the web shell's panels in PanelLayout with Godot-like
@@ -1231,7 +2090,7 @@ private:
         struct Spec { const char* name; const char* display; const char* dock; };
         static const Spec kSpecs[] = {
             {"hierarchy", "Scene", "left"},  {"assets", "FileSystem", "left"},
-            {"inspector", "Inspector", "right"}, {"node", "Node", "right"}, {"history", "History", "right"},
+            {"inspector", "Inspector", "right"}, {"environment", "Environment", "right"}, {"node", "Node", "right"}, {"history", "History", "right"},
             {"output", "Output", "bottom"},  {"debugger", "Debugger", "bottom"}, {"profiler", "Profiler", "bottom"},
         };
         PanelLayout& L = session_.layout();
@@ -1559,6 +2418,8 @@ private:
         w.key("color").vec3(d.color);
         w.kv("body", d.body).kv("mass", d.mass).kv("restitution", d.restitution).kv("friction", d.friction);
         w.kv("fov", d.fov).kv("energy", d.energy);
+        w.kv("skyPreset", d.skyPreset).kv("sunElevation", d.sunElevation).kv("bloomIntensity", d.bloomIntensity)
+         .kv("exposure", d.exposure).kv("fogDensity", d.fogDensity).kv("materialId", d.materialId);
         w.kv("script", d.script);
         w.key("scriptErrors").beginArray();
         for (const auto& er : scriptErrors_[d.uid]) w.beginObject().kv("line", static_cast<unsigned long long>(er.line)).kv("message", er.message).endObject();
@@ -1611,7 +2472,11 @@ private:
             {"edit.undo", "Undo", "Edit"},                  {"edit.redo", "Redo", "Edit"},
             {"edit.history_goto", "Go to History Step", "Edit"},
             {"mode.2d", "2D Workspace", "Editor"},          {"mode.3d", "3D Workspace", "Editor"},
+            {"mode.materials", "Material Maker", "Editor"},
             {"mode.script", "Script Workspace", "Editor"},  {"mode.game", "Game Workspace", "Editor"},
+            {"env.bake_gi", "Bake GI & Probes", "Environment"},
+            {"env.sync_sun", "Sync Sun to DirectionalLight3D", "Environment"},
+            {"layout.preset", "Apply Dock Layout Preset", "View"},
             {"tool.select", "Select Mode (Q)", "Viewport"}, {"tool.move", "Move Mode (W)", "Viewport"},
             {"tool.rotate", "Rotate Mode (E)", "Viewport"}, {"tool.scale", "Scale Mode (R)", "Viewport"},
             {"tool.local_space", "Use Local Space (T)", "Viewport"}, {"tool.snap", "Use Snap (Y)", "Viewport"},
@@ -1902,7 +2767,7 @@ private:
         // ---------------- workspace / viewport ----------------
         if (id.rfind("mode.", 0) == 0) {
             std::string m = id.substr(5);
-            if (m != "2d" && m != "3d" && m != "script" && m != "game") { err = "unknown mode"; return false; }
+            if (m != "2d" && m != "3d" && m != "materials" && m != "script" && m != "game") { err = "unknown mode"; return false; }
             setMode(m);
             return true;
         }
@@ -2002,6 +2867,122 @@ private:
             resetLayout();
             return true;
         }
+        if (id == "layout.preset") {
+            std::string preset = a.str("preset", "default");
+            PanelLayout& L = session_.layout();
+            if (preset == "lookdev") {
+                L.setDockCollapsed("left", false); L.setDockSize("left", 240.0f);
+                L.setDockCollapsed("right", false); L.setDockSize("right", 350.0f);
+                L.setDockCollapsed("bottom", true);
+                L.setActivePanel("environment");
+            } else if (preset == "wide") {
+                L.setDockCollapsed("left", true);
+                L.setDockCollapsed("right", false); L.setDockSize("right", 290.0f);
+                L.setDockCollapsed("bottom", true);
+            } else if (preset == "compact") {
+                L.setDockCollapsed("left", true);
+                L.setDockCollapsed("right", true);
+                L.setDockCollapsed("bottom", true);
+            } else {
+                resetLayout();
+            }
+            return true;
+        }
+        // ---------------- environment / GI / path tracing ----------------
+        if (id == "env.preset") {
+            env_.applyPreset(a.str("preset", "clear_day"));
+            giSummary_ = env_.evaluateGI();
+            syncEnvToWorldNodes();
+            if (a.boolean("syncSun", true)) syncSunToDirectionalLights();
+            dirty_ = true;
+            return true;
+        }
+        if (id == "env.set") {
+            if (a.ok()) {
+                WorldEnvironmentSettings::fromValue(a.raw(), env_);
+            }
+            giSummary_ = env_.evaluateGI();
+            syncEnvToWorldNodes();
+            if (a.boolean("syncSun", false)) syncSunToDirectionalLights();
+            dirty_ = true;
+            return true;
+        }
+        if (id == "env.sync_sun") {
+            syncSunToDirectionalLights();
+            dirty_ = true;
+            log("info", "environment", "Synced sky sun direction, color, and energy to DirectionalLight3D.");
+            return true;
+        }
+        if (id == "env.bake_gi") {
+            giSummary_ = env_.evaluateGI();
+            log("info", "gi", "Baked GI (" + env_.giMode + ", " + std::to_string(giSummary_.bounces) + " bounces, indirect energy=" +
+                std::to_string(giSummary_.totalIndirectEnergy).substr(0, 5) + ").");
+            return true;
+        }
+        // ---------------- material maker ----------------
+        if (id == "mat.select") {
+            std::string mid = a.str("id");
+            if (auto* m = findMaterial(mid)) { activeMaterialId_ = m->id; return true; }
+            err = "unknown material"; return false;
+        }
+        if (id == "mat.new") {
+            LayeredMaterial m;
+            m.id = "mat_" + std::to_string(materials_.size() + 1);
+            m.applyPreset(a.str("preset", "clean_pbr"));
+            std::string nm = a.str("name");
+            if (!nm.empty()) m.name = nm;
+            materials_.push_back(std::move(m));
+            activeMaterialId_ = materials_.back().id;
+            dirty_ = true;
+            return true;
+        }
+        if (id == "mat.preset") {
+            if (auto* m = findMaterial(a.str("id", activeMaterialId_))) {
+                m->applyPreset(a.str("preset", "clean_pbr"));
+                dirty_ = true;
+                return true;
+            }
+            err = "material not found"; return false;
+        }
+        if (id == "mat.layer.add") {
+            if (auto* m = findMaterial(a.str("id", activeMaterialId_))) {
+                MaterialLayer l;
+                l.id.clear();
+                l.name = a.str("name", "Layer");
+                l.pattern = a.str("pattern", "fbm");
+                l.maskType = maskTypeFromName(a.str("maskType", "none"));
+                l.blendMode = blendModeFromName(a.str("blendMode", "normal"));
+                m->addLayer(std::move(l));
+                dirty_ = true;
+                return true;
+            }
+            err = "material not found"; return false;
+        }
+        if (id == "mat.layer.remove") {
+            if (auto* m = findMaterial(a.str("id", activeMaterialId_))) {
+                if (!m->removeLayer(a.str("layerId"))) { err = "cannot remove last layer"; return false; }
+                dirty_ = true;
+                return true;
+            }
+            err = "material not found"; return false;
+        }
+        if (id == "mat.layer.move") {
+            if (auto* m = findMaterial(a.str("id", activeMaterialId_))) {
+                if (!m->moveLayer(a.str("layerId"), int(a.num("delta", 0)))) { err = "cannot move layer"; return false; }
+                dirty_ = true;
+                return true;
+            }
+            err = "material not found"; return false;
+        }
+        if (id == "mat.apply_to_node") {
+            Entity target = entityOf(a.id("nodeId") ? a.id("nodeId") : selectedUid_);
+            if (!target.isValid()) { err = "select a 3D node first"; return false; }
+            std::string mid = a.str("id", activeMaterialId_);
+            if (!findMaterial(mid)) { err = "material not found"; return false; }
+            nodes_[target].materialId = mid;
+            dirty_ = true;
+            return true;
+        }
         // ---------------- run ----------------
         if (id == "game.play" || id == "game.play_current") {
             if (playState_ == PlayState::Paused) { playState_ = PlayState::Playing; log("info", "editor", "resumed"); return true; }
@@ -2068,6 +3049,19 @@ private:
             std::string name = a.str("name");
             if (name.empty()) { err = "project name is empty"; return false; }
             settings_.name = name;
+            return true;
+        }
+        if (id == "project.new_template") {
+            projectNewWithTemplate(a.str("name", "New Project"), a.str("templateId", "empty_3d"));
+            return true;
+        }
+        if (id == "project.templates") {
+            w.key("templates").beginArray();
+            for (const auto& t : ProjectManager::builtInTemplates()) {
+                w.beginObject().kv("id", t.id).kv("name", t.name).kv("category", t.category)
+                 .kv("description", t.description).kv("mode", t.recommendedMode).endObject();
+            }
+            w.endArray();
             return true;
         }
         // ---------------- file system ----------------
@@ -2188,6 +3182,23 @@ private:
             if (!num(1.0f, 179.0f, next.fov)) return false;
         } else if (key == "energy") {
             if (!num(0.0f, 16.0f, next.energy)) return false;
+        } else if (key == "skyPreset") {
+            std::string sp = v->type() == JsonValue::Type::String ? v->asString() : "studio";
+            if (sp != "studio" && sp != "clear_day" && sp != "sunset" && sp != "night") {
+                err = "skyPreset must be studio, clear_day, sunset, or night";
+                return false;
+            }
+            next.skyPreset = sp;
+        } else if (key == "sunElevation") {
+            if (!num(-20.0f, 90.0f, next.sunElevation)) return false;
+        } else if (key == "bloomIntensity") {
+            if (!num(0.0f, 3.0f, next.bloomIntensity)) return false;
+        } else if (key == "exposure") {
+            if (!num(0.1f, 4.0f, next.exposure)) return false;
+        } else if (key == "fogDensity") {
+            if (!num(0.0f, 0.1f, next.fogDensity)) return false;
+        } else if (key == "materialId") {
+            next.materialId = v->type() == JsonValue::Type::String ? v->asString() : "";
         } else if (key == "visible") {
             if (v->type() != JsonValue::Type::Bool) { err = "visible expects true/false"; return false; }
             next.visible = v->asBool();
@@ -2521,14 +3532,14 @@ private:
         Transform wt = transformFromMatrix(scene_.worldMatrix(e));
         Vec3 s(std::fabs(wt.scale.x), std::fabs(wt.scale.y), std::fabs(wt.scale.z));
         Collider c;
-        if (d.mesh == "sphere" || d.mesh == "torus" || d.mesh.empty()) {
+        if (d.mesh == "sphere" || d.mesh == "quadsphere" || d.mesh == "torus" || d.mesh.empty()) {
             c.type = Collider::Type::Sphere;
             c.radius = 0.5f * std::max({s.x, s.y, s.z});
-        } else if (d.mesh == "cylinder") {
+        } else if (d.mesh == "cylinder" || d.mesh == "capsule" || d.mesh == "cone") {
             c.type = Collider::Type::Cylinder;
             c.cylRadius = 0.5f * std::max(s.x, s.z);
             c.cylHalfHeight = 0.5f * s.y;
-        } else if (d.mesh == "plane" || d.mesh == "quad") {
+        } else if (d.mesh == "plane" || d.mesh == "quad" || d.mesh == "triangle" || d.mesh == "circle" || d.mesh == "polygon" || d.mesh == "star" || d.mesh == "diamond") {
             c.type = Collider::Type::Box;
             c.halfExtents = d.mesh == "plane" ? Vec3(0.5f * s.x, 0.05f, 0.5f * s.z) : Vec3(0.5f * s.x, 0.5f * s.y, 0.05f);
         } else {

@@ -7,10 +7,23 @@
   "scripts": {
     "dev": "node server.js",
     "start": "node server.js",
-    "build": "npm run lint",
-    "lint": "node --check server.js && node --check web-preview/js/abi.js && node --check web-preview/js/wasm.js && node --check web-preview/js/engine-core.js && node --check web-preview/js/renderer.js && node --check web-preview/js/main.js"
+    "build": "node scripts/build-vendor.mjs && npm run lint",
+    "lint": "node --check server.js && node --check web-preview/js/abi.js && node --check web-preview/js/wasm.js && node --check web-preview/js/env-mat-helpers.js && node --check web-preview/js/engine-core.js && node --check web-preview/js/pm-helpers.js && node --check web-preview/js/editor-2d.js && node --check web-preview/js/renderer.js && node --check web-preview/js/flow-editor.js && node --check web-preview/js/material-editor.js && node --check web-preview/js/main.js && node --test tests/pm_logic.test.mjs tests/env_mat_logic.test.mjs"
   },
   "dependencies": {
-    "express": "^4.21.2"
+    "@babylonjs/core": "^9.40.0",
+    "@codemirror/autocomplete": "^6.20.4",
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/search": "^6.7.3",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.5",
+    "@dimforge/rapier3d-compat": "^0.21.0",
+    "@lezer/highlight": "^1.2.5",
+    "esbuild": "^0.28.2",
+    "express": "^4.21.2",
+    "jolt-physics": "^1.1.2",
+    "jszip": "^3.10.2",
+    "three": "^0.188.0"
   }
 }

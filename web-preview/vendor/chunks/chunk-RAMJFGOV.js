@@ -1,0 +1,1 @@
+import{b as r}from"./chunk-OGCPYIWW.js";function e(){return"xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g,n=>{let x=Math.random()*16|0;return(n==="x"?x:x&3|8).toString(16)})}var t=r(()=>{});export{e as a,t as b};

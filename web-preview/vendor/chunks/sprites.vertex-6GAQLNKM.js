@@ -1,0 +1,1 @@
+import{a,b}from"./chunk-6OODAF3J.js";import"./chunk-JYXPJJNB.js";import"./chunk-PCF5QX6Z.js";import"./chunk-HAZFWMOO.js";import"./chunk-4GOEMLPW.js";import"./chunk-OGCPYIWW.js";b();export{a as spritesVertexShaderWGSL};

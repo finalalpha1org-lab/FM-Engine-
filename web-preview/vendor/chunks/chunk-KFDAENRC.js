@@ -1,0 +1,2 @@
+import{a as e,b as n}from"./chunk-4GOEMLPW.js";import{b as s}from"./chunk-OGCPYIWW.js";var t,r,u,v=s(()=>{n();t="meshUVSpaceRendererMaskerVertexShader",r=`attribute uv: vec2f;varying vUV: vec2f;@vertex
+fn main(input : VertexInputs)->FragmentInputs {vertexOutputs.position= vec4f( vec2f(vertexInputs.uv.x,vertexInputs.uv.y)*2.0-1.0,0.,1.0);vertexOutputs.vUV=vertexInputs.uv;}`;e.ShadersStoreWGSL[t]||(e.ShadersStoreWGSL[t]=r);u={name:t,shader:r}});export{u as a,v as b};

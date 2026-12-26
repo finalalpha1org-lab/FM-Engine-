@@ -1,0 +1,4 @@
+import{a as s,b as v}from"./chunk-Q3DOEB4C.js";import{a as n,b as h}from"./chunk-UIZNHVGG.js";import{a as i,b as m}from"./chunk-3K7OKPUY.js";import{a as t,b as l}from"./chunk-EJ6DT3ND.js";import{a as e,b as a}from"./chunk-4GOEMLPW.js";import{b as d}from"./chunk-OGCPYIWW.js";var r,c,S,P,u=d(()=>{a();h();l();v();m();r="volumetricLightingRenderVolumeVertexShader",c=`#include<__decl__sceneVertex>
+#include<__decl__meshVertex>
+attribute vec3 position;varying vec4 vWorldPos;void main(void) {vec4 worldPos=world*vec4(position,1.0);vWorldPos=worldPos;gl_Position=viewProjection*worldPos;}
+`;e.ShadersStore[r]||(e.ShadersStore[r]=c);S=[n,t,s,i];for(let o of S)e.IncludesShadersStore[o.name]||(e.IncludesShadersStore[o.name]=o.shader);P={name:r,shader:c}});u();export{P as volumetricLightingRenderVolumeVertexShader};

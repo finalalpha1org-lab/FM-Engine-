@@ -43,9 +43,18 @@
     return e;
   }
 
-  let ed = null;           // FMWasm.FMEditor
-  let renderer = null;     // FMRenderer.Renderer
-  let snap = null;         // last snapshot from C++
+  let ed = null;           // FMWasm.FMEditor | FMJsEngine
+  let renderer = null;     // FMRenderer.Renderer | FMThreeRenderer | FMBabylonRenderer
+  let rendererKind = 'fm-rhi';
+  let rendererSwitching = false;
+  const failedRenderers = new Set();
+  let navBound = false;
+  let lastFrameErr = '';
+  let cmEditor = null;     // CodeMirror 6 wrapper
+  let flowEditor = null;   // FMFlowEditor instance
+  let editor2D = null;     // Dedicated FM2DEditor Canvas 2D workspace
+  let materialEditor = null; // FMMaterialEditor workstation
+  let snap = null;         // last snapshot from engine
   let snapVersion = -1;
   let project = null;      // {id, name} of the open project record
   let running = false;     // editor frame loop active
@@ -55,6 +64,8 @@
     script: null,          // {kind:'node', id} | {kind:'file', path}
     scriptDirty: false, palette: [], logCount: 0, runFromPM: false,
   };
+  const getCodeValue = () => cmEditor ? cmEditor.getValue() : $('code').value;
+  const setCodeValue = (s) => { if (cmEditor) cmEditor.setValue(s); $('code').value = s || ''; };
 
   // ---------------------------------------------------------------- errors
   // Loader console (boot screen Output drawer): every load step and the
@@ -153,8 +164,53 @@
     });
   }
 
+  function confirmDialog(title, message, okLabel, danger) {
+    return new Promise((resolve) => {
+      const d = $('dlg-confirm');
+      if (!d) { resolve(true); return; }
+      $('confirm-title').textContent = title || 'Confirm Action';
+      $('confirm-msg').textContent = message || '';
+      const okBtn = $('confirm-ok');
+      const cancelBtn = $('confirm-cancel');
+      okBtn.textContent = okLabel || 'Confirm';
+      okBtn.className = danger ? 'delbtn' : 'primary';
+      const done = (val) => {
+        if (d.open) d.close();
+        cleanup();
+        resolve(val);
+      };
+      const onOk = () => done(true);
+      const onCancel = () => done(false);
+      const cleanup = () => {
+        okBtn.removeEventListener('click', onOk);
+        cancelBtn.removeEventListener('click', onCancel);
+        d.removeEventListener('cancel', onCancel);
+      };
+      okBtn.addEventListener('click', onOk);
+      cancelBtn.addEventListener('click', onCancel);
+      d.addEventListener('cancel', onCancel);
+      d.showModal();
+      okBtn.focus();
+    });
+  }
+
   // ================================================================ PROJECT MANAGER
   let pmSel = null;
+  let pmCat = 'all';
+  let pmSort = 'recent';
+
+  function pmTemplates() {
+    if (ed && typeof ed.templates === 'function') return ed.templates();
+    const res = ed && ed.command ? ed.command('project.templates') : null;
+    if (res && res.ok && Array.isArray(res.templates)) return res.templates;
+    return [
+      { id: 'empty_3d', name: 'Empty 3D Scene', category: '3D', description: 'Clean 3D workspace with Main root, SunLight, and MainCamera.', mode: '3d' },
+      { id: 'starter_3d', name: '3D Action Starter', category: '3D', description: '3D stage with WorldEnvironment atmospheric sky + bloom, ground, player, and crate.', mode: '3d' },
+      { id: 'platformer_2d', name: '2D Game Starter', category: '2D', description: '2D workspace with Camera2D, Player, Ground, and Goal Area2D.', mode: '2d' },
+      { id: 'ui_showcase', name: 'UI App / Menu', category: 'UI', description: 'Control UI menu canvas with Panel, Label, Button, Slider, and ProgressBar.', mode: '2d' },
+    ];
+  }
+
   async function showPM() {
     running = false;
     project = null;
@@ -164,61 +220,192 @@
     $('pm-version').textContent = ed.version();
     await renderPM();
   }
+
   async function renderPM() {
     const list = $('pm-list');
-    const filter = $('pm-filter').value.trim().toLowerCase();
-    const all = (await Store.all()).sort((a, b) => b.modified - a.modified);
+    const filter = $('pm-filter').value;
+    const all = await Store.all();
+    const tpls = pmTemplates();
+    const shown = FMPMHelpers.filterAndSortProjects(all, { filter, category: pmCat, sortMode: pmSort });
     list.replaceChildren();
-    const shown = all.filter((p) => !filter || p.name.toLowerCase().includes(filter));
     if (!shown.length) {
-      list.append(h('div', { class: 'empty' }, all.length ? 'No project matches the filter.' : 'No projects yet. Create a new project or import an .fm project file.'));
+      list.append(h('div', { class: 'empty' }, all.length ? 'No saved project matches your filter.' : 'No projects yet. Click "+ New Project…" or import an .fm file.'));
     }
     for (const p of shown) {
+      const cat = FMPMHelpers.templateCategory(p.templateId);
+      const icoClass = 'ico' + (cat === '2D' ? ' cat-2d' : cat === 'UI' ? ' cat-ui' : '');
+      const starBtn = h('button', {
+        type: 'button',
+        class: 'pm-star' + (p.starred ? ' on' : ''),
+        title: p.starred ? 'Unstar project' : 'Star project',
+        'aria-label': (p.starred ? 'Unstar ' : 'Star ') + p.name,
+        onclick: guard(async (e) => {
+          e.stopPropagation();
+          p.starred = !p.starred;
+          await Store.put(p);
+          await renderPM();
+        }),
+      }, p.starred ? '★' : '☆');
       list.append(h('div', {
         class: 'proj' + (p.id === pmSel ? ' sel' : ''),
+        role: 'option',
+        'aria-selected': p.id === pmSel ? 'true' : 'false',
+        tabindex: 0,
         onclick: () => { pmSel = p.id; renderPM(); },
         ondblclick: () => openProject(p.id, false),
-      }, h('div', { class: 'ico' }, p.name.slice(0, 1).toUpperCase()),
-        h('div', null, h('div', { class: 'name' }, p.name),
-          h('div', { class: 'meta' }, 'Modified ' + new Date(p.modified).toLocaleString() + ' · ' + (p.bytes.byteLength / 1024).toFixed(1) + ' KB'))));
+        onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); openProject(p.id, false); } },
+      },
+      h('div', { class: icoClass }, cat),
+      h('div', { class: 'proj-info' },
+        h('div', { class: 'name' }, p.name),
+        h('div', { class: 'meta' }, FMPMHelpers.formatProjectMeta(p, tpls))),
+      starBtn));
     }
     const has = shown.some((p) => p.id === pmSel);
-    for (const id of ['pm-edit', 'pm-run', 'pm-rename', 'pm-export', 'pm-remove']) $(id).disabled = !has;
+    for (const id of ['pm-edit', 'pm-run', 'pm-dup', 'pm-rename', 'pm-export', 'pm-export-zip', 'pm-remove']) {
+      if ($(id)) $(id).disabled = !has;
+    }
   }
+
+  function openNewProjectDialog() {
+    return new Promise((resolve) => {
+      const dlg = $('dlg-newproj');
+      const nameIn = $('np-name');
+      const grid = $('np-templates');
+      const renSel = $('np-renderer');
+      const phySel = $('np-physics');
+      const err = $('np-err');
+      const tpls = pmTemplates();
+      let picked = tpls[1] ? tpls[1].id : tpls[0].id;
+      nameIn.value = 'New Game Project';
+      renSel.value = ed && ed.isJsFallback ? 'three' : 'fm-rhi';
+      phySel.value = 'jolt';
+      err.textContent = '';
+
+      const drawCards = () => {
+        grid.replaceChildren();
+        for (const t of tpls) {
+          grid.append(h('button', {
+            type: 'button',
+            class: 'tpl-card' + (t.id === picked ? ' on' : ''),
+            onclick: () => { picked = t.id; drawCards(); },
+          },
+          h('div', { class: 'tpl-cat' }, t.category),
+          h('div', { class: 'tpl-title' }, t.name),
+          h('div', { class: 'tpl-desc' }, t.description)));
+        }
+      };
+      drawCards();
+
+      const done = (res) => { cleanup(); dlg.close(); resolve(res); };
+      const submit = () => {
+        const name = nameIn.value.trim();
+        if (!name) { err.textContent = 'Project name is required.'; nameIn.focus(); return; }
+        done({ name, templateId: picked, renderer: renSel.value, physics: phySel.value });
+      };
+      const cancel = () => done(null);
+      const onKey = (e) => { if (e.key === 'Enter') { e.preventDefault(); submit(); } };
+      const cleanup = () => {
+        $('np-ok').removeEventListener('click', submit);
+        $('np-cancel').removeEventListener('click', cancel);
+        nameIn.removeEventListener('keydown', onKey);
+        dlg.removeEventListener('cancel', cancel);
+      };
+      $('np-ok').addEventListener('click', submit);
+      $('np-cancel').addEventListener('click', cancel);
+      nameIn.addEventListener('keydown', onKey);
+      dlg.addEventListener('cancel', cancel);
+      dlg.showModal();
+      nameIn.focus();
+      nameIn.select();
+    });
+  }
+
   const pmNew = guard(async function () {
-    const name = await prompt('Create New Project', 'Project Name:', 'New Game Project');
-    if (!name) return;
-    ed.projectNew(name);
+    const spec = await openNewProjectDialog();
+    if (!spec) return;
+    if (ed.projectNewWithTemplate) {
+      ed.projectNewWithTemplate(spec.name, spec.templateId, { renderer: spec.renderer, physics: spec.physics });
+    } else {
+      ed.command('project.new_template', { name: spec.name, templateId: spec.templateId });
+    }
     const id = newId();
-    await Store.put({ id, name, modified: Date.now(), bytes: ed.projectExport() });
+    const rec = {
+      id,
+      name: spec.name,
+      templateId: spec.templateId,
+      renderer: spec.renderer,
+      physics: spec.physics,
+      starred: false,
+      modified: Date.now(),
+      bytes: ed.projectExport(),
+    };
+    await Store.put(rec);
     pmSel = id;
     await openProject(id, false);
   });
+
   const pmImport = guard(async function (file) {
     const bytes = new Uint8Array(await file.arrayBuffer());
     const r = ed.projectImport(bytes);
     if (!r.ok) { toast('Import failed: ' + r.error); return; }
     const s = ed.snapshot();
     const id = newId();
-    await Store.put({ id, name: s.project.name || file.name, modified: Date.now(), bytes });
+    await Store.put({
+      id,
+      name: s.project.name || file.name,
+      templateId: (s.project.settings && s.project.settings['application/config/template']) || 'empty_3d',
+      renderer: (s.project.settings && s.project.settings['rendering/backend']) || 'three',
+      physics: (s.project.settings && s.project.settings['physics/3d/backend']) || 'jolt',
+      starred: false,
+      modified: Date.now(),
+      bytes,
+    });
     pmSel = id;
     await renderPM();
   });
+
   const openProject = guard(async function (id, run) {
     const rec = await Store.get(id);
     if (!rec) { toast('Project not found.'); return; }
     const r = ed.projectImport(rec.bytes);
     if (!r.ok) { toast('Cannot open "' + rec.name + '": ' + r.error); return; }
-    project = { id: rec.id, name: rec.name };
+    const s = ed.snapshot();
+    const tplId = rec.templateId || (s.project.settings && s.project.settings['application/config/template']) || 'empty_3d';
+    const tpl = pmTemplates().find((t) => t.id === tplId);
+    const renBackend = rec.renderer || (s.project.settings && s.project.settings['rendering/backend']) || (ed.isJsFallback ? 'three' : 'fm-rhi');
+    const phyBackend = rec.physics || (s.project.settings && s.project.settings['physics/3d/backend']) || 'jolt';
+    ed.command('project.set', { key: 'rendering/backend', value: renBackend });
+    ed.command('project.set', { key: 'physics/3d/backend', value: phyBackend });
+    if (tpl && tpl.mode && !run) ed.command('mode.' + tpl.mode);
+
+    project = {
+      id: rec.id,
+      name: rec.name,
+      templateId: tplId,
+      renderer: renBackend,
+      physics: phyBackend,
+      starred: !!rec.starred,
+    };
     ui.script = null;
     ui.scriptDirty = false;
     ui.collapsed.clear();
     ui.runFromPM = !!run;
-    applySavedLayout();   // the user's dock layout wins over the project's
+    applySavedLayout();
     $('pane-output').replaceChildren();
     ui.logCount = 0;
+
+    let hasSavedLayout = false;
+    try { hasSavedLayout = !!localStorage.getItem(LAYOUT_KEY); } catch (_) { /* ignore */ }
+    if (!hasSavedLayout && window.innerHeight > window.innerWidth) {
+      ed.command('panel.dock', { dock: 'left', collapsed: false });
+      ed.command('panel.dock', { dock: 'right', collapsed: true });
+      ed.command('panel.dock', { dock: 'bottom', collapsed: true });
+    }
+
     showEditor();
     refresh(true);
+    await switchRenderer(renBackend);
     if (run) {
       const res = ed.command('game.play');
       if (!res.ok) { toast('Cannot run: ' + res.error); ui.runFromPM = false; }
@@ -236,7 +423,7 @@
     ui.palette = ed.palette();
     if (!running) { running = true; lastT = performance.now(); requestAnimationFrame(frame); }
   }
-  // Persist the project: C++ produces the .fm bytes, IndexedDB stores them.
+  // Persist the project: C++ / Engine produces the .fm bytes, IndexedDB stores them + metadata.
   const saveProject = guard(async function () {
     if (!project) return false;
     if (snap && snap.nodes.length && snap.dirty) {
@@ -253,7 +440,18 @@
     const s = ed.snapshot();
     const bytes = ed.projectExport();
     project.name = s.project.name || project.name;
-    await Store.put({ id: project.id, name: project.name, modified: Date.now(), bytes });
+    project.renderer = (s.project.settings && s.project.settings['rendering/backend']) || project.renderer || 'three';
+    project.physics = (s.project.settings && s.project.settings['physics/3d/backend']) || project.physics || 'jolt';
+    await Store.put({
+      id: project.id,
+      name: project.name,
+      templateId: project.templateId || (s.project.settings && s.project.settings['application/config/template']) || 'empty_3d',
+      renderer: project.renderer,
+      physics: project.physics,
+      starred: !!project.starred,
+      modified: Date.now(),
+      bytes,
+    });
     refresh();
     return true;
   });
@@ -300,9 +498,12 @@
     renderFS();
     renderRight();
     renderScriptWS();
+    if (materialEditor && snap && snap.mode === 'materials') materialEditor.render();
     renderDebugger();
+    renderAnimationPanel();
     renderStatus();
     renderLayout();
+    if (editor2D && snap && snap.mode === '2d') editor2D.schedule();
   }
 
   // ---------------------------------------------------------------- top bar / menus
@@ -316,12 +517,23 @@
       ['Undo', 'Ctrl+Z', () => cmd('edit.undo')],
       ['Redo', 'Ctrl+Shift+Z', () => cmd('edit.redo')],
       null,
+      ['Add Cube', '', () => addPrimitiveMesh('box', 'Cube')],
+      ['Add Sphere', '', () => addPrimitiveMesh('sphere', 'Sphere')],
+      ['Add Quad Sphere', '', () => addPrimitiveMesh('quadsphere', 'QuadSphere')],
+      ['Add Cylinder', '', () => addPrimitiveMesh('cylinder', 'Cylinder')],
+      ['Add Cone', '', () => addPrimitiveMesh('cone', 'Cone')],
+      ['Add Pyramid', '', () => addPrimitiveMesh('pyramid', 'Pyramid')],
+      ['Add Capsule', '', () => addPrimitiveMesh('capsule', 'Capsule')],
+      ['Add Plane', '', () => addPrimitiveMesh('plane', 'Plane')],
+      ['Add Torus', '', () => addPrimitiveMesh('torus', 'Torus')],
+      null,
       ['Close Scene', '', () => cmd('scene.close')],
     ]],
     ['Project', [
       ['Project Settings…', '', () => openSettings()],
       ['Rename Project…', '', () => renameProject()],
       ['Export Project (.fm)…', '', () => exportProject()],
+      ['Export HTML5 Game (.zip)…', '', () => exportProjectZip()],
       null,
       ['Quit to Project List', 'Ctrl+Shift+Q', () => quitToPM()],
     ]],
@@ -338,12 +550,18 @@
       ['Panels ▸ Scene', '', () => layoutCmd('panel.toggle', { name: 'hierarchy' })],
       ['Panels ▸ FileSystem', '', () => layoutCmd('panel.toggle', { name: 'assets' })],
       ['Panels ▸ Inspector', '', () => layoutCmd('panel.toggle', { name: 'inspector' })],
+      ['Panels ▸ Environment', '', () => layoutCmd('panel.toggle', { name: 'environment' })],
       ['Panels ▸ Node', '', () => layoutCmd('panel.toggle', { name: 'node' })],
       ['Panels ▸ History', '', () => layoutCmd('panel.toggle', { name: 'history' })],
       ['Panels ▸ Output', '', () => layoutCmd('panel.toggle', { name: 'output' })],
       ['Panels ▸ Debugger', '', () => layoutCmd('panel.toggle', { name: 'debugger' })],
       ['Panels ▸ Profiler', '', () => layoutCmd('panel.toggle', { name: 'profiler' })],
+      ['Panels ▸ Animation', '', () => layoutCmd('panel.toggle', { name: 'animation' })],
       null,
+      ['Layout ▸ Default', '', () => layoutCmd('layout.preset', { name: 'default' })],
+      ['Layout ▸ Lookdev (3D + Env)', '', () => layoutCmd('layout.preset', { name: 'lookdev' })],
+      ['Layout ▸ Wide Viewport', '', () => layoutCmd('layout.preset', { name: 'wide' })],
+      ['Layout ▸ Compact Side', '', () => layoutCmd('layout.preset', { name: 'compact' })],
       ['Reset Layout', '', () => layoutCmd('panel.reset')],
     ]],
     ['Help', [
@@ -390,21 +608,132 @@
     $('scene-title').textContent = snap.sceneTitle + (snap.dirty ? '(*)' : '');
     document.title = (snap.dirty ? '* ' : '') + snap.sceneTitle + ' - ' + snap.project.name + ' - FM Engine';
     const script = snap.mode === 'script';
-    $('vpwrap').hidden = script;
-    $('vptools').hidden = script || snap.mode === 'game';
+    const flow = snap.mode === 'flow';
+    const mats = snap.mode === 'materials';
+    const is2d = snap.mode === '2d';
+    $('vpwrap').hidden = script || flow || mats || is2d;
+    $('vp2dwrap').hidden = !is2d;
+    $('vptools').hidden = script || flow || mats || is2d || snap.mode === 'game';
     $('scriptws').hidden = !script;
-    $('vpempty').hidden = !(snap.nodes.length === 0 && snap.mode !== 'game' && !script);
+    $('flowws').hidden = !flow;
+    if ($('materialws')) $('materialws').hidden = !mats;
+    if (flow && flowEditor) requestAnimationFrame(() => flowEditor.render());
+    if (mats && materialEditor) requestAnimationFrame(() => materialEditor.render());
+    if (is2d && editor2D) {
+      editor2D.setShowGrid(snap.display.grid);
+      editor2D.setTool(snap.tool);
+      editor2D.setSnap(snap.snap);
+      editor2D.schedule();
+    }
+    if ($('sel-renderer') && snap.project && snap.project.settings['rendering/backend']) {
+      const wantBackend = snap.project.settings['rendering/backend'];
+      $('sel-renderer').value = failedRenderers.has(wantBackend) ? rendererKind : wantBackend;
+      if (wantBackend !== rendererKind && ed.isJsFallback && !rendererSwitching && !failedRenderers.has(wantBackend)) {
+        switchRenderer(wantBackend);
+      }
+    }
+    if ($('sel-physics') && snap.project && snap.project.settings['physics/3d/backend']) {
+      $('sel-physics').value = snap.project.settings['physics/3d/backend'];
+    }
+    for (const b of document.querySelectorAll('[data-qpanel]')) {
+      b.classList.toggle('on', shown(b.dataset.qpanel));
+    }
+    // Always open straight into the 3D/2D workspace without blocking root-node modal cards.
+    $('vpempty').hidden = true;
     $('vp-hint').textContent = snap.mode === 'game'
-      ? (ps === 'stopped' ? 'Game view — press F5/F6 to run' : 'Game running — keyboard goes to scripts')
-      : 'MMB/RMB orbit · Shift pan · wheel zoom';
+      ? (ps === 'stopped' ? 'Game view — F5/F6 to run' : 'Game running')
+      : 'RMB/Drag orbit · Wheel zoom';
   }
 
   // ---------------------------------------------------------------- scene tree
   const TYPE_ICON = {
-    Node: ['tnode', '○'], Node3D: ['t3d', '◈'], MeshInstance3D: ['t3d', '▣'], StaticBody3D: ['tphys', 'S'],
-    RigidBody3D: ['tphys', 'R'], Camera3D: ['tcam', '◉'], DirectionalLight3D: ['tlight', '☀'], Node2D: ['t2d', '◇'], Sprite2D: ['t2d', '▤'],
+    Node: ['tnode', '○'],
+    Timer: ['tnode', '⏱'],
+    AnimationPlayer: ['tnode', '▶'],
+    AnimationTree: ['tnode', '⑂'],
+    Tween: ['tnode', '∿'],
+    AudioStreamPlayer: ['tnode', '♪'],
+    VideoPlayer: ['tnode', '▷'],
+    SubViewport: ['tnode', '◫'],
+    WorldEnvironment: ['tlight', '◑'],
+    DialogueNode: ['tcam', '❝'],
+    QuestNode: ['tlight', '★'],
+    CombatNode: ['t3d', '⚔'],
+    Node3D: ['t3d', '◈'],
+    MeshInstance3D: ['t3d', '▣'],
+    StaticBody3D: ['tphys', 'S'],
+    RigidBody3D: ['tphys', 'R'],
+    CharacterBody3D: ['tphys', 'C'],
+    Area3D: ['tphys', 'A'],
+    CollisionShape3D: ['tphys', '◇'],
+    SoftBody3D: ['tphys', '≈'],
+    VehicleBody3D: ['tphys', 'V'],
+    Joint3D: ['tphys', '⚯'],
+    RayCast3D: ['tphys', '↗'],
+    Camera3D: ['tcam', '◉'],
+    DirectionalLight3D: ['tlight', '☀'],
+    PointLight3D: ['tlight', '✦'],
+    SpotLight3D: ['tlight', '▲'],
+    AudioStreamPlayer3D: ['t2d', '♪'],
+    AudioListener3D: ['t2d', '◎'],
+    GPUParticles3D: ['tcam', '✳'],
+    Terrain3D: ['tphys', '⛰'],
+    Decal: ['t3d', '◩'],
+    NavigationAgent3D: ['tphys', '➤'],
+    Skeleton3D: ['t3d', '☍'],
+    Water3D: ['t2d', '〰'],
+    Node2D: ['t2d', '◇'],
+    Sprite2D: ['t2d', '▤'],
+    AnimatedSprite2D: ['t2d', '▦'],
+    TileMap2D: ['t2d', '⊞'],
+    StaticBody2D: ['tphys', 's'],
+    RigidBody2D: ['tphys', 'r'],
+    CharacterBody2D: ['tphys', 'c'],
+    Area2D: ['tphys', 'a'],
+    CollisionShape2D: ['tphys', '□'],
+    Joint2D: ['tphys', '⚯'],
+    Camera2D: ['tcam', '◎'],
+    PointLight2D: ['tlight', '✦'],
+    DirectionalLight2D: ['tlight', '☀'],
+    LightOccluder2D: ['t2d', '◪'],
+    Skeleton2D: ['t2d', '☍'],
+    CPUParticles2D: ['tcam', '✳'],
+    NavigationAgent2D: ['tphys', '➤'],
+    Control: ['tphys', '▭'],
+    CanvasLayer: ['tphys', '❐'],
+    Panel: ['tphys', '▢'],
+    Label: ['tphys', 'T'],
+    Button: ['tphys', 'B'],
+    CheckBox: ['tphys', '☑'],
+    HSlider: ['tphys', '━'],
+    LineEdit: ['tphys', 'I'],
+    OptionButton: ['tphys', '▾'],
+    HScrollBar: ['tphys', '↔'],
   };
-  const icon = (type) => { const t = TYPE_ICON[type] || ['tnode', '?']; return h('span', { class: 'tico ' + t[0], text: t[1] }); };
+  const CAT_ICON = {
+    Core: ['tnode', '○'],
+    Other: ['tnode', '◈'],
+    World: ['tlight', '◐'],
+    Net: ['tcam', '⇄'],
+    Anim: ['tcam', '▶'],
+    Audio: ['t2d', '♪'],
+    Gameplay: ['t3d', '⚔'],
+    AI: ['tcam', '◎'],
+    XR: ['t3d', '◫'],
+    '3D': ['t3d', '◈'],
+    Physics: ['tphys', '▣'],
+    '2D': ['t2d', '◇'],
+    UI: ['tphys', '▭'],
+  };
+  const icon = (type) => {
+    let t = TYPE_ICON[type];
+    if (!t && snap && snap.nodeTypes) {
+      const info = snap.nodeTypes.find((x) => x.type === type);
+      if (info && CAT_ICON[info.category]) t = CAT_ICON[info.category];
+    }
+    if (!t) t = ['tnode', '○'];
+    return h('span', { class: 'tico ' + t[0], text: t[1] });
+  };
   let dragId = 0;
   function renderTree() {
     const tree = $('tree');
@@ -437,14 +766,23 @@
         n.type !== 'Node' ? h('span', {
           class: 'eye', title: 'Toggle visibility', text: n.visible ? '👁' : '◌',
           onclick: (e) => { e.stopPropagation(); cmd('node.set_property', { id: n.id, key: 'visible', value: !n.visible }); },
+        }) : null,
+        (n.id === snap.selection && snap.playState === 'stopped') ? h('button', {
+          class: 'delbtn', title: 'Delete ' + n.name, text: '🗑',
+          onclick: (e) => { e.stopPropagation(); cmd('node.delete', { id: n.id }); },
         }) : null);
       tree.append(row);
     }
+    if (!snap.nodes.length) {
+      tree.append(h('div', { class: 'dim', style: 'padding:12px 10px;font-size:12px' }, 'No nodes in scene. Tap ＋ above to add a node.'));
+    }
     tree.scrollTop = scrollTop;
     const sel = snap.selection !== 0;
-    $('tree-dup').disabled = !sel || snap.playState !== 'stopped';
-    $('tree-del').disabled = !sel || snap.playState !== 'stopped';
-    $('tree-add').disabled = snap.playState !== 'stopped';
+    const canEdit = snap.playState === 'stopped';
+    $('tree-dup').disabled = !sel || !canEdit;
+    $('tree-del').disabled = !sel || !canEdit;
+    if ($('qbtn-del-node')) $('qbtn-del-node').disabled = !sel || !canEdit;
+    $('tree-add').disabled = !canEdit;
   }
   async function renameNode(id, name) {
     const v = await prompt('Rename Node', 'New name:', name);
@@ -452,12 +790,49 @@
   }
 
   // ---------------------------------------------------------------- create node dialog
-  let createSel = null, createMode = 'child';
+  const CREATE_GROUPS = [
+    ['All', 'All'],
+    ['3D', '3D Nodes'],
+    ['2D', '2D (+ UI)'],
+    ['Other', 'Other Nodes'],
+  ];
+  let createSel = null, createMode = 'child', createGroup = 'All', createCat = 'All';
+  function renderCreateGroups() {
+    const bar = $('create-groups');
+    if (!bar) return;
+    bar.replaceChildren();
+    for (const [id, label] of CREATE_GROUPS) {
+      bar.append(h('button', {
+        class: id === createGroup ? 'on' : '',
+        text: label,
+        onclick: () => { createGroup = id; createCat = 'All'; renderCreateGroups(); renderCreateCats(); renderCreateList(); },
+      }));
+    }
+  }
+  function renderCreateCats() {
+    const bar = $('create-cats');
+    if (!bar) return;
+    bar.replaceChildren();
+    const pool = createGroup === 'All' ? snap.nodeTypes : snap.nodeTypes.filter((t) => (t.group || 'Other') === createGroup);
+    const cats = ['All', ...new Set(pool.map((t) => t.category))];
+    if (!cats.includes(createCat)) createCat = 'All';
+    for (const c of cats) {
+      bar.append(h('button', {
+        class: c === createCat ? 'on' : '',
+        text: c,
+        onclick: () => { createCat = c; renderCreateCats(); renderCreateList(); },
+      }));
+    }
+  }
   function openCreate(mode, preset) {
     createMode = mode;
     createSel = preset || null;
+    createGroup = snap && snap.mode === '2d' ? '2D' : snap && snap.mode === '3d' ? '3D' : 'All';
+    createCat = 'All';
     $('create-search').value = '';
     $('create-err').textContent = '';
+    renderCreateGroups();
+    renderCreateCats();
     renderCreateList();
     $('dlg-create').showModal();
     $('create-search').focus();
@@ -466,14 +841,26 @@
     const list = $('create-list');
     const q = $('create-search').value.trim().toLowerCase();
     list.replaceChildren();
-    const types = snap.nodeTypes.filter((t) => !q || t.type.toLowerCase().includes(q));
+    const types = snap.nodeTypes.filter((t) => {
+      if (createGroup !== 'All' && (t.group || 'Other') !== createGroup) return false;
+      if (createCat !== 'All' && t.category !== createCat) return false;
+      return !q ||
+        t.type.toLowerCase().includes(q) ||
+        (t.category || '').toLowerCase().includes(q) ||
+        (t.group || '').toLowerCase().includes(q) ||
+        (t.description || '').toLowerCase().includes(q);
+    });
+    const cnt = $('create-count');
+    if (cnt) cnt.textContent = types.length + ' / ' + snap.nodeTypes.length + ' nodes';
     if (!types.some((t) => t.type === createSel)) createSel = types.length ? types[0].type : null;
+    const flat = !!(q || createCat !== 'All' || createGroup !== 'All');
     const depth = (t) => { let d = 0; for (let b = t.base; b; b = (snap.nodeTypes.find((x) => x.type === b) || {}).base) ++d; return d; };
     for (const t of types) {
+      const grpTag = (t.group === '2D' && t.category === 'UI') ? '2D · UI' : (t.category + ' · ' + (t.group || 'Other'));
       list.append(h('div', {
-        class: 'pi' + (t.type === createSel ? ' sel' : ''), style: 'padding-left:' + (8 + (q ? 0 : depth(t) * 14)) + 'px',
+        class: 'pi' + (t.type === createSel ? ' sel' : ''), style: 'padding-left:' + (8 + (flat ? 0 : depth(t) * 14)) + 'px',
         onclick: () => { createSel = t.type; renderCreateList(); }, ondblclick: () => { createSel = t.type; doCreate(); },
-      }, icon(t.type), h('span', { text: t.type }), h('span', { class: 'cat', text: t.category })));
+      }, icon(t.type), h('span', { text: t.type }), h('span', { class: 'cat', text: grpTag })));
     }
     const info = snap.nodeTypes.find((t) => t.type === createSel);
     $('create-desc').textContent = info ? info.description : '';
@@ -485,6 +872,38 @@
     if (!r.ok) { $('create-err').textContent = r.error; return; }
     $('dlg-create').close();
     refresh();
+  }
+  const MESH_COLORS = {
+    box: [0.35, 0.65, 0.92],
+    sphere: [0.92, 0.45, 0.38],
+    quadsphere: [0.68, 0.50, 0.94],
+    cylinder: [0.38, 0.80, 0.62],
+    cone: [0.94, 0.72, 0.32],
+    pyramid: [0.92, 0.58, 0.28],
+    capsule: [0.42, 0.82, 0.88],
+    plane: [0.48, 0.56, 0.66],
+    torus: [0.45, 0.86, 0.66],
+  };
+  function addPrimitiveMesh(mesh, label) {
+    if (!ed || !snap) return;
+    if (snap.mode === '2d' || snap.mode === 'script' || snap.mode === 'flow') cmd('mode.3d');
+    const rootId = snap.nodes.length ? snap.nodes[0].id : 0;
+    const count = snap.nodes.filter((n) => n.type === 'MeshInstance3D').length;
+    const off = (count % 5) * 0.45 - 0.45;
+    const r = ed.command('node.create', {
+      type: 'MeshInstance3D',
+      name: label || mesh,
+      parent: rootId,
+      mesh,
+      position: [Math.round(off * 100) / 100, mesh === 'plane' ? 0.05 : 1.0, 0],
+      color: MESH_COLORS[mesh] || [0.62, 0.76, 0.92],
+    });
+    if (r && r.ok) {
+      refresh();
+      toast('Added ' + (label || mesh));
+    } else if (r && r.error) {
+      toast(r.error);
+    }
   }
 
   // ---------------------------------------------------------------- filesystem dock
@@ -498,13 +917,20 @@
       const depth = rel.split('/').length;
       const name = rel.split('/').pop();
       const isScene = /\.fm$/.test(f.path);
+      const isFlow = /\.flow$/i.test(f.path);
+      const isGltf = /\.(glb|gltf)$/i.test(f.path);
       const isText = /\.(fms|txt|md|json|cfg|gd)$/i.test(f.path);
       const main = snap.project.settings['application/run/main_scene'] === f.path;
       fs.append(h('div', {
         class: 'n' + (f.path === snap.selectedFile ? ' sel' : ''), style: 'padding-left:' + (6 + depth * 14) + 'px', title: f.dir ? f.path : f.path + ' · ' + f.type + ' · ' + f.size + ' bytes',
         onclick: () => cmd('fs.select', { path: f.path }),
-        ondblclick: () => { if (isScene) openScene(f.path); else if (isText) openFileScript(f.path); },
-      }, h('span', { class: 'tico ' + (f.dir ? 'tlight' : isScene ? 't3d' : 'tnode'), text: f.dir ? '▸' : isScene ? '◈' : '≡' }),
+        ondblclick: () => {
+          if (isScene) openScene(f.path);
+          else if (isFlow) openFlowFile(f.path);
+          else if (isGltf) cmd('node.create', { type: 'MeshInstance3D', name: name.replace(/\.(glb|gltf)$/i, ''), gltfPath: f.path, position: [0, 0, 0] });
+          else if (isText) openFileScript(f.path);
+        },
+      }, h('span', { class: 'tico ' + (f.dir ? 'tlight' : isScene ? 't3d' : isFlow ? 'tcam' : isGltf ? 'tphys' : 'tnode'), text: f.dir ? '▸' : isScene ? '◈' : isFlow ? '☍' : isGltf ? '⬡' : '≡' }),
         h('span', { text: name }), main ? h('span', { class: 'badge', text: 'main' }) : null,
         f.dir ? null : h('span', { class: 'ty', text: f.type })));
     }
@@ -513,7 +939,7 @@
     $('fs-rename').disabled = !has;
   }
   async function openScene(path) {
-    if (snap.dirty && !window.confirm('The current scene has unsaved changes. Open "' + path + '" anyway?')) return;
+    if (snap.dirty && !(await confirmDialog('Unsaved Scene', 'The current scene has unsaved changes. Open "' + path + '" anyway?', 'Open'))) return;
     cmd('scene.open', { path });
   }
   async function openScenePicker() {
@@ -542,14 +968,18 @@
       const isScene = /\.fm$/i.test(file.name);
       let r;
       if (isScene) {
-        // Validate through C++ (magic + CRC) by writing then opening.
+        // Validate through engine (magic + CRC) by writing then opening.
         r = ed.command('fs.write', { path, base64: b64(bytes) });
-      } else if (/\.(fms|txt|md|json|cfg|gd)$/i.test(file.name)) {
+      } else if (/\.(fms|txt|md|json|cfg|gd|flow)$/i.test(file.name)) {
         r = ed.command('fs.write', { path, text: new TextDecoder().decode(bytes) });
       } else {
         r = ed.command('fs.write', { path, base64: b64(bytes) });
       }
       if (!r.ok) toast(file.name + ': ' + r.error);
+      else if (/\.(glb|gltf)$/i.test(file.name)) {
+        ed.command('node.create', { type: 'MeshInstance3D', name: file.name.replace(/\.(glb|gltf)$/i, ''), gltfPath: path, position: [0, 0, 0] });
+        toast('Imported glTF model as MeshInstance3D: ' + file.name);
+      }
     }
     refresh();
   });
@@ -559,8 +989,175 @@
   function setRPane(p) { layoutCmd('panel.activate', { name: p }); }
   function renderRight() {
     if (shown('inspector')) renderInspector();
+    if (shown('environment')) renderEnvironmentTab();
     if (shown('node')) renderNodeTab();
     if (shown('history')) renderHistory();
+  }
+
+  function formatGiMetrics(gi) {
+    const g = gi || {};
+    return [
+      ['Mode', String(g.mode || 'ibl').toUpperCase()],
+      ['Bounces', String(g.bounces ?? 2)],
+      ['Indirect', Number(g.totalIndirectEnergy ?? 0).toFixed(2) + 'x'],
+      ['Gain', '+' + Number(g.bounceGain ?? 0).toFixed(2)],
+    ];
+  }
+
+  function renderEnvironmentTab(forceRebuild) {
+    const box = $('rpane-environment');
+    if (!box) return;
+    const env = snap.env || snap.environment;
+    if (!env) {
+      box.replaceChildren(h('div', { class: 'insp dim' }, 'Environment system unavailable.'));
+      return;
+    }
+    const gi = (env && env.gi) || snap.giSummary || {};
+    // Keep metrics fresh even while dragging sliders
+    const metricsEl = $('env-metrics-box');
+    if (metricsEl && !forceRebuild && box.contains(document.activeElement)) {
+      metricsEl.replaceChildren(...formatGiMetrics(gi).map(([k, v]) => h('div', null, h('span', { class: 'dim', text: k + ': ' }), h('strong', { text: v }))));
+      return;
+    }
+    box.replaceChildren();
+    const p = h('div', { class: 'insp' });
+    box.append(p);
+
+    const editable = snap.playState === 'stopped';
+    const setEnv = (patch) => cmd('env.set', patch);
+    const applyPreset = (preset) => {
+      cmd('env.preset', { preset });
+      renderEnvironmentTab(true);
+    };
+
+    p.append(
+      h('div', { class: 'hdr' },
+        h('span', { class: 'tico tlight', text: '◑' }),
+        h('span', { class: 'grow', text: 'Environment · Sky & GI' }),
+        h('button', {
+          text: 'Sync Sun',
+          title: 'Sync sun angles & color to scene DirectionalLight3D',
+          disabled: !editable,
+          onclick: () => { cmd('env.sync_sun'); toast('Synced Environment Sun to DirectionalLight3D'); },
+        })
+      ),
+      h('div', { class: 'env-presets' },
+        [
+          ['studio', 'Studio Dark'],
+          ['clear_day', 'Clear Day'],
+          ['sunset', 'Sunset'],
+          ['night', 'Night'],
+          ['overcast', 'Overcast'],
+          ['custom', 'Custom'],
+        ].map(([id, lbl]) => h('button', {
+          class: env.skyPreset === id ? 'on' : '',
+          text: lbl,
+          onclick: () => applyPreset(id),
+        }))
+      )
+    );
+
+    const skyChk = h('input', { type: 'checkbox' });
+    skyChk.checked = !!env.skyEnabled;
+    skyChk.addEventListener('change', () => setEnv({ skyEnabled: skyChk.checked }));
+    const colPick = (val, key) => {
+      const c = h('input', { type: 'color', value: toHex(val) });
+      c.addEventListener('input', () => setEnv({ [key]: fromHex(c.value) }));
+      return c;
+    };
+    const rangeRow = (label, val, min, max, step, key) => {
+      const numLbl = h('span', { class: 'mono dim', style: 'min-width:36px;text-align:right;font-size:11px', text: Number(val).toFixed(step < 0.05 ? 3 : 2) });
+      const rng = h('input', { type: 'range', class: 'grow', min: String(min), max: String(max), step: String(step), value: String(val) });
+      rng.addEventListener('input', () => {
+        const v = Number(rng.value);
+        numLbl.textContent = v.toFixed(step < 0.05 ? 3 : 2);
+        setEnv({ [key]: v });
+      });
+      return prop(label, h('div', { class: 'row' }, rng, numLbl));
+    };
+
+    p.append(
+      h('div', { class: 'sect', text: 'Sky Dome & Atmosphere' }),
+      prop('Sky Enabled', skyChk),
+      prop('Zenith Color', colPick(env.zenithColor, 'zenithColor')),
+      prop('Horizon Color', colPick(env.horizonColor, 'horizonColor')),
+      prop('Ground Color', colPick(env.groundColor, 'groundColor')),
+      rangeRow('Rayleigh', env.rayleigh ?? 1.6, 0.1, 4.0, 0.05, 'rayleigh'),
+      rangeRow('Mie Scatter', env.mie ?? 0.008, 0.0, 0.05, 0.002, 'mie'),
+      rangeRow('Mie G (Halo)', env.mieG ?? 0.82, 0.1, 0.96, 0.02, 'mieG')
+    );
+
+    p.append(
+      h('div', { class: 'sect', text: 'Direct Sun Light' }),
+      prop('Sun Color', colPick(env.sunColor, 'sunColor')),
+      rangeRow('Elevation °', env.sunElevation ?? 28, -20, 90, 1, 'sunElevation'),
+      rangeRow('Azimuth °', env.sunAzimuth ?? 145, -180, 180, 2, 'sunAzimuth'),
+      rangeRow('Sun Energy', env.sunEnergy ?? 1.6, 0, 5, 0.05, 'sunEnergy')
+    );
+
+    const cldChk = h('input', { type: 'checkbox' });
+    cldChk.checked = !!env.cloudsEnabled;
+    cldChk.addEventListener('change', () => setEnv({ cloudsEnabled: cldChk.checked }));
+    p.append(
+      h('div', { class: 'sect', text: 'Clouds & Weather' }),
+      prop('FBM Clouds', cldChk),
+      rangeRow('Coverage', env.cloudCoverage ?? 0.42, 0.05, 0.95, 0.02, 'cloudCoverage'),
+      rangeRow('Density', env.cloudDensity ?? 0.65, 0, 1, 0.02, 'cloudDensity'),
+      rangeRow('Wind Speed', env.cloudSpeed ?? 1.0, 0, 4, 0.1, 'cloudSpeed')
+    );
+
+    const giSel = h('select', null,
+      h('option', { value: 'disabled', text: 'Disabled (Flat Ambient)' }),
+      h('option', { value: 'ibl', text: 'IBL + Hemisphere Fill' }),
+      h('option', { value: 'voxel_gi', text: 'Voxel GI Multi-Bounce' }),
+      h('option', { value: 'sdfgi', text: 'SDFGI (Godot Realtime GI)' }),
+      h('option', { value: 'path_tracing', text: 'Path Tracing (Bounces + SPP)' })
+    );
+    giSel.value = env.giMode || 'ibl';
+    giSel.addEventListener('change', () => { setEnv({ giMode: giSel.value }); renderEnvironmentTab(true); });
+
+    const denoiserChk = h('input', { type: 'checkbox' });
+    denoiserChk.checked = !!env.ptDenoiser;
+    denoiserChk.addEventListener('change', () => setEnv({ ptDenoiser: denoiserChk.checked }));
+
+    p.append(
+      h('div', { class: 'sect', text: 'Global Illumination & Path Tracing' }),
+      prop('GI Solver', giSel),
+      rangeRow('Light Bounces', env.giBounces ?? 2, 1, 8, 1, 'giBounces'),
+      rangeRow('GI Intensity', env.giIntensity ?? 1.0, 0, 3, 0.05, 'giIntensity'),
+      rangeRow('PT Samples/Px', env.ptSamplesPerPixel ?? 4, 1, 16, 1, 'ptSamplesPerPixel'),
+      prop('PT Denoiser', denoiserChk),
+      h('div', { class: 'row', style: 'margin:4px 0' },
+        h('button', {
+          class: 'primary grow',
+          text: '☀ Bake GI Probes / Bounces',
+          onclick: () => { cmd('env.bake_gi'); toast('Baked GI (' + (env.giBounces || 2) + ' bounces · ' + (env.giMode || 'ibl') + ')'); renderEnvironmentTab(true); },
+        })
+      ),
+      h('div', { class: 'env-metrics', id: 'env-metrics-box' },
+        formatGiMetrics(gi).map(([k, v]) => h('div', null, h('span', { class: 'dim', text: k + ': ' }), h('strong', { text: v })))
+      )
+    );
+
+    const tmSel = h('select', null,
+      h('option', { value: 'aces', text: 'ACES Filmic' }),
+      h('option', { value: 'agx', text: 'AgX' }),
+      h('option', { value: 'neutral', text: 'Khronos PBR Neutral' }),
+      h('option', { value: 'reinhard', text: 'Reinhard' }),
+      h('option', { value: 'linear', text: 'Linear (Raw)' })
+    );
+    tmSel.value = env.tonemap || 'aces';
+    tmSel.addEventListener('change', () => setEnv({ tonemap: tmSel.value }));
+
+    p.append(
+      h('div', { class: 'sect', text: 'Tonemap, Fog & Post-Process' }),
+      prop('Tonemapper', tmSel),
+      rangeRow('Exposure', env.exposure ?? 1.08, 0.2, 3.0, 0.05, 'exposure'),
+      rangeRow('Bloom', env.bloomIntensity ?? 0.25, 0, 2.5, 0.05, 'bloomIntensity'),
+      rangeRow('Fog Density', env.fogDensity ?? 0, 0, 0.08, 0.002, 'fogDensity'),
+      prop('Fog Color', colPick(env.fogColor, 'fogColor')),
+      rangeRow('Vignette', env.vignette ?? 0, 0, 1, 0.02, 'vignette')
+    );
   }
 
   const fmt = (v) => (Math.round(v * 1000) / 1000).toString();
@@ -615,34 +1212,77 @@
     const nameIn = h('input', { type: 'text', value: insp.name });
     nameIn.addEventListener('change', () => { if (nameIn.value && nameIn.value !== insp.name) cmd('node.rename', { id, name: nameIn.value }); });
     nameIn.addEventListener('keydown', (e) => { if (e.key === 'Enter') nameIn.blur(); });
-    p.append(h('div', { class: 'hdr' }, icon(insp.type), h('span', { class: 'grow', text: insp.type }), h('span', { class: 'dim', style: 'font-size:11px', text: insp.inherits.slice(1).join(' < ') })));
+    p.append(h('div', { class: 'hdr' }, icon(insp.type), h('span', { class: 'grow', text: insp.type }),
+      h('span', { class: 'dim', style: 'font-size:11px', text: insp.inherits.slice(1).join(' < ') }),
+      editable ? h('button', { class: 'delbtn', title: 'Delete node (Del)', text: '🗑 Delete', onclick: () => cmd('node.delete', { id }) }) : null));
     p.append(prop('Name', nameIn));
-    if (has('Node3D') || has('Node2D')) {
+    if (has('Node3D') || has('Node2D') || has('Control') || has('CanvasLayer')) {
       const vis = h('input', { type: 'checkbox' });
       vis.checked = insp.visible;
       vis.addEventListener('change', () => set('visible', vis.checked));
-      p.append(h('div', { class: 'sect', text: has('Node3D') ? 'Node3D · Transform' : 'Node2D · Transform' }));
+      p.append(h('div', { class: 'sect', text: has('Node3D') ? 'Node3D · Transform' : (has('Control') || has('CanvasLayer')) ? insp.type + ' · 2D Transform' : 'Node2D · Transform' }));
       p.append(prop('Position', vecInput(insp.position, (v) => cmd('node.set_transform', { id, position: v }))));
       p.append(prop('Rotation °', vecInput(insp.rotation, (v) => cmd('node.set_transform', { id, rotation: v }))));
       p.append(prop('Scale', vecInput(insp.scale, (v) => cmd('node.set_transform', { id, scale: v }))));
       p.append(prop('Visible', vis));
     }
-    const meshTypes = ['MeshInstance3D', 'StaticBody3D', 'RigidBody3D', 'Sprite2D'];
+    const MESH_3D = ['box', 'sphere', 'quadsphere', 'cylinder', 'cone', 'pyramid', 'capsule', 'plane', 'torus'];
+    const SHAPE_2D = [['quad', 'Rectangle'], ['triangle', 'Triangle'], ['circle', 'Circle'], ['polygon', 'Hexagon'], ['star', 'Star'], ['diamond', 'Diamond']];
+    const COLLIDER_3D = ['box', 'sphere', 'capsule', 'cylinder', 'cone'];
+    const COLLIDER_2D = ['rect', 'circle', 'capsule'];
+    const meshTypes = ['MeshInstance3D', 'StaticMesh3D', 'MultiMeshInstance3D', 'InstancedFoliage3D', 'Sprite3D', 'AnimatedSprite3D', 'Billboard3D', 'Portal3D', 'SubViewport3D', 'PlanarReflection3D', 'Label3D', 'CSGBox3D', 'CSGSphere3D', 'CSGCylinder3D', 'CSGTorus3D', 'CSGPolygon3D', 'CSGMesh3D', 'StaticBody3D', 'RigidBody3D', 'CharacterBody3D', 'AnimatableBody3D', 'SoftBody3D', 'Cloth3D', 'VehicleBody3D', 'VehicleWheel3D', 'Destructible3D', 'Terrain3D', 'Water3D', 'Decal', 'Sprite2D', 'AnimatedSprite2D'];
     if (meshTypes.some(has)) {
-      p.append(h('div', { class: 'sect', text: has('Sprite2D') ? 'Sprite2D' : 'Mesh' }));
-      if (!has('Sprite2D')) {
-        const sel = h('select', null, h('option', { value: '', text: '<empty>' }), snap.meshes.filter((m) => m !== 'quad').map((m) => h('option', { value: m, text: m })));
+      p.append(h('div', { class: 'sect', text: has('Sprite2D') ? 'Sprite2D · Shape' : 'Mesh' }));
+      if (has('Sprite2D')) {
+        const sel = h('select', null, SHAPE_2D.map(([v, label]) => h('option', { value: v, text: label })));
+        sel.value = insp.mesh || 'quad';
+        sel.addEventListener('change', () => set('mesh', sel.value));
+        p.append(prop('Shape', sel));
+      } else {
+        const sel = h('select', null, h('option', { value: '', text: '<empty>' }), MESH_3D.map((m) => h('option', { value: m, text: m })));
         sel.value = insp.mesh;
         sel.addEventListener('change', () => set('mesh', sel.value));
         p.append(prop('Mesh', sel));
+        if (Array.isArray(snap.materials) && snap.materials.length) {
+          const msel = h('select', null,
+            h('option', { value: '', text: '<Default Albedo>' }),
+            snap.materials.map((m) => h('option', { value: m.id, text: m.name }))
+          );
+          msel.value = insp.materialId || '';
+          msel.addEventListener('change', () => set('materialId', msel.value));
+          p.append(prop('Material', msel));
+        }
       }
       const col = h('input', { type: 'color', value: toHex(insp.color) });
       col.addEventListener('change', () => set('color', fromHex(col.value)));
       p.append(prop(has('Sprite2D') ? 'Modulate' : 'Albedo', col));
+      if (!has('Sprite2D')) {
+        p.append(h('div', { class: 'row', style: 'margin-top:2px' },
+          h('button', {
+            onclick: () => {
+              if (insp.materialId) cmd('mat.select', { id: insp.materialId });
+              cmd('mode.materials');
+            },
+          }, 'Open in Material Maker')));
+      }
     }
-    if (has('StaticBody3D') || has('RigidBody3D')) {
+    if (has('CollisionShape3D') || has('Area3D')) {
+      p.append(h('div', { class: 'sect', text: has('CollisionShape3D') ? 'CollisionShape3D' : 'Area3D' }));
+      const sel = h('select', null, COLLIDER_3D.map((s) => h('option', { value: s, text: s })));
+      sel.value = insp.shape || 'box';
+      sel.addEventListener('change', () => set('shape', sel.value));
+      p.append(prop('Shape', sel));
+    }
+    if (has('CollisionShape2D') || has('Area2D')) {
+      p.append(h('div', { class: 'sect', text: has('CollisionShape2D') ? 'CollisionShape2D' : 'Area2D' }));
+      const sel = h('select', null, COLLIDER_2D.map((s) => h('option', { value: s, text: s })));
+      sel.value = insp.shape || 'rect';
+      sel.addEventListener('change', () => set('shape', sel.value));
+      p.append(prop('Shape', sel));
+    }
+    if (has('StaticBody3D') || has('RigidBody3D') || has('CharacterBody3D') || has('AnimatableBody3D') || has('VehicleBody3D') || has('SoftBody3D') || has('Cloth3D') || has('Destructible3D') || has('StaticBody2D') || has('RigidBody2D') || has('CharacterBody2D') || has('AnimatableBody2D')) {
       p.append(h('div', { class: 'sect', text: 'Physics' }));
-      if (has('RigidBody3D')) p.append(prop('Mass (kg)', numInput(insp.mass, 0.1, (v) => set('mass', v))));
+      if (has('RigidBody3D') || has('RigidBody2D') || has('VehicleBody3D') || has('Destructible3D')) p.append(prop('Mass (kg)', numInput(insp.mass, 0.1, (v) => set('mass', v))));
       p.append(prop('Friction', numInput(insp.friction, 0.05, (v) => set('friction', v))));
       p.append(prop('Bounce', numInput(insp.restitution, 0.05, (v) => set('restitution', v))));
     }
@@ -650,11 +1290,56 @@
       p.append(h('div', { class: 'sect', text: 'Camera3D' }));
       p.append(prop('FOV °', numInput(insp.fov, 1, (v) => set('fov', v))));
     }
-    if (has('DirectionalLight3D')) {
+    if (has('Camera2D')) {
+      p.append(h('div', { class: 'sect', text: 'Camera2D' }));
+      p.append(prop('Zoom', numInput(insp.zoom ?? 1.0, 0.1, (v) => set('zoom', Math.max(0.1, v)))));
+    }
+    if (has('DirectionalLight3D') || has('PointLight3D') || has('SpotLight3D') || has('PointLight2D') || has('DirectionalLight2D')) {
       p.append(h('div', { class: 'sect', text: 'Light' }));
       const col = h('input', { type: 'color', value: toHex(insp.color) });
       col.addEventListener('change', () => set('color', fromHex(col.value)));
       p.append(prop('Color', col), prop('Energy', numInput(insp.energy, 0.1, (v) => set('energy', v))));
+    }
+    if (has('WorldEnvironment') || insp.type === 'ProceduralSkyNode' || insp.type === 'WeatherEnvironment') {
+      p.append(h('div', { class: 'sect', text: 'Environment · Sky & Post' }));
+      const skySel = h('select', null,
+        h('option', { value: 'studio', text: 'Studio Dark (IBL)' }),
+        h('option', { value: 'clear_day', text: 'Clear Atmospheric Day' }),
+        h('option', { value: 'sunset', text: 'Golden Sunset' }),
+        h('option', { value: 'night', text: 'Midnight Sky' }));
+      skySel.value = insp.skyPreset || 'studio';
+      skySel.addEventListener('change', () => set('skyPreset', skySel.value));
+      p.append(
+        prop('Sky Preset', skySel),
+        prop('Sun Elevation °', numInput(insp.sunElevation ?? 28, 2, (v) => set('sunElevation', Math.max(-20, Math.min(90, v))))),
+        prop('Bloom', numInput(insp.bloomIntensity ?? 0.25, 0.05, (v) => set('bloomIntensity', Math.max(0, Math.min(3, v))))),
+        prop('Exposure', numInput(insp.exposure ?? 1.08, 0.05, (v) => set('exposure', Math.max(0.2, Math.min(3, v))))),
+        prop('Fog Density', numInput(insp.fogDensity ?? 0, 0.002, (v) => set('fogDensity', Math.max(0, Math.min(0.08, v)))))
+      );
+    }
+    if (has('Timer')) {
+      const os = h('input', { type: 'checkbox' }); os.checked = !!insp.oneShot;
+      os.addEventListener('change', () => set('oneShot', os.checked));
+      const au = h('input', { type: 'checkbox' }); au.checked = insp.autostart !== false;
+      au.addEventListener('change', () => set('autostart', au.checked));
+      p.append(h('div', { class: 'sect', text: 'Timer' }));
+      p.append(prop('Wait Time (s)', numInput(insp.waitTime ?? 1.0, 0.1, (v) => set('waitTime', Math.max(0.01, v)))));
+      p.append(prop('One Shot', os), prop('Autostart', au));
+    }
+    if (has('CombatNode')) {
+      p.append(h('div', { class: 'sect', text: 'CombatNode' }));
+      p.append(prop('Health', numInput(insp.health ?? 100, 1, (v) => set('health', v))));
+      p.append(prop('Max Health', numInput(insp.maxHealth ?? 100, 1, (v) => set('maxHealth', Math.max(1, v)))));
+    }
+    if (has('Label') || has('RichTextLabel') || has('FloatingTextUI') || has('Label3D') || has('Button') || has('CheckBox') || has('RadioButton') || has('ToggleSwitch') || has('LineEdit') || has('TextEdit') || has('CodeEdit')) {
+      const txtIn = h('input', { type: 'text', value: insp.text || '' });
+      txtIn.addEventListener('change', () => set('text', txtIn.value));
+      p.append(h('div', { class: 'sect', text: insp.type }));
+      p.append(prop('Text', txtIn));
+    }
+    if (has('HSlider') || has('VSlider') || has('HScrollBar') || has('VScrollBar') || has('SpinBox') || has('ProgressBar') || has('HealthBarUI')) {
+      p.append(h('div', { class: 'sect', text: insp.type }));
+      p.append(prop('Value', numInput(insp.value ?? 0.5, 0.05, (v) => set('value', v))));
     }
     p.append(h('div', { class: 'sect', text: 'Script' }));
     if (insp.script) {
@@ -684,6 +1369,8 @@
   }
   function attachScript(id, insp) { cmd('node.set_property', { id, key: 'script', value: scriptTemplate(insp) }); openNodeScript(id); }
 
+  let sigFilter = '';
+  const sigCollapsed = new Set();
   function renderNodeTab() {
     const box = $('rpane-node');
     box.replaceChildren();
@@ -692,15 +1379,37 @@
     const editable = snap.playState === 'stopped';
     const p = h('div', { class: 'insp' });
     box.append(p);
-    p.append(h('div', { class: 'sect', text: 'Signals' }));
-    for (const s of insp.signals) {
-      const conns = insp.connections.filter((c) => c.signal === s);
-      p.append(h('div', { class: 'sig' }, h('div', { class: 'row' }, h('span', { class: 'grow mono', text: s + '()' }),
-        h('button', { class: 'icon', disabled: !editable, title: 'Connect…', onclick: () => openConnect(insp, s) }, '⇢'))));
-      for (const c of conns) {
-        p.append(h('div', { class: 'conn' }, h('span', { class: 'grow mono', text: '→ ' + c.targetName + ' :: ' + c.method + '()' }),
-          h('button', { class: 'icon', disabled: !editable, title: 'Disconnect', onclick: () => cmd('node.disconnect', { id: insp.id, signal: c.signal, target: c.target, method: c.method }) }, '✕')));
+    p.append(h('div', { class: 'sect', text: 'Signals (' + insp.signals.length + ')' }));
+    const sSearch = h('input', { type: 'text', placeholder: 'Filter signals…', value: sigFilter, style: 'width:100%;margin-bottom:6px' });
+    sSearch.addEventListener('input', () => { sigFilter = sSearch.value; renderNodeTab(); const el = box.querySelector('input'); if (el) { el.focus(); el.setSelectionRange(sigFilter.length, sigFilter.length); } });
+    p.append(sSearch);
+    const q = sigFilter.trim().toLowerCase();
+    const groups = (insp.signalGroups && insp.signalGroups.length)
+      ? insp.signalGroups
+      : [{ source: insp.type, category: 'Signals', group: 'Other', signals: insp.signals }];
+    for (const grp of groups.slice().reverse()) {
+      const list = grp.signals.filter((s) => !q || s.toLowerCase().includes(q) || grp.source.toLowerCase().includes(q) || (grp.category || '').toLowerCase().includes(q));
+      if (!list.length) continue;
+      const gKey = grp.source;
+      const isClosed = !q && sigCollapsed.has(gKey);
+      const body = h('div', { class: 'sig-grp-b' });
+      if (!isClosed) {
+        for (const s of list) {
+          const conns = insp.connections.filter((c) => c.signal === s);
+          body.append(h('div', { class: 'sig' }, h('div', { class: 'row' }, h('span', { class: 'grow mono', text: s + '()' }),
+            h('button', { class: 'icon', title: 'Emit test signal', onclick: () => { cmd('node.emit_signal', { id: insp.id, signal: s }); toast('Emitted ' + s + '()'); } }, '⚡'),
+            h('button', { class: 'icon', disabled: !editable, title: 'Connect…', onclick: () => openConnect(insp, s) }, '⇢'))));
+          for (const c of conns) {
+            body.append(h('div', { class: 'conn' }, h('span', { class: 'grow mono', text: '→ ' + c.targetName + ' :: ' + c.method + '()' }),
+              h('button', { class: 'icon', disabled: !editable, title: 'Disconnect', onclick: () => cmd('node.disconnect', { id: insp.id, signal: c.signal, target: c.target, method: c.method }) }, '✕')));
+          }
+        }
       }
+      const hdr = h('div', {
+        class: 'sig-grp-h',
+        onclick: () => { sigCollapsed.has(gKey) ? sigCollapsed.delete(gKey) : sigCollapsed.add(gKey); renderNodeTab(); },
+      }, h('span', { text: isClosed ? '▸' : '▾' }), icon(grp.source), h('span', { text: grp.source }), h('span', { class: 'cat', text: grp.category + ' · ' + list.length }));
+      p.append(h('div', { class: 'sig-grp' }, hdr, isClosed ? null : body));
     }
     p.append(h('div', { class: 'sect', text: 'Groups' }));
     const gIn = h('input', { type: 'text', placeholder: 'group name', class: 'grow' });
@@ -751,22 +1460,24 @@
   }
 
   // ---------------------------------------------------------------- script workspace
-  function openNodeScript(id) {
-    if (!confirmDropScript()) return;
+  async function openNodeScript(id) {
+    if (!(await confirmDropScript())) return;
     ui.script = { kind: 'node', id };
     ui.scriptDirty = false;
     loadScriptText();
     if (snap.selection !== id) ed.command('node.select', { id });
     cmd('mode.script');
   }
-  function openFileScript(path) {
-    if (!confirmDropScript()) return;
+  async function openFileScript(path) {
+    if (!(await confirmDropScript())) return;
     ui.script = { kind: 'file', path };
     ui.scriptDirty = false;
     loadScriptText();
     cmd('mode.script');
   }
-  function confirmDropScript() { return !ui.scriptDirty || window.confirm('Discard unapplied script changes?'); }
+  async function confirmDropScript() {
+    return !ui.scriptDirty || await confirmDialog('Unsaved Script', 'Discard unapplied script changes?', 'Discard', true);
+  }
   function scriptSource() {
     if (!ui.script) return null;
     if (ui.script.kind === 'node') {
@@ -780,7 +1491,7 @@
   }
   function loadScriptText() {
     const src = scriptSource();
-    $('code').value = src || '';
+    setCodeValue(src || '');
     updateGutter([]);
     checkScript();
   }
@@ -803,45 +1514,199 @@
       ui.script = { kind: 'node', id: snap.inspector.id };
       loadScriptText();
     }
-    let label = 'No script selected — attach one from the Inspector, or create a file in the FileSystem dock.';
+    let label = 'New FM Script (tap "+ New" or start typing)';
     if (ui.script && ui.script.kind === 'node') {
       const n = snap.nodes.find((x) => x.id === ui.script.id);
       label = n ? n.name + ' (' + n.type + ')' + (ui.scriptDirty ? ' (*)' : '') : 'node was deleted';
       if (!n) ui.script = null;
     } else if (ui.script) label = ui.script.path + (ui.scriptDirty ? ' (*)' : '');
     $('script-target').textContent = label;
-    $('code').disabled = !ui.script;
-    $('script-apply').disabled = !ui.script || snap.playState !== 'stopped';
+    // Never lock the editor read-only so users (especially on mobile) can always tap and type immediately.
+    $('code').disabled = false;
+    if (cmEditor) cmEditor.setReadOnly(false);
+    $('script-apply').disabled = snap.playState !== 'stopped';
+  }
+  function ensureActiveScript() {
+    if (ui.script) return true;
+    const selId = snap && snap.selection;
+    if (selId) {
+      ui.script = { kind: 'node', id: selId };
+    } else {
+      const path = 'res://scripts/main.fms';
+      cmd('fs.write', { path, text: getCodeValue() || '' });
+      ui.script = { kind: 'file', path };
+    }
+    ui.scriptDirty = true;
+    renderScriptWS();
+    return true;
+  }
+  async function createNewScript() {
+    if (!(await confirmDropScript())) return;
+    const selId = snap && snap.selection;
+    if (selId) {
+      ui.script = { kind: 'node', id: selId };
+      ui.scriptDirty = true;
+      const starter = 'when ready\n  say "Ready!"\nend\n';
+      setCodeValue(starter);
+      renderScriptWS();
+      checkScript();
+      if (cmEditor) cmEditor.focus(); else $('code').focus();
+      return;
+    }
+    const path = 'res://scripts/script_' + (Date.now() % 10000) + '.fms';
+    const starter = 'when ready\n  say "Ready!"\nend\n';
+    const r = cmd('fs.write', { path, text: starter });
+    if (r && r.ok) await openFileScript(path);
+    if (cmEditor) cmEditor.focus(); else $('code').focus();
+  }
+  function jumpToScriptLine(lineNo) {
+    if (cmEditor && cmEditor.goToLine) { cmEditor.goToLine(lineNo); return; }
+    const ta = $('code');
+    const lines = ta.value.split('\n');
+    const idx = Math.max(0, Math.min(lines.length - 1, (lineNo || 1) - 1));
+    let pos = 0;
+    for (let i = 0; i < idx; i++) pos += lines[i].length + 1;
+    ta.focus();
+    ta.setSelectionRange(pos, pos + lines[idx].length);
   }
   function updateGutter(errors) {
+    if (cmEditor) { cmEditor.setErrors(errors); return; }
     const lines = $('code').value.split('\n').length;
-    const bad = new Set(errors.map((e) => e.line));
+    const bad = new Set(errors.filter((e) => e.severity !== 'warning').map((e) => e.line));
+    const warn = new Set(errors.filter((e) => e.severity === 'warning').map((e) => e.line));
     const g = $('gutter');
     g.replaceChildren();
-    for (let i = 1; i <= lines; ++i) g.append(h('div', { class: bad.has(i) ? 'bad' : null, text: String(i) }));
+    for (let i = 1; i <= lines; ++i) {
+      g.append(h('div', { class: bad.has(i) ? 'bad' : warn.has(i) ? 'warn' : null, text: String(i) }));
+    }
     g.scrollTop = $('code').scrollTop;
   }
   let checkTimer = 0;
-  const checkScript = guard(function () {
-    const src = $('code').value;
+  let dbgSession = null;
+  let dbgIndex = -1;
+  function stopDebugger() {
+    dbgSession = null;
+    dbgIndex = -1;
+    if (cmEditor && cmEditor.setDebugLine) cmEditor.setDebugLine(0);
+    if ($('script-step')) $('script-step').hidden = true;
+    if ($('script-stopdbg')) $('script-stopdbg').hidden = true;
+  }
+  function renderDebugState() {
     const box = $('scripterrs');
-    if (!ui.script || ui.script.kind !== 'node' || !src.trim()) { box.replaceChildren(); updateGutter([]); return; }
-    pumpLog();  // flush real Output lines first
+    if (!dbgSession) return;
+    box.replaceChildren();
+    if (dbgSession.runtimeError) {
+      const re = dbgSession.runtimeError;
+      box.append(h('div', { class: 'err', text: `RUNTIME ERROR line ${re.line}: ${re.message}`, onclick: () => jumpToScriptLine(re.line) }));
+    }
+    const step = dbgSession.trace[dbgIndex];
+    if (step) {
+      if (cmEditor && cmEditor.setDebugLine) cmEditor.setDebugLine(step.line);
+      const varsTxt = Object.entries(step.locals || {}).concat(Object.entries(step.globals || {}))
+        .map(([k, v]) => `${k}=${JSON.stringify(v)}`).join(', ');
+      box.append(h('div', {
+        class: 'dbg',
+        text: `Step ${dbgIndex + 1}/${dbgSession.trace.length} · line ${step.line} · fn: ${step.fn}` +
+          (step.hitBP ? ' [BREAKPOINT]' : '') +
+          `\nStack: ${(step.stack || []).join(' → ')}` +
+          `\nVars: ${varsTxt || '(none)'}` +
+          (dbgSession.output.length ? `\nOutput: ${dbgSession.output.join(' | ')}` : ''),
+      }));
+    } else if (dbgSession.output.length) {
+      box.append(h('div', { class: 'dbg', text: 'Output: ' + dbgSession.output.join(' | ') }));
+    } else {
+      box.append(h('div', { class: 'ok', text: 'Debug finished (0 steps).' }));
+    }
+  }
+  function runScriptDebug() {
+    const src = getCodeValue();
+    if (!src.trim()) { toast('Write some FM Script first'); return; }
+    const bps = (cmEditor && cmEditor.getBreakpoints) ? cmEditor.getBreakpoints() : [];
+    const r = ed.command('script.debug', { source: src, breakpoints: bps });
+    const box = $('scripterrs');
+    if (!r || !r.ok) {
+      stopDebugger();
+      const diags = [...(r && r.errors ? r.errors : []), ...(r && r.warnings ? r.warnings : [])];
+      updateGutter(diags);
+      box.replaceChildren();
+      if (r && r.errors) for (const e of r.errors) box.append(h('div', { class: 'err', text: `line ${e.line}:${e.col || 1} ERROR: ${e.message}`, onclick: () => jumpToScriptLine(e.line) }));
+      if (r && r.runtimeError) box.append(h('div', { class: 'err', text: `line ${r.runtimeError.line} RUNTIME: ${r.runtimeError.message}`, onclick: () => jumpToScriptLine(r.runtimeError.line) }));
+      return;
+    }
+    dbgSession = r;
+    const bpIdx = r.trace.findIndex((s) => s.hitBP);
+    dbgIndex = r.trace.length ? (bpIdx >= 0 ? bpIdx : 0) : -1;
+    if ($('script-step')) $('script-step').hidden = r.trace.length <= 1;
+    if ($('script-stopdbg')) $('script-stopdbg').hidden = false;
+    updateGutter([...(r.errors || []), ...(r.warnings || [])]);
+    renderDebugState();
+  }
+  function stepDebugger() {
+    if (!dbgSession || !dbgSession.trace.length) return;
+    if (dbgIndex < dbgSession.trace.length - 1) dbgIndex++;
+    else dbgIndex = 0;
+    renderDebugState();
+  }
+  const checkScript = guard(function () {
+    const src = getCodeValue();
+    const box = $('scripterrs');
+    if (!src.trim()) { box.replaceChildren(); updateGutter([]); return; }
+    pumpLog();
     const r = ed.command('script.compile', { source: src });
-    ed.drainLog();  // live-check diagnostics are shown inline, not in Output
+    ed.drainLog();
     box.replaceChildren();
     if (!r.ok) { box.append(h('div', { class: 'err', text: r.error })); return; }
-    if (!r.errors.length) box.append(h('div', { class: 'ok', text: 'No errors · functions: ' + (r.functions.join(', ') || '(none)') }));
-    for (const e of r.errors) box.append(h('div', { class: 'err', text: 'line ' + e.line + ': ' + e.message }));
-    updateGutter(r.errors);
+    const errs = r.errors || [];
+    const warns = r.warnings || [];
+    if (!errs.length && !warns.length) {
+      box.append(h('div', { class: 'ok', text: 'OK · 0 errors, 0 warnings · functions: ' + ((r.functions || []).join(', ') || '(none)') }));
+    }
+    for (const e of errs) {
+      box.append(h('div', { class: 'err', text: `line ${e.line}:${e.col || 1} ERROR: ${e.message}`, onclick: () => jumpToScriptLine(e.line) }));
+    }
+    for (const w of warns) {
+      box.append(h('div', { class: 'warn', text: `line ${w.line}:${w.col || 1} WARN: ${w.message}`, onclick: () => jumpToScriptLine(w.line) }));
+    }
+    updateGutter([...errs, ...warns]);
   });
   function applyScript() {
-    if (!ui.script) return;
-    const src = $('code').value;
+    ensureActiveScript();
+    const src = getCodeValue();
     const r = ui.script.kind === 'node'
       ? cmd('node.set_property', { id: ui.script.id, key: 'script', value: src })
       : cmd('script.save_file', { path: ui.script.path, source: src });
-    if (r && r.ok) { ui.scriptDirty = false; renderScriptWS(); }
+    if (r && r.ok) { ui.scriptDirty = false; renderScriptWS(); checkScript(); }
+  }
+  function openFlowFile(path) {
+    const r = ed.command('fs.read', { path });
+    if (r.ok && flowEditor) {
+      try { flowEditor.load(JSON.parse(r.text), path); } catch (e) { toast('Invalid .flow JSON: ' + e.message); }
+    }
+    cmd('mode.flow');
+  }
+  function renderAnimationPanel() {
+    if (!snap || !shown('animation')) return;
+    const clips = snap.animClips || [];
+    const ap = snap.animPreview || { clipIndex: 0, time: 0, playing: false };
+    const sel = $('anim-clip');
+    sel.replaceChildren(...clips.map((c, i) => h('option', { value: String(i), text: c.name + ' (' + c.length + 's)' })));
+    sel.value = String(ap.clipIndex || 0);
+    const clip = clips[ap.clipIndex || 0];
+    $('anim-scrub').max = String(clip ? clip.length : 4);
+    $('anim-scrub').value = String(ap.time || 0);
+    $('anim-time').textContent = (ap.time || 0).toFixed(2) + 's';
+    $('anim-play').textContent = ap.playing ? '❚❚ Pause' : '▶ Play';
+    const pane = $('pane-animation');
+    pane.replaceChildren();
+    if (!clip || !clip.tracks.length) {
+      pane.append(h('div', { class: 'dim', text: 'Select a node, scrub time, and click "◆ Key Transform" to record animation keyframes.' }));
+      return;
+    }
+    for (const tr of clip.tracks) {
+      pane.append(h('div', { class: 'row', style: 'padding:2px 0;border-bottom:1px solid #ffffff0d' },
+        h('span', { class: 'mono', style: 'min-width:180px', text: tr.nodeName + '.' + tr.prop }),
+        h('span', { class: 'dim', text: tr.keys.map((k) => '◆ ' + k.t.toFixed(2) + 's').join('  ') })));
+    }
   }
 
   // ---------------------------------------------------------------- bottom panel
@@ -922,10 +1787,14 @@
       const z = zoneEl(zone);
       const panels = snap.layout.filter((p) => p.dock === zone && p.visible).sort((a, b) => a.order - b.order);
       const geo = (snap.docks && snap.docks[zone]) || { size: 0, collapsed: false };
+      const isNarrow = window.innerWidth <= 820 || window.innerHeight > window.innerWidth;
       const tabs = panels.map((p) => h('div', {
-        class: 'tab' + (p.active ? ' on' : ''), draggable: 'true', dataset: { name: p.name },
-        title: 'Drag to another dock, or onto the viewport to float it',
-        onclick: () => { if (!p.active) layoutCmd('panel.activate', { name: p.name }); },
+        class: 'tab' + (p.active && !geo.collapsed ? ' on' : ''), draggable: 'true', dataset: { name: p.name },
+        title: geo.collapsed ? 'Tap to expand ' + p.display : 'Drag to another dock, or onto the viewport to float it',
+        onclick: () => {
+          if (geo.collapsed || !p.active) layoutCmd('panel.activate', { name: p.name });
+          else if (isNarrow && zone !== 'float') layoutCmd('panel.dock', { dock: zone, collapsed: true });
+        },
         ondragstart: (e) => startPanelDrag(e, p.name), ondragend: endPanelDrag,
       }, p.display, h('span', {
         class: 'x', text: '✕', title: 'Close (reopen from Editor ▸ Panels)',
@@ -949,8 +1818,13 @@
       z.hidden = panels.length === 0;
       z.classList.toggle('collapsed', !!geo.collapsed);
       const size = Math.max(MIN_SIZE, geo.size || DEFAULT_SIZE[zone]);
-      if (zone === 'bottom') z.style.height = geo.collapsed ? '' : size + 'px';
-      else z.style.width = geo.collapsed ? '' : size + 'px';
+      if (zone === 'bottom') {
+        z.style.width = '';
+        z.style.height = geo.collapsed ? '' : size + 'px';
+      } else {
+        z.style.height = '';
+        z.style.width = geo.collapsed ? '' : size + 'px';
+      }
       const sp = document.querySelector('.splitter[data-zone="' + zone + '"]');
       if (sp) sp.hidden = z.hidden || !!geo.collapsed;
     }
@@ -1119,11 +1993,47 @@
     if (n) cmd('project.rename', { name: n });
   }
   const exportProject = guard(function () { download(ed.projectExport(), safeFile(snap.project.name) + '.fm'); });
+  const exportProjectZip = guard(async function (recOverride) {
+    const vendor = window.FMVendor || await waitForVendor(3500);
+    if (!vendor || !vendor.createZipArchive) { toast('HTML5 ZIP packager is still loading.'); return; }
+    let meta = recOverride;
+    let fmBytes;
+    let nodeCount = snap ? snap.nodes.length : 0;
+    if (meta) {
+      fmBytes = meta.bytes;
+    } else {
+      fmBytes = ed.projectExport();
+      const s = ed.snapshot();
+      meta = {
+        name: s.project.name || (project && project.name) || 'FM Game',
+        templateId: (project && project.templateId) || (s.project.settings && s.project.settings['application/config/template']) || 'empty_3d',
+        renderer: (s.project.settings && s.project.settings['rendering/backend']) || 'three',
+        physics: (s.project.settings && s.project.settings['physics/3d/backend']) || 'jolt',
+      };
+      nodeCount = s.nodes.length;
+    }
+    const filesMap = FMPMHelpers.buildExportPackageFiles({
+      projectName: meta.name,
+      templateId: meta.templateId,
+      renderer: meta.renderer,
+      physics: meta.physics,
+      nodeCount,
+      fmBytes,
+      runtimeUrl: location.origin + '/',
+    });
+    const zipBytes = await vendor.createZipArchive(filesMap);
+    download(zipBytes, safeFile(meta.name) + '_html5.zip');
+  });
   async function quitToPM() {
     if (snap && snap.playState !== 'stopped') { ed.command('game.stop'); refresh(); }
-    if (snap && snap.dirty && !window.confirm('Save changes to the project before closing?\nOK = save, Cancel = discard')) { await showPM(); return; }
-    if (snap && snap.dirty) { const ok = await saveProject(); if (!ok) return; }
-    else if (project) await saveProject();
+    if (snap && snap.dirty) {
+      const save = await confirmDialog('Save Changes?', 'Save changes to the project before closing?\nCancel discards unsaved scene edits.', 'Save & Exit');
+      if (!save) { await showPM(); return; }
+      const ok = await saveProject();
+      if (!ok) return;
+    } else if (project) {
+      await saveProject();
+    }
     await showPM();
   }
   function showHelp() {
@@ -1153,22 +2063,38 @@
       lastT = now;
       ed.tick(dt);
       fpsAcc += dt; fpsN++;
-      if (snap && snap.mode !== 'script') {
+      if (snap && snap.mode !== 'script' && snap.mode !== 'flow' && snap.mode !== 'materials' && snap.mode !== '2d' && renderer && !rendererSwitching) {
         const { w, h: hh } = renderer.fit();
         const f = ed.render(w, hh);
-        renderer.draw(f);
+        const rs = ed.getRenderScene ? ed.getRenderScene() : null;
+        if ((rendererKind === 'three' || rendererKind === 'babylon') && rs && renderer.drawScene) {
+          renderer.drawScene(rs);
+        } else if (renderer.draw) {
+          renderer.draw(f, rs);
+        }
         drawNavGizmo(f.camera);
         if (fpsAcc > 0.5) {
-          $('vpinfo').textContent = (snap.mode === 'game' ? 'Game' : snap.camera.ortho || snap.mode === '2d' ? 'Orthogonal' : 'Perspective') +
+          const toolLbl = snap.mode === 'game' ? '' : ' · ' + String(snap.tool || 'move').toUpperCase();
+          $('vpinfo').textContent = (snap.mode === 'game' ? 'Game' : snap.camera.ortho ? 'Orthogonal' : 'Perspective') +
+            toolLbl + ' · ' + (renderer.stats.backend || 'RHI WebGL2') +
             ' · ' + (fpsN / fpsAcc).toFixed(0) + ' FPS · ' + renderer.stats.draws + ' meshes';
           fpsAcc = 0; fpsN = 0;
         }
       }
       if (now - lastLog > 100) { pumpLog(); lastLog = now; }
       // Running games change state every frame; throttle panel refreshes.
-      const playing = snap && snap.playState === 'playing';
+      const playing = snap && (snap.playState === 'playing' || (snap.animPreview && snap.animPreview.playing));
       if (!playing || now - lastSnap > 200) { refresh(); lastSnap = now; }
-    } catch (e) { fatal(e); return; }
+    } catch (e) {
+      const msg = (e && e.message) ? e.message : String(e);
+      if (msg !== lastFrameErr) {
+        lastFrameErr = msg;
+        console.error('[fm-frame]', e);
+        toast('Viewport error: ' + msg);
+        const out = $('pane-output');
+        if (out) out.append(h('div', { class: 'l error' }, h('span', { class: 'src', text: '[viewport] ' }), msg));
+      }
+    }
     requestAnimationFrame(frame);
   }
 
@@ -1210,38 +2136,163 @@
   }
   function bindViewport() {
     const vp = $('vp');
+    const activePointers = new Map();
+    let pinchPrev = null;
+    let multiTouchActive = false;
+    let singleStart = null;
+    let singleMoved = false;
+    let prevSingle = null;
+
+    const getPinch = () => {
+      const arr = Array.from(activePointers.values());
+      const a = arr[0], b = arr[1];
+      return {
+        dist: Math.max(1, Math.hypot(b.x - a.x, b.y - a.y)),
+        midX: (a.x + b.x) * 0.5,
+        midY: (a.y + b.y) * 0.5,
+      };
+    };
+    const getDpr = () => {
+      const r = vp.getBoundingClientRect();
+      return vp.width / Math.max(1, r.width);
+    };
+
+    let gizmoOwnsPointer = false;
     vp.addEventListener('contextmenu', (e) => e.preventDefault());
     vp.addEventListener('pointerdown', guard((e) => {
       vp.focus();
-      vp.setPointerCapture(e.pointerId);
+      // If a 3D gizmo handle is under this pointer/touch, let TransformControls/GizmoManager own the drag completely.
+      if (e.button === 0 && renderer && ((renderer.isGizmoDragging && renderer.isGizmoDragging()) || (renderer.isGizmoHit && renderer.isGizmoHit(e.clientX, e.clientY)))) {
+        gizmoOwnsPointer = true;
+        activePointers.clear();
+        singleStart = null;
+        singleMoved = false;
+        pinchPrev = null;
+        return;
+      }
+      gizmoOwnsPointer = false;
+      try { vp.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
       const [x, y] = vpCoords(e);
-      if (ed.pointer(0, x, y, e.button, mods(e))) refresh();
+      activePointers.set(e.pointerId, { x, y });
+
+      if (activePointers.size === 2) {
+        multiTouchActive = true;
+        singleMoved = true;
+        pinchPrev = getPinch();
+        ed.pointer(2, x, y, 0, mods(e));
+        return;
+      }
+      if (activePointers.size > 2) return;
+
+      multiTouchActive = false;
+      singleMoved = false;
+      singleStart = { x, y, button: e.button, pointerType: e.pointerType, mods: mods(e) };
+      prevSingle = { x, y };
+      if (e.button === 1 || e.button === 2) {
+        if (ed.pointer(0, x, y, e.button, mods(e))) refresh();
+      }
     }));
+
     vp.addEventListener('pointermove', guard((e) => {
+      if (gizmoOwnsPointer || (renderer && renderer.isGizmoDragging && renderer.isGizmoDragging())) return;
+      const pt = activePointers.get(e.pointerId);
       const [x, y] = vpCoords(e);
-      ed.pointer(1, x, y, e.button < 0 ? 0 : e.button, mods(e));
+      if (pt) { pt.x = x; pt.y = y; }
+      const dpr = Math.max(0.5, getDpr());
+
+      if (activePointers.size >= 2) {
+        const cur = getPinch();
+        if (pinchPrev) {
+          const dx = (cur.midX - pinchPrev.midX) / dpr;
+          const dy = (cur.midY - pinchPrev.midY) / dpr;
+          if (Math.abs(dx) > 0.05 || Math.abs(dy) > 0.05) {
+            if (ed.panBy) ed.panBy(dx, dy);
+          }
+          if (Math.abs(cur.dist - pinchPrev.dist) > 0.3) {
+            const factor = pinchPrev.dist / Math.max(1, cur.dist);
+            if (ed.zoomBy) ed.zoomBy(factor);
+            else ed.wheel(cur.midX, cur.midY, factor > 1 ? 1 : -1);
+          }
+        }
+        pinchPrev = cur;
+        return;
+      }
+
+      if (!singleStart || multiTouchActive) return;
+
+      if (singleStart.pointerType === 'touch' || singleStart.button === 0) {
+        const thr = singleStart.pointerType === 'touch' ? 6 * dpr : 5 * dpr;
+        if (!singleMoved && Math.hypot(x - singleStart.x, y - singleStart.y) > thr) {
+          singleMoved = true;
+          if (!ed.orbitBy) ed.pointer(0, singleStart.x, singleStart.y, 1, singleStart.mods);
+        }
+        if (singleMoved && prevSingle) {
+          const dx = (x - prevSingle.x) / dpr;
+          const dy = (y - prevSingle.y) / dpr;
+          if (ed.orbitBy) ed.orbitBy(dx, dy);
+          else ed.pointer(1, x, y, 1, singleStart.mods);
+        }
+        prevSingle = { x, y };
+      } else {
+        ed.pointer(1, x, y, singleStart.button, mods(e));
+      }
     }));
-    vp.addEventListener('pointerup', guard((e) => {
+
+    const endPtr = guard((e) => {
+      if (gizmoOwnsPointer) {
+        gizmoOwnsPointer = false;
+        refresh();
+        return;
+      }
       const [x, y] = vpCoords(e);
-      if (ed.pointer(2, x, y, e.button, mods(e))) refresh();
-    }));
+      if (activePointers.size === 1 && singleStart && !multiTouchActive && !singleMoved && e.type === 'pointerup' && (singleStart.pointerType === 'touch' || singleStart.button === 0)) {
+        if (ed.pointer(0, x, y, 0, singleStart.mods)) refresh();
+        ed.pointer(2, x, y, 0, singleStart.mods);
+      } else if (singleStart && (singleStart.button === 1 || singleStart.button === 2)) {
+        ed.pointer(2, x, y, singleStart.button, mods(e));
+      } else if (singleMoved && !ed.orbitBy) {
+        ed.pointer(2, x, y, 1, singleStart ? singleStart.mods : 0);
+      }
+      activePointers.delete(e.pointerId);
+      if (activePointers.size < 2) pinchPrev = null;
+      if (activePointers.size === 0) {
+        multiTouchActive = false;
+        singleStart = null;
+        singleMoved = false;
+        prevSingle = null;
+      } else if (activePointers.size === 1 && multiTouchActive) {
+        const rem = Array.from(activePointers.values())[0];
+        prevSingle = { x: rem.x, y: rem.y };
+      }
+      try { vp.releasePointerCapture(e.pointerId); } catch (_) { /* ignore */ }
+    });
+    vp.addEventListener('pointerup', endPtr);
+    vp.addEventListener('pointercancel', endPtr);
+
     vp.addEventListener('wheel', guard((e) => {
       e.preventDefault();
       const [x, y] = vpCoords(e);
-      ed.wheel(x, y, e.deltaY > 0 ? 1 : -1);
+      if (ed.zoomBy) ed.zoomBy(Math.exp(e.deltaY * 0.0014));
+      else ed.wheel(x, y, e.deltaY > 0 ? 1 : -1);
     }), { passive: false });
-    $('navgizmo').addEventListener('click', (e) => {
-      const r = e.target.getBoundingClientRect();
-      const sx = (e.clientX - r.left) * (e.target.width / r.width), sy = (e.clientY - r.top) * (e.target.height / r.height);
-      let best = null, bd = 1e9;
-      for (const it of navHits) { const d = Math.hypot(it.x - sx, it.y - sy); if (d < bd) { bd = d; best = it; } }
-      if (best && bd < 22) cmd('view.align', { axis: best.name });
-    });
+    if (!navBound) {
+      navBound = true;
+      $('navgizmo').addEventListener('click', (e) => {
+        const r = e.target.getBoundingClientRect();
+        const sx = (e.clientX - r.left) * (e.target.width / Math.max(1, r.width));
+        const sy = (e.clientY - r.top) * (e.target.height / Math.max(1, r.height));
+        let best = null, bd = 1e9;
+        for (const it of navHits) { const d = Math.hypot(it.x - sx, it.y - sy); if (d < bd) { bd = d; best = it; } }
+        if (best && bd < 22) cmd('view.align', { axis: best.name });
+      });
+    }
   }
 
   function typingTarget(e) {
     const t = e.target;
-    return t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
+    if (!t) return false;
+    if (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable) return true;
+    return !!(t.closest && (t.closest('.cm-editor') || t.closest('.cm-content')));
   }
   function bindKeys() {
     window.addEventListener('keydown', guard((e) => {
@@ -1271,7 +2322,7 @@
       if (ctrl) return;
       if ((k === 'Delete' || k === 'Backspace') && snap.selection) { e.preventDefault(); cmd('node.delete', { id: snap.selection }); return; }
       if (k === 'F2' && snap.selection) { const n = snap.nodes.find((x) => x.id === snap.selection); if (n) renameNode(n.id, n.name); return; }
-      if (snap.mode === 'script' || snap.mode === 'game') return;
+      if (snap.mode === 'script' || snap.mode === 'flow' || snap.mode === 'materials' || snap.mode === 'game') return;
       const tool = { q: 'select', w: 'move', e: 'rotate', r: 'scale' }[k.toLowerCase()];
       if (tool) { cmd('tool.' + tool); return; }
       if (k.toLowerCase() === 't') { cmd('tool.local_space'); return; }
@@ -1296,22 +2347,56 @@
     $('pm-edit').addEventListener('click', () => pmSel && openProject(pmSel, false));
     $('pm-run').addEventListener('click', () => pmSel && openProject(pmSel, true));
     $('pm-filter').addEventListener('input', () => renderPM());
+    for (const b of document.querySelectorAll('#pm-cats button')) {
+      b.addEventListener('click', () => {
+        pmCat = b.dataset.cat || 'all';
+        for (const q of document.querySelectorAll('#pm-cats button')) q.classList.toggle('on', q === b);
+        renderPM();
+      });
+    }
+    $('pm-sort').addEventListener('change', (e) => { pmSort = e.target.value || 'recent'; renderPM(); });
+    $('pm-dup').addEventListener('click', guard(async () => {
+      const rec = await Store.get(pmSel);
+      if (!rec) return;
+      const r = ed.projectImport(rec.bytes);
+      if (!r.ok) { toast(r.error); return; }
+      const newName = rec.name + ' Copy';
+      ed.command('project.rename', { name: newName });
+      const id = newId();
+      await Store.put({
+        id,
+        name: newName,
+        templateId: rec.templateId || 'empty_3d',
+        renderer: rec.renderer || 'three',
+        physics: rec.physics || 'jolt',
+        starred: false,
+        modified: Date.now(),
+        bytes: ed.projectExport(),
+      });
+      pmSel = id;
+      renderPM();
+    }));
     $('pm-rename').addEventListener('click', guard(async () => {
       const rec = await Store.get(pmSel);
       const n = rec && await prompt('Rename Project', 'Project name:', rec.name);
       if (!n) return;
-      // The name lives in the .fm payload: rename through C++ and re-export.
       const r = ed.projectImport(rec.bytes);
       if (!r.ok) { toast(r.error); return; }
       const res = ed.command('project.rename', { name: n });
       if (!res.ok) { toast(res.error); return; }
-      await Store.put({ id: rec.id, name: n, modified: Date.now(), bytes: ed.projectExport() });
+      await Store.put(Object.assign({}, rec, { name: n, modified: Date.now(), bytes: ed.projectExport() }));
       renderPM();
     }));
     $('pm-export').addEventListener('click', guard(async () => { const rec = await Store.get(pmSel); if (rec) download(rec.bytes, safeFile(rec.name) + '.fm'); }));
+    $('pm-export-zip').addEventListener('click', guard(async () => { const rec = await Store.get(pmSel); if (rec) await exportProjectZip(rec); }));
     $('pm-remove').addEventListener('click', guard(async () => {
       const rec = await Store.get(pmSel);
-      if (rec && window.confirm('Remove "' + rec.name + '" from this browser? This cannot be undone.')) { await Store.del(rec.id); pmSel = null; renderPM(); }
+      if (rec && await confirmDialog('Remove Project', 'Remove "' + rec.name + '" from this browser? This cannot be undone.', 'Remove', true)) {
+        await Store.del(rec.id);
+        pmSel = null;
+        await renderPM();
+        toast('Removed "' + rec.name + '"');
+      }
     }));
 
     for (const b of document.querySelectorAll('#modes button')) b.addEventListener('click', () => cmd('mode.' + b.dataset.mode));
@@ -1321,6 +2406,41 @@
     $('view-persp').addEventListener('click', () => cmd('view.ortho'));
     $('view-grid').addEventListener('click', () => cmd('viewport.toggle_grid'));
     $('view-focus').addEventListener('click', () => cmd('view.focus'));
+    $('sel-add-mesh').addEventListener('change', (e) => {
+      const mesh = e.target.value;
+      if (!mesh) return;
+      const lbl = e.target.options[e.target.selectedIndex].textContent;
+      addPrimitiveMesh(mesh, lbl);
+      e.target.value = '';
+    });
+    $('qbtn-add-node').addEventListener('click', () => openCreate(snap.nodes.length ? 'child' : 'root'));
+    if ($('qbtn-del-node')) $('qbtn-del-node').addEventListener('click', () => snap.selection && cmd('node.delete', { id: snap.selection }));
+    for (const b of document.querySelectorAll('[data-qpanel]')) {
+      b.addEventListener('click', () => {
+        const name = b.dataset.qpanel;
+        const entry = layoutEntry(name);
+        if (!entry) return;
+        if (shown(name)) layoutCmd('panel.dock', { dock: entry.dock, collapsed: true });
+        else layoutCmd('panel.activate', { name });
+      });
+    }
+    $('sel-renderer').addEventListener('change', (e) => {
+      const val = e.target.value;
+      cmd('project.set', { key: 'rendering/backend', value: val });
+      switchRenderer(val);
+    });
+    $('sel-physics').addEventListener('change', (e) => cmd('project.set', { key: 'physics/3d/backend', value: e.target.value }));
+    $('anim-clip').addEventListener('change', (e) => cmd('anim.select', { index: Number(e.target.value) }));
+    $('anim-new').addEventListener('click', async () => {
+      const name = await prompt('New Animation Clip', 'Clip name:', 'NewClip');
+      if (name) cmd('anim.clip_create', { name, length: 2.0 });
+    });
+    $('anim-play').addEventListener('click', () => cmd('anim.play'));
+    $('anim-key').addEventListener('click', () => {
+      cmd('anim.keyframe', { prop: 'position' });
+      cmd('anim.keyframe', { prop: 'rotation' });
+    });
+    $('anim-scrub').addEventListener('input', (e) => cmd('anim.seek', { time: Number(e.target.value) }));
     $('run-play').addEventListener('click', () => play('game.play'));
     $('run-current').addEventListener('click', () => play('game.play_current'));
     $('run-pause').addEventListener('click', () => cmd('game.pause'));
@@ -1343,7 +2463,10 @@
     });
     $('fs-import').addEventListener('click', () => $('fs-import-file').click());
     $('fs-import-file').addEventListener('change', (e) => { const fl = [...e.target.files]; e.target.value = ''; if (fl.length) importFiles(fl); });
-    $('fs-delete').addEventListener('click', () => { const p = snap.selectedFile; if (p && window.confirm('Delete ' + p + '?')) cmd('fs.delete', { path: p }); });
+    $('fs-delete').addEventListener('click', guard(async () => {
+      const p = snap.selectedFile;
+      if (p && await confirmDialog('Delete File', 'Delete "' + p + '" from the project?', 'Delete', true)) cmd('fs.delete', { path: p });
+    }));
     $('fs-rename').addEventListener('click', async () => { const p = snap.selectedFile; const n = p && await prompt('Rename / Move', 'New path:', p); if (n && n !== p) cmd('fs.rename', { from: p, to: n }); });
 
     $('log-clear').addEventListener('click', () => { $('pane-output').replaceChildren(); });
@@ -1380,23 +2503,233 @@
         code.dispatchEvent(new Event('input'));
       }
     });
+    $('script-new').addEventListener('click', createNewScript);
     $('script-apply').addEventListener('click', applyScript);
     $('script-check').addEventListener('click', checkScript);
+    $('script-debug').addEventListener('click', runScriptDebug);
+    $('script-step').addEventListener('click', stepDebugger);
+    $('script-stopdbg').addEventListener('click', stopDebugger);
     window.addEventListener('beforeunload', (e) => { if (snap && snap.dirty && !$('editor').hidden) { e.preventDefault(); e.returnValue = ''; } });
+  }
+
+  // Swap isolated <canvas id="vp"> when changing WebGL context engines
+  function replaceCanvas() {
+    const old = $('vp');
+    const fresh = document.createElement('canvas');
+    fresh.id = 'vp';
+    fresh.tabIndex = 0;
+    old.replaceWith(fresh);
+    bindViewport();
+    return fresh;
+  }
+  async function switchRenderer(kind) {
+    if (rendererSwitching) return;
+    if (!ed || !ed.isJsFallback) kind = 'fm-rhi';
+    if (kind === rendererKind && renderer) return;
+    rendererSwitching = true;
+    try {
+      if (renderer && typeof renderer.dispose === 'function') {
+        try { renderer.dispose(); } catch (_) { /* ignore */ }
+      }
+      renderer = null;
+      const canvas = replaceCanvas();
+      const gizmoCallbacks = {
+        onTransformLive: (id, tr) => {
+          if (ed && ed.setTransformLive) {
+            ed.setTransformLive(id, tr);
+            refresh();
+          }
+        },
+        onTransformCommit: (id, tr, origTr) => {
+          if (ed && ed.commitTransform) {
+            ed.commitTransform(id, tr, origTr);
+          } else {
+            ed.command('node.set_transform', { id, position: tr.position, rotation: tr.rotation, scale: tr.scale });
+          }
+          refresh();
+        },
+      };
+      if (kind === 'three' && window.FMVendor) {
+        renderer = await window.FMVendor.createThreeRenderer(canvas, (p) => ed.getFileBytes(p), gizmoCallbacks);
+        rendererKind = 'three';
+      } else if (kind === 'babylon' && window.FMVendor) {
+        renderer = await window.FMVendor.createBabylonRenderer(canvas, gizmoCallbacks);
+        rendererKind = 'babylon';
+      } else {
+        renderer = new FMRenderer.Renderer(canvas);
+        renderer.uploadMeshes(ed.meshes());
+        rendererKind = 'fm-rhi';
+      }
+    } catch (e) {
+      failedRenderers.add(kind);
+      const errMsg = (e && e.message) ? e.message : String(e);
+      console.error('[fm-renderer-switch]', kind, e);
+      toast('Renderer fallback to FM RHI: ' + errMsg);
+      const out = $('pane-output');
+      if (out) out.append(h('div', { class: 'l error' }, h('span', { class: 'src', text: '[renderer] ' }), kind + ' failed: ' + errMsg));
+      const canvas = replaceCanvas();
+      renderer = new FMRenderer.Renderer(canvas);
+      renderer.uploadMeshes(ed.meshes());
+      rendererKind = 'fm-rhi';
+      if ($('sel-renderer')) $('sel-renderer').value = 'fm-rhi';
+    } finally {
+      if (renderer && typeof renderer.fit === 'function') {
+        try {
+          const sz = renderer.fit();
+          const fr = ed.render(sz.w, sz.h);
+          const rs = ed.getRenderScene ? ed.getRenderScene() : null;
+          if ((rendererKind === 'three' || rendererKind === 'babylon') && rs && renderer.drawScene) {
+            renderer.drawScene(rs);
+          } else if (renderer.draw) {
+            renderer.draw(fr, rs);
+          }
+        } catch (_) { /* ignore initial draw error */ }
+      }
+      rendererSwitching = false;
+    }
+  }
+  function waitForVendor(timeoutMs = 3000) {
+    if (window.FMVendor) return Promise.resolve(window.FMVendor);
+    return new Promise((resolve) => {
+      const done = () => { clearTimeout(t); resolve(window.FMVendor || null); };
+      window.addEventListener('fm-vendor-ready', done, { once: true });
+      const t = setTimeout(() => { window.removeEventListener('fm-vendor-ready', done); resolve(window.FMVendor || null); }, timeoutMs);
+    });
+  }
+  function mountExtensions() {
+    if (window.FMVendor && window.FMVendor.mountCodeMirror && !cmEditor) {
+      const wrap = $('codewrap');
+      $('gutter').hidden = true;
+      $('code').hidden = true;
+      cmEditor = window.FMVendor.mountCodeMirror(wrap, {
+        onChange: () => {
+          ui.scriptDirty = true;
+          clearTimeout(checkTimer);
+          checkTimer = setTimeout(checkScript, 350);
+          $('script-target').textContent = $('script-target').textContent.replace(/( \(\*\))?$/, ' (*)');
+        },
+        onSave: () => applyScript(),
+      });
+    }
+    if (window.FMFlowEditor && !flowEditor) {
+      flowEditor = window.FMFlowEditor.create($('flowws'), {
+        onLog: (lvl, msg) => {
+          const out = $('pane-output');
+          out.append(h('div', { class: 'l ' + lvl }, h('span', { class: 'src', text: '[flow] ' }), msg));
+          out.scrollTop = out.scrollHeight;
+        },
+        onSaveFile: (path, text) => cmd('fs.write', { path, text }),
+        onLoadFile: (path) => { const r = ed.command('fs.read', { path }); return r.ok ? r.text : null; },
+        onRunNode: (type, val) => {
+          const selId = snap && snap.selection;
+          const selNode = selId && snap.nodes ? snap.nodes.find((n) => n.id === selId) : null;
+          const cur = (snap && snap.inspector && snap.inspector.kind === 'node') ? snap.inspector : null;
+          if (type === 'GetPosition') return cur ? cur.position.slice() : [0, 0, 0];
+          if (type === 'SpawnNode' && val && val.type) {
+            cmd('node.create', { type: val.type, name: val.name || val.type, parent: selId || 0 });
+            return;
+          }
+          if (!selId) return;
+          if (type === 'SetPosition' && Array.isArray(val)) {
+            cmd('node.set_transform', { id: selId, position: val });
+          } else if (type === 'MoveBy' && Array.isArray(val) && cur) {
+            cmd('node.set_transform', { id: selId, position: [cur.position[0] + val[0], cur.position[1] + val[1], cur.position[2] + val[2]] });
+          } else if (type === 'SetRotation' && Array.isArray(val)) {
+            cmd('node.set_transform', { id: selId, rotation: val });
+          } else if (type === 'RotateBy' && Array.isArray(val) && cur) {
+            cmd('node.set_transform', { id: selId, rotation: [cur.rotation[0] + val[0], cur.rotation[1] + val[1], cur.rotation[2] + val[2]] });
+          } else if (type === 'SetScale' && Array.isArray(val)) {
+            cmd('node.set_transform', { id: selId, scale: val });
+          } else if (type === 'SetColor' && typeof val === 'string') {
+            const presets = { red: [0.95, 0.28, 0.26], green: [0.3, 0.85, 0.45], blue: [0.28, 0.62, 0.96], gold: [0.96, 0.76, 0.22], yellow: [0.98, 0.86, 0.28], orange: [0.95, 0.55, 0.22], purple: [0.72, 0.44, 0.96], cyan: [0.24, 0.88, 0.96], white: [0.96, 0.97, 0.99] };
+            const col = presets[val.toLowerCase()];
+            if (col) cmd('node.set_property', { id: selId, key: 'color', value: col });
+            else if (/^#?[0-9a-f]{6}$/i.test(val)) {
+              const hx = val.replace('#', '');
+              cmd('node.set_property', { id: selId, key: 'color', value: [parseInt(hx.slice(0, 2), 16) / 255, parseInt(hx.slice(2, 4), 16) / 255, parseInt(hx.slice(4, 6), 16) / 255] });
+            }
+          } else if (type === 'SetVisible') {
+            cmd('node.set_property', { id: selId, key: 'visible', value: !!val });
+          } else if (type === 'DestroyNode' && selNode) {
+            cmd('node.delete', { id: selId });
+          } else if (type === 'SetUIText') {
+            cmd('node.set_property', { id: selId, key: 'text', value: String(val) });
+          } else if (type === 'SetUIValue') {
+            cmd('node.set_property', { id: selId, key: 'value', value: Number(val) || 0 });
+          }
+        },
+        onExportScript: (codeText) => {
+          const path = 'res://scripts/flow_generated.fms';
+          cmd('fs.write', { path, text: codeText });
+          cmd('mode.script');
+          if (typeof openFileScript === 'function') openFileScript(path);
+          else {
+            setCodeValue(codeText);
+            ui.scriptDirty = false;
+            checkScript();
+          }
+          toast('Exported FM Flow → ' + path);
+        },
+      });
+    }
+    if (window.FM2DEditor && !editor2D) {
+      editor2D = window.FM2DEditor.create($('vp2dwrap'), {
+        getNodes: () => (ed && ed.get2DNodes) ? ed.get2DNodes() : ((snap && snap.nodes) ? snap.nodes : []),
+        getSelection: () => snap ? snap.selection : 0,
+        onSelect: (id) => cmd('node.select', { id }),
+        onTransform: (id, tr) => cmd('node.set_transform', { id, position: tr.position, rotation: tr.rotation, scale: tr.scale }),
+        onSetTool: (t) => cmd('tool.' + t),
+        onToggleSnap: () => cmd('tool.snap'),
+        onAddNode: (type, position, mesh, label) => {
+          const r = ed.command('node.create', {
+            type,
+            name: label || (type === 'Sprite2D' ? 'Rectangle' : 'Node2D'),
+            parent: 0,
+            mesh: type === 'Sprite2D' ? (mesh || 'quad') : '',
+            position,
+          });
+          if (r && r.ok) refresh();
+          else if (r && r.error) toast(r.error);
+        },
+      });
+    }
+    if (window.FMMaterialEditor && $('materialws') && !materialEditor) {
+      materialEditor = window.FMMaterialEditor.create($('materialws'), {
+        getSnapshot: () => snap,
+        cmd: (id, args) => cmd(id, args),
+        onToast: (m) => toast(m),
+        onExportZip: guard(async (mat, filesMap) => {
+          const vendor = window.FMVendor || await waitForVendor(3500);
+          if (!vendor || !vendor.createZipArchive) { toast('ZIP packager is still loading.'); return; }
+          const zipBytes = await vendor.createZipArchive(filesMap);
+          download(zipBytes, safeFile(mat.name) + '_pbr.zip');
+          toast('Exported PBR Material ZIP: ' + mat.name);
+        }),
+      });
+    }
   }
 
   // ---------------------------------------------------------------- boot
   async function boot() {
     try {
-      ed = await FMWasm.load(WASM_URL, {
-        onProgress: (m) => { $('boot-status').textContent = m; bootLog('info', m); },
-        onStdout: (l) => console.log('[fm]', l),
-        onStderr: (l) => console.warn('[fm]', l),
-      });
-      const man = ed.abiManifest();
-      bootLog('info', 'C++ module: ABI ' + man.abi + ', ' + man.editor + ', ' + man.toolchain + ', RHI ' + man.rhi + ', WebAudio ' + man.webaudio);
-      renderer = new FMRenderer.Renderer($('vp'));
-      renderer.uploadMeshes(ed.meshes());
+      try {
+        ed = await FMWasm.load(WASM_URL, {
+          onProgress: (m) => { $('boot-status').textContent = m; bootLog('info', m); },
+          onStdout: (l) => console.log('[fm]', l),
+          onStderr: (l) => console.warn('[fm]', l),
+        });
+        const man = ed.abiManifest();
+        bootLog('info', 'C++ module: ABI ' + man.abi + ', ' + man.editor + ', ' + man.toolchain + ', RHI ' + man.rhi + ', WebAudio ' + man.webaudio);
+      } catch (wasmErr) {
+        if (!window.FMJsEngine) throw wasmErr;
+        bootLog('warning', 'Native C++ Wasm module not found (' + wasmErr.message.split('.')[0] + '). Starting FM Engine open-source web host…');
+        ed = window.FMJsEngine.create();
+      }
+      const vendor = await waitForVendor(3500);
+      if (vendor && ed.setPhysicsAdapterFactory) {
+        ed.setPhysicsAdapterFactory((backend, opts) => vendor.createPhysicsAdapter(backend, opts));
+        bootLog('info', 'Open-source stack ready: Three.js, Babylon.js, Jolt Physics WASM, Rapier 3D WASM, CodeMirror 6');
+      }
       applySavedLayout();
       bindDocking();
       await Store.open();
@@ -1404,12 +2737,56 @@
       bindUI();
       bindViewport();
       bindKeys();
-      await showPM();
+      mountExtensions();
+      // Remove legacy demo if still present, seed one clean project on first run, and
+      // ALWAYS open directly into the Project Manager when the app starts or reopens.
+      let existing = await Store.all();
+      for (const old of existing) {
+        if (old.name === 'FM Demo 3D') {
+          try { await Store.del(old.id); } catch (_) { /* ignore */ }
+        }
+      }
+      existing = (await Store.all()).sort((a, b) => b.modified - a.modified);
+      if (!existing.length) {
+        ed.projectNew('My First 3D Project');
+        const id = newId();
+        const seed = {
+          id,
+          name: 'My First 3D Project',
+          templateId: 'empty_3d',
+          renderer: ed.isJsFallback ? 'three' : 'fm-rhi',
+          physics: 'jolt',
+          starred: false,
+          modified: Date.now(),
+          bytes: ed.projectExport(),
+        };
+        await Store.put(seed);
+        existing = [seed];
+      }
+      pmSel = existing[0].id;
+      const autoStart = new URLSearchParams(location.search).get('autostart') === '1';
+      if (autoStart) {
+        await openProject(existing[0].id, false);
+      } else {
+        await showPM();
+      }
     } catch (e) {
       fatal(e);
     }
   }
-  window.addEventListener('error', (e) => { if (ed && !dead) fatal(e.error || e.message); });
-  window.addEventListener('unhandledrejection', (e) => { if (!dead) fatal(e.reason); });
+  function reportRuntimeError(err) {
+    const msg = (err && err.message) ? err.message : String(err);
+    if (!msg || msg.includes('ResizeObserver loop')) return;
+    console.error('[fm-runtime]', err);
+    if (!ed) { fatal(err); return; }
+    toast('Error: ' + msg);
+    const out = $('pane-output');
+    if (out) {
+      out.append(h('div', { class: 'l error' }, h('span', { class: 'src', text: '[error] ' }), msg));
+      out.scrollTop = out.scrollHeight;
+    }
+  }
+  window.addEventListener('error', (e) => { reportRuntimeError(e.error || e.message); });
+  window.addEventListener('unhandledrejection', (e) => { reportRuntimeError(e.reason); });
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 })();

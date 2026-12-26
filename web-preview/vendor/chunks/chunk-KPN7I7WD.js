@@ -1,0 +1,1 @@
+import{a as o,e as w}from"./chunk-FWRVP6IL.js";import{b as n}from"./chunk-OGCPYIWW.js";var r,e=n(()=>{w();r=class{static get Now(){return o()&&window.performance&&window.performance.now?window.performance.now():Date.now()}}});export{r as a,e as b};

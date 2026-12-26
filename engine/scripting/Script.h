@@ -1956,13 +1956,148 @@ inline std::string CodeGen::generate() {
     return out;
 }
 
+// English-like FM Script preprocessor (keeps 100% compatibility with classic syntax).
+// Transforms readable English event headers, statements, and comparisons into
+// canonical FM Script lines while leaving string literals and classic syntax intact.
+inline std::string fmScriptEnglishRewriteOutsideStrings(const std::string& line) {
+    struct Rule { const char* from; const char* to; };
+    static const Rule kRules[] = {
+        {" is greater than or equal to ", " >= "},
+        {" is less than or equal to ", " <= "},
+        {" is not equal to ", " != "},
+        {" is equal to ", " == "},
+        {" is greater than ", " > "},
+        {" is less than ", " < "},
+        {" is at least ", " >= "},
+        {" is at most ", " <= "},
+        {" is above ", " > "},
+        {" is below ", " < "},
+        {" is over ", " > "},
+        {" is under ", " < "},
+        {" is not ", " != "},
+        {" equals ", " == "},
+        {" is ", " == "},
+        {" and ", " && "},
+        {" or ", " || "},
+    };
+    std::string out;
+    std::size_t i = 0;
+    while (i < line.size()) {
+        if (line[i] == '"' || line[i] == '\'') {
+            char q = line[i];
+            out += line[i++];
+            while (i < line.size()) {
+                out += line[i];
+                if (line[i] == '\\' && i + 1 < line.size()) { out += line[++i]; ++i; continue; }
+                if (line[i++] == q) break;
+            }
+            continue;
+        }
+        bool matched = false;
+        for (const auto& r : kRules) {
+            std::size_t n = std::strlen(r.from);
+            if (i + n <= line.size() && line.compare(i, n, r.from) == 0) {
+                out += r.to;
+                i += n;
+                matched = true;
+                break;
+            }
+        }
+        if (!matched) out += line[i++];
+    }
+    return out;
+}
+
+inline std::string preprocessEnglishFMScript(const std::string& source) {
+    std::string result;
+    std::size_t pos = 0;
+    auto trim = [](const std::string& s) {
+        std::size_t a = s.find_first_not_of(" \t\r");
+        if (a == std::string::npos) return std::string();
+        std::size_t b = s.find_last_not_of(" \t\r");
+        return s.substr(a, b - a + 1);
+    };
+    auto stripQuotes = [](const std::string& s) {
+        if (s.size() >= 2 && ((s.front() == '"' && s.back() == '"') || (s.front() == '\'' && s.back() == '\'')))
+            return s.substr(1, s.size() - 2);
+        return s;
+    };
+    auto sanitizeId = [](const std::string& s) {
+        std::string out;
+        for (char c : s) {
+            if (std::isalnum(static_cast<unsigned char>(c)) || c == '_') out += c;
+            else if (c == ' ' || c == '-') out += '_';
+        }
+        return out.empty() ? std::string("event") : out;
+    };
+
+    while (pos <= source.size()) {
+        std::size_t nl = source.find('\n', pos);
+        std::string raw = (nl == std::string::npos) ? source.substr(pos) : source.substr(pos, nl - pos);
+        std::string s = trim(raw);
+        std::string outLine = raw;
+
+        if (s == "when ready" || s == "on ready") {
+            outLine = "func ready()";
+        } else if (s == "when updated" || s == "when update" || s == "every frame") {
+            outLine = "func update(dt)";
+        } else if (s == "when clicked" || s == "on click") {
+            outLine = "func on_click()";
+        } else if (s.rfind("when key ", 0) == 0) {
+            std::string rest = trim(s.substr(9));
+            if (rest.size() > 8 && rest.substr(rest.size() - 8) == " pressed")
+                rest = trim(rest.substr(0, rest.size() - 8));
+            outLine = "func on_key_" + sanitizeId(stripQuotes(rest)) + "()";
+        } else if (s.rfind("when timer ", 0) == 0) {
+            std::string rest = trim(s.substr(11));
+            for (const char* suf : {" finishes", " finished", " timeout"}) {
+                std::size_t sl = std::strlen(suf);
+                if (rest.size() > sl && rest.substr(rest.size() - sl) == suf)
+                    rest = trim(rest.substr(0, rest.size() - sl));
+            }
+            outLine = "func on_timer_" + sanitizeId(stripQuotes(rest)) + "()";
+        } else if (s.rfind("when collides with ", 0) == 0) {
+            outLine = "func on_collide_" + sanitizeId(stripQuotes(trim(s.substr(19)))) + "()";
+        } else if (s.rfind("remember ", 0) == 0) {
+            outLine = "set " + fmScriptEnglishRewriteOutsideStrings(trim(s.substr(9)));
+        } else if (s.rfind("let ", 0) == 0) {
+            outLine = "set " + fmScriptEnglishRewriteOutsideStrings(trim(s.substr(4)));
+        } else if (s.rfind("say ", 0) == 0) {
+            outLine = "print " + trim(s.substr(4));
+        } else if (s.rfind("show ", 0) == 0 && s != "show self") {
+            outLine = "print " + trim(s.substr(5));
+        } else if (s.rfind("repeat ", 0) == 0 && s.size() > 6 && s.substr(s.size() - 6) == " times") {
+            outLine = "repeat " + trim(s.substr(7, s.size() - 13));
+        } else if (s.rfind("change ", 0) == 0 || s.rfind("increase ", 0) == 0 || s.rfind("decrease ", 0) == 0) {
+            bool dec = s.rfind("decrease ", 0) == 0;
+            std::size_t pfx = s.find(' ');
+            std::string rest = trim(s.substr(pfx + 1));
+            std::size_t byPos = rest.find(" by ");
+            if (byPos != std::string::npos) {
+                std::string v = trim(rest.substr(0, byPos));
+                std::string amt = trim(rest.substr(byPos + 4));
+                outLine = "set " + v + (dec ? " -= " : " += ") + amt;
+            }
+        } else if (s.rfind("if ", 0) == 0 || s.rfind("elif ", 0) == 0 || s.rfind("while ", 0) == 0) {
+            outLine = fmScriptEnglishRewriteOutsideStrings(raw);
+        }
+
+        result += outLine;
+        if (nl == std::string::npos) break;
+        result += '\n';
+        pos = nl + 1;
+    }
+    return result;
+}
+
 inline bool ScriptCompiler::compile(const std::string& source) {
     ast_ = Script{};
     cppSource_.clear();
     errors_.clear();
 
     warnings_.clear();
-    Lexer lexer(source);
+    const std::string normalized = preprocessEnglishFMScript(source);
+    Lexer lexer(normalized);
     std::vector<Token> tokens = lexer.tokenize();
 
     Parser parser(tokens);
