@@ -1,0 +1,4 @@
+{
+  "name": "FM Engine Editor",
+  "description": "Web-based 3D/2D game engine editor with scene tree, inspector, WebGL2 RHI command-stream viewport, transform gizmos, dockable panels, FM Script editor, and physics play mode."
+}
