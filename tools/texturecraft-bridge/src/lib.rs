@@ -454,7 +454,8 @@ mod tests {
         let commands = ok(&call("command.list", "{}"));
         assert!(commands.as_array().is_some_and(|list| list.len() > 50), "TextureCraft command table");
 
-        let (header, payload) = unpack(&texture_maps(0, 256));
+        let bytes1 = texture_maps(0, 256);
+        let (header, payload) = unpack(&bytes1);
         assert_eq!(header["ok"], json!(true), "{header}");
         let entries = header["entries"].as_array().unwrap();
         assert!(entries.iter().any(|e| e["channel"] == json!("baseColor")), "{header}");
@@ -463,7 +464,8 @@ mod tests {
         }
         assert_eq!(payload.len() as u64, entries.iter().map(|e| e["length"].as_u64().unwrap()).sum::<u64>());
 
-        let (header, payload) = unpack(&save());
+        let bytes2 = save();
+        let (header, payload) = unpack(&bytes2);
         assert_eq!(header["ok"], json!(true), "{header}");
         let reopened = ok(&open("t.tcraft", payload));
         assert_eq!(reopened["kind"], json!("project"));

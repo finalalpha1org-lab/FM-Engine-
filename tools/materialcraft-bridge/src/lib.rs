@@ -467,19 +467,22 @@ mod tests {
         assert!(library.to_string().contains("uniform"), "library lists the uniform node");
 
         let first = nodes[0]["id"].as_u64().unwrap();
-        let (header, payload) = unpack(&node_image(first, 0, 32));
+        let bytes1 = node_image(first, 0, 32);
+        let (header, payload) = unpack(&bytes1);
         if header["ok"] == json!(true) {
             assert_eq!(payload.len(), 32 * 32 * 4);
         }
 
-        let (header, payload) = unpack(&material_maps(64));
+        let bytes2 = material_maps(64);
+        let (header, payload) = unpack(&bytes2);
         assert_eq!(header["ok"], json!(true), "{header}");
         for entry in header["entries"].as_array().unwrap() {
             assert_eq!(entry["length"], json!(64 * 64 * 4));
         }
         assert_eq!(payload.len(), header["entries"].as_array().unwrap().len() * 64 * 64 * 4);
 
-        let (header, payload) = unpack(&save("bridge_test"));
+        let bytes3 = save("bridge_test");
+        let (header, payload) = unpack(&bytes3);
         assert_eq!(header["ok"], json!(true), "{header}");
         assert!(payload.starts_with(b"PK"), "mcraft is a zip");
         let reopened = open("bridge_test.mcraft", payload);
