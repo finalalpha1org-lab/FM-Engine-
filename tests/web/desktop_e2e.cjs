@@ -1,10 +1,10 @@
 // ============================================================================
-// FM Engine — desktop editor end-to-end test (real fm_editor server + real craft-host.js UI).
+// FM Engine — desktop editor end-to-end test (real fm_editor server + real craft-apps.js UI).
 //
 // Starts the native desktop host (fm_editor --serve-only, desktop/*.h) from a temporary suite
 // folder laid out like a release:  suite/fm_editor  +  suite/MaterialCraft/materialcraft
 // where "materialcraft" is tests/desktop/fake_craft_app (a stand-in that speaks the real apps'
-// --control JSON-lines protocol). Then drives web-preview/js/desktop-bridge.js + craft-host.js in
+// --control JSON-lines protocol). Then drives web-preview/js/desktop-bridge.js + craft-apps.js in
 // jsdom over real HTTP: panel shows the bundled app, "Open in MaterialCraft" hands a project file
 // to the app, an authenticated control request reaches it, and a file saved into the hand-off
 // folder is imported into the project automatically.
@@ -62,7 +62,7 @@ async function until(fn, what, ms = 8000) {
     const denied = await fetch(origin + '/__fm/info');
     ok(denied.status === 403, 'native API refuses requests without the token');
 
-    const dom = new JSDOM('<!doctype html><div id="craftws"></div>', { runScripts: 'outside-only', pretendToBeVisual: true, url });
+    const dom = new JSDOM('<!doctype html><div id="craftappws"></div>', { runScripts: 'outside-only', pretendToBeVisual: true, url });
     const w = dom.window, d = w.document;
     w.fetch = (u, o) => fetch(new URL(u, origin).toString(), o);
     w.eval(fs.readFileSync(path.join(WEB, 'js/desktop-bridge.js'), 'utf8'));
@@ -72,10 +72,10 @@ async function until(fn, what, ms = 8000) {
     ok(info.apps[0].found && /MaterialCraft[\\/]materialcraft/.test(info.apps[0].path), 'bundled MaterialCraft found');
     ok(!info.apps[1].found, 'TextureCraft absent in this suite');
 
-    w.eval(fs.readFileSync(path.join(WEB, 'js/craft-host.js'), 'utf8'));
+    w.eval(fs.readFileSync(path.join(WEB, 'js/craft-apps.js'), 'utf8'));
     const toasts = [], imported = [];
     const projectBytes = new TextEncoder().encode('{"mcraft":1}');
-    const host = w.FMCraftHost.create(d.getElementById('craftws'), {
+    const host = w.FMCraftApps.create(d.getElementById('craftappws'), {
       desktop: w.FMDesktop,
       onToast: (m) => toasts.push(m),
       importFile: (p, bytes) => { imported.push([p, bytes.length]); return { ok: true }; },

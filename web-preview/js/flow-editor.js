@@ -361,7 +361,7 @@
     function togglePalette(force) {
       paletteOpen = force !== undefined ? force : !paletteOpen;
       palette.style.display = paletteOpen ? 'flex' : 'none';
-      if (paletteOpen) { renderPalette(); palSearch.focus(); }
+      if (paletteOpen) { renderPalette(); palSearch.focus({ preventScroll: true }); }
     }
     function toggleVars(force) {
       varsOpen = force !== undefined ? force : !varsOpen;

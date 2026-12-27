@@ -194,7 +194,7 @@ pub fn add_cooked_material(cooked: &[u8], source: &[u8]) -> String {
             return Err("expected the FMB1 container of MaterialCraft's export (profile maps)".to_string());
         }
         let n = u32::from_le_bytes([cooked[4], cooked[5], cooked[6], cooked[7]]) as usize;
-        let header: Value = cooked.get(8..8 + n).ok_or("truncated FMB1 header").and_then(|h| serde_json::from_slice(h).map_err(|_| "FMB1 header is not JSON"))?;
+        let header: Value = cooked.get(8..8 + n).ok_or("truncated FMB1 header").and_then(|h| serde_json::from_slice::<Value>(h).map_err(|_| "FMB1 header is not JSON"))?;
         if header["ok"] != json!(true) {
             return Err(format!("MaterialCraft export failed: {}", header["error"].as_str().unwrap_or("unknown error")));
         }

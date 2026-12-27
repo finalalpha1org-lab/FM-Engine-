@@ -900,7 +900,7 @@
     canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
     canvas.addEventListener('pointerdown', (e) => {
-      canvas.focus();
+      canvas.focus({ preventScroll: true });
       try { canvas.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
       const [x, y] = localCoords(e);
       pointers.set(e.pointerId, { x, y, startX: x, startY: y });

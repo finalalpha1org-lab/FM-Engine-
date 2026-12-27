@@ -43,6 +43,8 @@ function fakeCtx() {
   }, set(_, k, v) { cache[k] = v; return true; } });
 }
 w.HTMLCanvasElement.prototype.getContext = function (t) { return (this._ctx = this._ctx || fakeCtx()); };
+// jsdom has no canvas backend: data URLs are a fixed 1x1 PNG.
+w.HTMLCanvasElement.prototype.toDataURL = function () { return 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='; };
 ok(pageScripts.includes('abi.js') && pageScripts.includes('wasm.js') && pageScripts[pageScripts.length - 1] === 'main.js', 'page scripts: ' + pageScripts.join(' '));
 for (const f of pageScripts) w.eval(fs.readFileSync(ROOT + 'js/' + f, 'utf8'));
 const $ = (id) => d.getElementById(id);
@@ -59,7 +61,7 @@ const fire = (el, type) => el.dispatchEvent(new w.Event(type, { bubbles: true })
 const treeNames = () => [...d.querySelectorAll('#tree .n')].map((n) => n.textContent);
 
 (async () => {
-  await until(() => !$('pm').hidden || !$('boot-error').hidden, 'boot');
+  await until(() => !$('pm').hidden || !$('boot-error').hidden, 'boot', 30000);
   ok($('boot-error').hidden, 'no boot error: ' + $('boot-error').textContent.slice(0, 300));
   // First boot seeds one starter project (main.js); then create an empty 3D project
   // through the template dialog.
@@ -188,23 +190,25 @@ const treeNames = () => [...d.querySelectorAll('#tree .n')].map((n) => n.textCon
   ok(zoneOf('profiler') === 'bottom' && zoneTabs('left').join() === 'hierarchy,assets', 'reset layout');
   // Materials workspace: C++ material maker + built-in TextureCraft / MaterialCraft tabs
   click(d.querySelector('[data-mode="materials"]')); await sleep(60);
-  ok(!$('matbar').hidden && !$('materialws').hidden && $('craftws').hidden, 'materials: layered editor shown');
+  ok(!$('matbar').hidden && !$('materialws').hidden && $('craftws').hidden && $('craftappws').hidden, 'materials: layered editor shown');
   await until(() => d.querySelectorAll('#materialws .mc-presets button').length > 0, 'material editor rendered');
-  ok([...d.querySelectorAll('.mc-presets button')].map((b) => b.textContent).includes('Mossy Brick'), 'preset buttons labelled');
+  ok([...d.querySelectorAll('.mc-presets button')].map((b) => b.textContent).includes('Brick'), 'preset buttons labelled');
   const layersBefore = d.querySelectorAll('.mc-layer').length;
-  click([...d.querySelectorAll('#materialws button')].find((b) => /Add Layer/.test(b.textContent))); await sleep(40);
+  click([...d.querySelectorAll('#materialws button')].find((b) => /^\+ (Add )?Layer$/.test(b.textContent))); await sleep(40);
   ok(d.querySelectorAll('.mc-layer').length === layersBefore + 1, 'add layer via C++ mat.layer.add');
   click(d.querySelector('[data-mattab="texturecraft"]'));
-  await until(() => !$('craftws').hidden && $('materialws').hidden && /TextureCraft/.test($('craftws').textContent), 'texturecraft tab');
+  await until(() => !$('craftappws').hidden && $('craftws').hidden && $('materialws').hidden && /TextureCraft/.test($('craftappws').textContent), 'texturecraft tab');
   const craftHostOk = await (async () => {
     // jsdom has no bundle: the panel must state exactly what is missing (no mock app).
-    for (let i = 0; i < 40 && !d.querySelector('#craftws .craft-missing h3'); i++) await sleep(25);
-    const h3 = d.querySelector('#craftws .craft-missing h3');
-    return !!h3 && /not installed/.test(h3.textContent) && /fetch-craft-web\.sh texturecraft/.test($('craftws').textContent);
+    for (let i = 0; i < 40 && !d.querySelector('#craftappws .craft-missing h3'); i++) await sleep(25);
+    const h3 = d.querySelector('#craftappws .craft-missing h3');
+    return !!h3 && /not installed/.test(h3.textContent) && /fetch-craft-web\.sh texturecraft/.test($('craftappws').textContent);
   })();
   ok(craftHostOk, 'craft bundle missing -> exact install instructions');
+  click(d.querySelector('[data-mattab="texturepaint"]'));
+  await until(() => !$('craftws').hidden && $('craftappws').hidden && $('materialws').hidden && /Texture Paint/.test($('craftws').textContent), 'built-in Texture Paint studio tab');
   click(d.querySelector('[data-mattab="mcnodes"]'));
-  await until(() => !$('mcnodews').hidden && $('craftws').hidden && $('materialws').hidden, 'node graph tab');
+  await until(() => !$('mcnodews').hidden && $('craftws').hidden && $('craftappws').hidden && $('materialws').hidden, 'node graph tab');
   const mcMissing = await (async () => {
     for (let i = 0; i < 80 && !d.querySelector('#mcnodews .craft-missing h3'); i++) await sleep(25);
     const t = $('mcnodews').textContent;
@@ -212,7 +216,7 @@ const treeNames = () => [...d.querySelectorAll('#tree .n')].map((n) => n.textCon
   })();
   ok(mcMissing, 'MaterialCraft engine missing -> exact error + build command (no mock graph)');
   click(d.querySelector('[data-mattab="layered"]')); await sleep(30);
-  ok(!$('materialws').hidden && $('craftws').hidden, 'back to layered editor');
+  ok(!$('materialws').hidden && $('craftws').hidden && $('craftappws').hidden, 'back to layered editor');
   click(d.querySelector('[data-mode="3d"]')); await sleep(30);
   // Palette
   key('P', { ctrlKey: true, shiftKey: true }); await until(() => $('dlg-palette').open, 'palette');

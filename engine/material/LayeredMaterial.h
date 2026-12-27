@@ -24,6 +24,8 @@
 #include "../rhi/Material.h"
 #include "../../shared/Json.h"
 
+#include "MaterialGraphEngine.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -35,41 +37,6 @@
 
 namespace fm {
 
-enum class MaterialBlendMode {
-    Normal = 0,
-    Multiply,
-    Screen,
-    Overlay,
-    Add,
-    Subtract,
-    SoftLight,
-    HeightBlend,
-};
-
-inline const char* blendModeName(MaterialBlendMode m) {
-    switch (m) {
-        case MaterialBlendMode::Normal:      return "normal";
-        case MaterialBlendMode::Multiply:    return "multiply";
-        case MaterialBlendMode::Screen:      return "screen";
-        case MaterialBlendMode::Overlay:     return "overlay";
-        case MaterialBlendMode::Add:         return "add";
-        case MaterialBlendMode::Subtract:    return "subtract";
-        case MaterialBlendMode::SoftLight:   return "soft_light";
-        case MaterialBlendMode::HeightBlend: return "height_blend";
-    }
-    return "normal";
-}
-
-inline MaterialBlendMode blendModeFromName(const std::string& s) {
-    if (s == "multiply")     return MaterialBlendMode::Multiply;
-    if (s == "screen")       return MaterialBlendMode::Screen;
-    if (s == "overlay")      return MaterialBlendMode::Overlay;
-    if (s == "add")          return MaterialBlendMode::Add;
-    if (s == "subtract")     return MaterialBlendMode::Subtract;
-    if (s == "soft_light")   return MaterialBlendMode::SoftLight;
-    if (s == "height_blend") return MaterialBlendMode::HeightBlend;
-    return MaterialBlendMode::Normal;
-}
 
 enum class MaterialMaskType {
     None = 0,
@@ -213,6 +180,9 @@ public:
     std::uint64_t version = 1;
     std::string preset = "clean_pbr";  // last smart-material preset applied
     MaterialSource source;               // optional bottom-of-stack maps (MaterialCraft / TextureCraft)
+    bool useGraph = false;             // true when Material Nodes graph overrides layer stack
+    std::string graphNodesJson = "[]"; // JSON array of MaterialNode descriptors
+    std::string graphWiresJson = "[]"; // JSON array of wire links {from,out,to,in}
 
     // Procedural fill patterns understood by samplePattern() (UI lists come from here).
     static const std::vector<std::string>& patternNames() {
@@ -410,10 +380,30 @@ public:
         nextLayerUid_ = int(layers_.size()) + 1;
     }
 
-    // Evaluates the stacked layers into full PBR channels (Albedo, Normal, Roughness, Metallic, AO, Height).
+    // Evaluates either the MaterialCraft-parity DAG (when useGraph is true) or the stacked
+    // TextureCraft layers into full PBR channels (Albedo, Normal, Roughness, Metallic, AO, Height).
     BakedMaterialMaps bakeChannels(int width, int height) const {
         const int w = std::max(4, width);
         const int h = std::max(4, height);
+        if (useGraph && !graphNodesJson.empty()) {
+            std::vector<MaterialGraphNode> gNodes;
+            std::vector<MaterialGraphWire> gWires;
+            if (MaterialGraphEngine::parseGraph(graphNodesJson, graphWiresJson, gNodes, gWires)) {
+                static MaterialGraphEngine s_graphEngine;
+                BakedGraphMaps gm = s_graphEngine.evaluate(gNodes, gWires, w, h);
+                BakedMaterialMaps out;
+                out.width = gm.width;
+                out.height = gm.height;
+                out.albedo = std::move(gm.albedo);
+                out.normal = std::move(gm.normal);
+                out.roughness = std::move(gm.roughness);
+                out.metallic = std::move(gm.metallic);
+                out.ao = std::move(gm.ao);
+                out.heightMap = std::move(gm.heightMap);
+                out.summary = gm.summary;
+                return out;
+            }
+        }
         BakedMaterialMaps out;
         out.width = w;
         out.height = h;
@@ -661,6 +651,17 @@ public:
             {"emissiveEnergy", JsonValue::makeNumber(emissiveEnergy)},
             {"version", JsonValue::makeNumber(double(version))},
             {"preset", JsonValue::makeString(preset)},
+            {"useGraph", JsonValue::makeBool(useGraph)},
+            {"graphNodes", [&]() {
+                JsonValue parsed = JsonValue::makeArray({});
+                if (parseJson(graphNodesJson, parsed) && parsed.type() == JsonValue::Type::Array) return parsed;
+                return JsonValue::makeArray({});
+            }()},
+            {"graphWires", [&]() {
+                JsonValue parsed = JsonValue::makeArray({});
+                if (parseJson(graphWiresJson, parsed) && parsed.type() == JsonValue::Type::Array) return parsed;
+                return JsonValue::makeArray({});
+            }()},
             {"layers", JsonValue::makeArray(std::move(arr))},
             {"source", sourceJson()},
         });
@@ -726,6 +727,9 @@ public:
             }
         }
         if (auto* x = v.find("preset")) if (x->type() == JsonValue::Type::String) out.preset = x->asString();
+        if (auto* x = v.find("useGraph")) if (x->type() == JsonValue::Type::Bool) out.useGraph = x->asBool();
+        if (auto* x = v.find("graphNodes")) if (x->type() == JsonValue::Type::Array) out.graphNodesJson = serializeJson(*x);
+        if (auto* x = v.find("graphWires")) if (x->type() == JsonValue::Type::Array) out.graphWiresJson = serializeJson(*x);
         if (auto* x = v.find("version")) if (x->type() == JsonValue::Type::Number && x->asNumber() >= 1.0) out.version = std::uint64_t(x->asNumber());
         if (auto* x = v.find("source")) sourceFromValue(*x, out.source);
         if (auto* arr = v.find("layers")) {
@@ -873,25 +877,7 @@ private:
     }
 
     static Vec4 blendColor(const Vec4& dst, const Vec4& src, MaterialBlendMode mode, float alpha) {
-        auto ch = [&](float a, float b) -> float {
-            switch (mode) {
-                case MaterialBlendMode::Normal:      return b;
-                case MaterialBlendMode::Multiply:    return a * b;
-                case MaterialBlendMode::Screen:      return 1.0f - (1.0f - a) * (1.0f - b);
-                case MaterialBlendMode::Overlay:     return (a < 0.5f) ? (2.0f * a * b) : (1.0f - 2.0f * (1.0f - a) * (1.0f - b));
-                case MaterialBlendMode::Add:         return fm::clamp(a + b, 0.0f, 1.0f);
-                case MaterialBlendMode::Subtract:    return fm::clamp(a - b, 0.0f, 1.0f);
-                case MaterialBlendMode::SoftLight:   return (1.0f - 2.0f * b) * a * a + 2.0f * b * a;
-                case MaterialBlendMode::HeightBlend: return b;
-            }
-            return b;
-        };
-        return Vec4(
-            lerp(dst.x, ch(dst.x, src.x), alpha),
-            lerp(dst.y, ch(dst.y, src.y), alpha),
-            lerp(dst.z, ch(dst.z, src.z), alpha),
-            1.0f
-        );
+        return blendColor32(dst, src, mode, alpha);
     }
 };
 

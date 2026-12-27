@@ -1,4 +1,5 @@
 #include "material/LayeredMaterial.h"
+#include "material/TexturePaintEngine.h"
 
 #include <cmath>
 #include <iostream>
@@ -199,6 +200,80 @@ int main() {
         LayeredMaterial b2;
         check(LayeredMaterial::fromValue(bad, b2) && !b2.source.active(), "unknown source kind ignored");
         (void)flatN;
+    }
+
+    // ---- MaterialCraft C++ DAG + cache + 32 TextureCraft blend modes ----
+    {
+        check(MaterialGraphEngine::supportedKinds().size() == 25, "25 MaterialCraft-parity node kinds registered");
+        check(allBlendModeNames().size() == 32, "all 32 TextureCraft blend modes registered");
+        // Exact Rust blend.rs SoftLight W3C check
+        check(std::fabs(blendScalar32(MaterialBlendMode::SoftLight, 0.25f, 0.3f) - (0.25f - 0.4f * 0.25f * 0.75f)) < 1e-5f, "SoftLight matches W3C (dark)");
+        check(std::fabs(blendScalar32(MaterialBlendMode::SoftLight, 0.5f, 0.7f) - (0.5f + 0.4f * (std::sqrt(0.5f) - 0.5f))) < 1e-5f, "SoftLight matches W3C (light)");
+        // Exact Rust histogram_scan.rs boundary check
+        check(fm::material::histogramScanExact(1.0f, 0.0f, 1.0f) == 0.0f, "histogramScan position 0 is black");
+        check(fm::material::histogramScanExact(0.0f, 1.0f, 1.0f) == 1.0f, "histogramScan position 1 is white");
+        check(std::fabs(fm::material::histogramScanExact(0.7f, 0.5f, 0.5f) - 0.9f) < 1e-5f, "histogramScan mid ramp exact");
+        // TexturePaintEngine.h C++ brush presets & alpha shapes
+        check(fm::material::textureCraftBrushPresets().size() == 17, "all 17 TextureCraft brush presets ported to C++");
+        {
+            fm::material::BrushSettings bs = fm::material::applyBrushPreset({}, "spray");
+            check(bs.alpha == fm::material::BrushAlpha::Spray && bs.jitterAngle > 0.5f, "brush preset applies alpha & jitter");
+            fm::material::PaintBuffer pb;
+            pb.reset(32, 0, 0, 0, 0);
+            bs.sizePx = 12.0f;
+            pb.stampDab(16.0f, 16.0f, bs, 255, 128, 64, false, 7u);
+            int sprayAlphaSum = 0;
+            for (std::size_t i = 3; i < pb.rgba.size(); i += 4) sprayAlphaSum += pb.rgba[i];
+            check(sprayAlphaSum > 0, "spray brush stamps procedural speckles");
+            pb.reset(32, 0, 0, 0, 0);
+            bs = fm::material::applyBrushPreset({}, "basic_hard");
+            bs.sizePx = 12.0f;
+            pb.stampDab(0.0f, 0.0f, bs, 255, 128, 64, false, 7u);
+            check(pb.rgba[3] > 0 && pb.rgba[(31 * 32 + 31) * 4 + 3] > 0, "seamless stamp wraps across tile seam");
+        }
+        for (const auto& modeName : allBlendModeNames()) {
+            MaterialBlendMode bm = blendModeFromName(modeName);
+            Vec4 out = blendColor32(Vec4(0.35f, 0.55f, 0.75f, 1.0f), Vec4(0.65f, 0.25f, 0.45f, 1.0f), bm, 0.7f, 12345u);
+            check(out.x >= 0.0f && out.x <= 1.0f && out.y >= 0.0f && out.y <= 1.0f && out.z >= 0.0f && out.z <= 1.0f,
+                  (std::string("blend mode bounded: ") + modeName).c_str());
+        }
+
+        LayeredMaterial gm;
+        gm.useGraph = true;
+        gm.graphNodesJson = R"([
+            {"id":"b","kind":"Brick","params":{"scaleX":4,"scaleY":4,"mortar":0.08,"seed":7}},
+            {"id":"n","kind":"FBMNoise","params":{"scale":4,"octaves":3,"gain":0.5,"seed":19}},
+            {"id":"w","kind":"Warp","params":{"intensity":0.08}},
+            {"id":"h","kind":"HistogramScan","params":{"position":0.5,"contrast":0.7}},
+            {"id":"sh","kind":"Sharpen","params":{"intensity":0.6}},
+            {"id":"em","kind":"Emboss","params":{"intensity":4.0,"angle":45}},
+            {"id":"nrm","kind":"NormalFromHeight","params":{"intensity":1.8,"directx":true}},
+            {"id":"ao","kind":"AOFromHeight","params":{"depth":1.2}},
+            {"id":"out","kind":"OutputPBR","params":{"albedo":[0.7,0.3,0.2],"roughness":0.6,"metallic":0.1}}
+        ])";
+        gm.graphWiresJson = R"([
+            {"from":"b","out":"out","to":"w","in":"in"},
+            {"from":"n","out":"out","to":"w","in":"warp"},
+            {"from":"w","out":"out","to":"h","in":"in"},
+            {"from":"h","out":"out","to":"out","in":"height"},
+            {"from":"h","out":"out","to":"nrm","in":"in"},
+            {"from":"nrm","out":"out","to":"out","in":"normal"},
+            {"from":"h","out":"out","to":"ao","in":"in"},
+            {"from":"ao","out":"out","to":"out","in":"ao"},
+            {"from":"h","out":"out","to":"out","in":"albedo"}
+        ])";
+        BakedMaterialMaps gMaps = gm.bakeChannels(16, 16);
+        check(gMaps.width == 16 && gMaps.height == 16, "C++ DAG bakeChannels dimensions match");
+        check(gMaps.albedo.data_size() == 16 * 16 * 4, "C++ DAG albedo buffer valid");
+
+        MaterialGraphEngine eng;
+        std::vector<MaterialGraphNode> gn;
+        std::vector<MaterialGraphWire> gw;
+        check(MaterialGraphEngine::parseGraph(gm.graphNodesJson, gm.graphWiresJson, gn, gw), "C++ DAG parses JSON");
+        BakedGraphMaps cook1 = eng.evaluate(gn, gw, 16, 16);
+        BakedGraphMaps cook2 = eng.evaluate(gn, gw, 16, 16);
+        check(cook1.nodesCooked > 0, "C++ DAG initial cook processes nodes");
+        check(cook2.cacheHits > 0 && cook2.nodesCooked == 0, "C++ DAG repeat cook hits content-addressed cache");
     }
 
     std::cout << "layered_material_test: " << g_pass << " passed, " << g_fail << " failed\n";

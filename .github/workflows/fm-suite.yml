@@ -213,7 +213,7 @@ jobs:
           assert not missing, f"craft apps not found by fm_editor: {missing}"
           EOF
 
-      - name: Desktop UI end-to-end (real fm_editor server + craft-host.js, jsdom)
+      - name: Desktop UI end-to-end (real fm_editor server + craft-apps.js, jsdom)
         if: runner.os == 'Linux'
         run: |
           npm install --no-save --no-package-lock jsdom@24 >/dev/null
