@@ -1,0 +1,16 @@
+[submodule "third_party/materialcraft"]
+	path = third_party/materialcraft
+	url = https://github.com/storytold/materialcraft.git
+	shallow = true
+[submodule "third_party/texturecraft"]
+	path = third_party/texturecraft
+	url = https://github.com/storytold/texturecraft.git
+	shallow = true
+[submodule "third_party/craft-fonts"]
+	path = third_party/craft-fonts
+	url = https://github.com/storytold/craft-fonts.git
+	shallow = true
+[submodule "third_party/webview"]
+	path = third_party/webview
+	url = https://github.com/webview/webview.git
+	shallow = true

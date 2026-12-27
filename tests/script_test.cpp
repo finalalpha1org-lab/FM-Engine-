@@ -93,7 +93,7 @@ int main(){
         out << comp.cppSource();
         out.close();
         // Compile the generated code
-        int rc = system("g++ -std=c++17 -I engine -I engine/core /tmp/generated_script.cpp -o /tmp/generated_script 2>/tmp/gen_err.txt");
+        int rc = system("g++ -std=c++20 -I engine -I engine/core /tmp/generated_script.cpp -o /tmp/generated_script 2>/tmp/gen_err.txt");
         CHECK(rc == 0, "script: generated C++ compiles");
     }
     { // 10. Multi-arg set with 1 and 2 numbers
@@ -179,7 +179,7 @@ int main(){
       std::ofstream out("/tmp/generated_var.cpp");
       out << comp.cppSource();
       out.close();
-      int rc = system("g++ -std=c++17 -I engine -I engine/core /tmp/generated_var.cpp -o /tmp/generated_var 2>/tmp/gen_var_err.txt");
+      int rc = system("g++ -std=c++20 -I engine -I engine/core /tmp/generated_var.cpp -o /tmp/generated_var 2>/tmp/gen_var_err.txt");
       CHECK(rc == 0, "script: var: generated C++ compiles"); }
 
     // 18. Syntax error: missing expression after set
@@ -347,7 +347,7 @@ int main(){
       std::ofstream out("/tmp/generated_loop_func.cpp");
       out << comp.cppSource();
       out.close();
-      int rc = system("g++ -std=c++17 -I engine -I engine/core /tmp/generated_loop_func.cpp -o /tmp/generated_loop_func 2>/tmp/gen_lf_err.txt");
+      int rc = system("g++ -std=c++20 -I engine -I engine/core /tmp/generated_loop_func.cpp -o /tmp/generated_loop_func 2>/tmp/gen_lf_err.txt");
       CHECK(rc == 0, "script: func+loop: generated C++ compiles"); }
 
     // 33. Syntax error: func missing name
@@ -569,7 +569,7 @@ int main(){
       std::ofstream out("/tmp/generated_all.cpp");
       out << comp.cppSource();
       out.close();
-      int rc = system("g++ -std=c++17 -I engine -I engine/core /tmp/generated_all.cpp -o /tmp/generated_all 2>/tmp/gen_all_err.txt");
+      int rc = system("g++ -std=c++20 -I engine -I engine/core /tmp/generated_all.cpp -o /tmp/generated_all 2>/tmp/gen_all_err.txt");
       CHECK(rc == 0, "script: all: generated C++ compiles"); }
 
     // === Compound Assignments ===
@@ -814,7 +814,7 @@ int main(){
         std::ofstream out("/tmp/generated_adv.cpp");
         out << comp.cppSource();
         out.close();
-        int rc = system("g++ -std=c++17 -I engine -I engine/core /tmp/generated_adv.cpp -o /tmp/generated_adv 2>/tmp/gen_adv_err.txt");
+        int rc = system("g++ -std=c++20 -I engine -I engine/core /tmp/generated_adv.cpp -o /tmp/generated_adv 2>/tmp/gen_adv_err.txt");
         CHECK(rc == 0, "script: all: generated C++ compiles");
     }
 

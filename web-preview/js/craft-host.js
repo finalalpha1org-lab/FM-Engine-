@@ -24,12 +24,15 @@
       blurb: 'Layered PBR texture painting: brushes, fill layers, smart masks, map export.',
       repo: 'https://github.com/storytold/texturecraft',
       importDir: 'res://textures/texturecraft/',
+      // Files the PC app opens from the command line (texturecraft [project.tcraft | mesh]).
+      opens: /\.(tcraft|glb|gltf|obj|fbx|ply|stl)$/i,
     },
     materialcraft: {
       title: 'MaterialCraft',
       blurb: 'Node-based procedural materials (Material Maker / Designer style graphs).',
       repo: 'https://github.com/storytold/materialcraft',
       importDir: 'res://materials/materialcraft/',
+      opens: /\.(mcraft|sbs)$/i,
     },
   };
 
@@ -78,6 +81,12 @@
     let sendToProject = true;
     const frames = {};      // app -> iframe (kept alive across tab switches)
     const received = [];    // recent imports (shown in the status strip)
+    // Desktop (fm_editor): the bundled PC apps instead of the web builds.
+    const desktop = api.desktop || null;
+    let deskInfo = null;    // /__fm/info reply
+    const handoff = {};     // app -> {dir, files, error}
+    const seen = {};        // app -> Map(name -> "size:age-bucket") already imported or present at start
+    let pollTimer = null;
 
     async function loadManifest() {
       try {
@@ -147,9 +156,105 @@
     stage.append(msgSlot);
     hostEl.replaceChildren(barSlot, stage, statusSlot);
 
+    // ---- Desktop mode -------------------------------------------------------------------
+    async function deskRefresh(autoImport) {
+      if (!deskInfo) deskInfo = await desktop.info();
+      const r = await desktop.files(active);
+      const app = active;
+      handoff[app] = r.ok ? { dir: r.dir, files: r.files, error: '' } : { dir: '', files: [], error: r.error };
+      if (r.ok) {
+        const first = !seen[app];
+        if (first) seen[app] = new Map();
+        for (const f of r.files) {
+          const key = f.size + ':' + Math.floor(f.ageSeconds / 2);
+          const prev = seen[app].get(f.name);
+          // A file saved after the panel opened (new name, or a newer write) is imported automatically.
+          const fresh = !first && prev === undefined ? true : (prev !== undefined && prev.split(':')[0] !== String(f.size));
+          seen[app].set(f.name, key);
+          if (autoImport && sendToProject && fresh) await deskImport(app, f.name);
+        }
+      }
+      render();
+    }
+
+    async function deskImport(app, name) {
+      const r = await desktop.read(app, name);
+      if (!r.ok) { api.onToast(APPS[app].title + ': ' + r.error); return; }
+      onFile(app, name, r.bytes);
+    }
+
+    async function deskOpen(app, projectPath) {
+      let r;
+      if (projectPath) {
+        let bytes;
+        try { bytes = api.readProjectFile(projectPath); } catch (e) { api.onToast('Cannot read ' + projectPath + ': ' + e.message); return; }
+        r = await desktop.open(app, { name: safeName(projectPath), bytes });
+        // The file we just handed over is not an export: never import it back.
+        if (r.ok) { if (!seen[app]) seen[app] = new Map(); seen[app].set(safeName(projectPath), bytes.length + ':0'); }
+      } else {
+        r = await desktop.open(app);
+      }
+      if (r.ok) api.onToast('Opened ' + APPS[app].title + (r.file ? ' with ' + r.file : '') + ' (pid ' + r.pid + ')');
+      else api.onToast(APPS[app].title + ': ' + r.error);
+      deskInfo = await desktop.info();
+      render();
+    }
+
+    function desktopPanel(app) {
+      const info = APPS[app];
+      const d = deskInfo && deskInfo.ok ? deskInfo.apps.find((a) => a.id === app) : null;
+      const h = handoff[app];
+      if (!deskInfo) return el('div', { class: 'craft-missing', text: 'Asking the desktop host about ' + info.title + '…' });
+      if (!deskInfo.ok) return el('div', { class: 'craft-missing' }, el('h3', { text: 'Desktop host error' }), el('p', { class: 'mono', text: deskInfo.error }));
+      const projectFiles = api.listProjectFiles ? api.listProjectFiles().filter((p) => info.opens.test(p)) : [];
+      let pick = projectFiles[0] || '';
+      return el('div', { class: 'craft-desk' },
+        el('h3', { text: info.title + ' — PC app (bundled with FM Engine)' }),
+        d && d.found
+          ? el('p', { class: 'mono dim', text: d.path + (d.running ? '  ·  running (control port ' + d.port + ')' : '') })
+          : el('div', { class: 'craft-missing' },
+            el('p', { text: info.title + ' was not found beside FM Engine. Looked in:' }),
+            el('pre', { class: 'mono', text: d ? d.candidates.join('\n') : '?' }),
+            el('p', { text: 'Release builds include it; for a source build run tools/build-craft-apps.sh.' })),
+        el('div', { class: 'craft-desk-actions' },
+          el('button', { class: 'primary', text: 'Open ' + info.title, disabled: !(d && d.found), onclick: () => deskOpen(app) }),
+          projectFiles.length
+            ? el('span', { class: 'craft-desk-pick' },
+              el('select', { onchange: (e) => { pick = e.target.value; } }, projectFiles.map((p) => el('option', { value: p, text: p }))),
+              el('button', { text: 'Open in ' + info.title, disabled: !(d && d.found), onclick: () => deskOpen(app, pick) }))
+            : null),
+        el('h4', { text: 'Hand-off folder' }),
+        el('p', { class: 'dim', text: 'Save or export from ' + info.title + ' into this folder; new files are imported into ' + info.importDir +
+          (sendToProject ? ' automatically.' : ' when you click Import.') }),
+        el('pre', { class: 'mono', text: (h && h.dir) || (deskInfo.workDir + '/' + info.title) }),
+        h && h.error ? el('p', { class: 'mono', text: h.error }) : null,
+        h && h.files.length
+          ? el('table', { class: 'craft-desk-files' }, h.files.map((f) => el('tr', {},
+            el('td', { class: 'mono', text: f.name }),
+            el('td', { class: 'dim', text: f.size + ' B' }),
+            el('td', {}, el('button', { text: 'Import', onclick: () => deskImport(app, f.name) })))))
+          : el('p', { class: 'dim', text: 'No files yet.' }),
+        el('button', { text: 'Refresh', onclick: () => deskRefresh(false) }));
+    }
+
     function render() {
       if (hostEl.hidden) return;
       const info = APPS[active];
+      if (desktop) {
+        barSlot.replaceChildren(el('div', { class: 'craft-bar' },
+          el('span', { class: 'craft-title', text: info.title + ' (PC)' }),
+          el('span', { class: 'dim grow', text: info.blurb }),
+          el('label', { class: 'craft-toggle', title: 'Import files saved into the hand-off folder into ' + info.importDir },
+            el('input', { type: 'checkbox', checked: sendToProject, onchange: (e) => { sendToProject = e.target.checked; render(); } }),
+            ' Import hand-off files')));
+        for (const f of Object.values(frames)) f.hidden = true;
+        msgSlot.hidden = false;
+        msgSlot.replaceChildren(desktopPanel(active));
+        statusSlot.replaceChildren(received.length
+          ? el('div', { class: 'craft-status mono' }, received.map((r) => el('span', { text: '✓ ' + r.path + ' (' + r.size + ' B)' })))
+          : '');
+        return;
+      }
       const m = manifest && manifest[active];
       barSlot.replaceChildren(el('div', { class: 'craft-bar' },
         el('span', { class: 'craft-title', text: info.title + (m ? ' ' + m.version : '') }),
@@ -173,6 +278,11 @@
     return {
       show(app) {
         if (APPS[app]) active = app;
+        if (desktop) {
+          deskRefresh(false);
+          if (!pollTimer) pollTimer = setInterval(() => { if (!hostEl.hidden) deskRefresh(true); }, 3000);
+          return;
+        }
         if (manifest === null) loadManifest(); else render();
       },
       render,
@@ -180,6 +290,9 @@
       // exposed for tests
       _installBridge: installBridge,
       _onFile: onFile,
+      _deskRefresh: deskRefresh,
+      _deskOpen: deskOpen,
+      stop() { if (pollTimer) clearInterval(pollTimer); pollTimer = null; },
     };
   }
 

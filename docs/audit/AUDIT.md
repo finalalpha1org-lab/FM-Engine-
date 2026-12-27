@@ -93,7 +93,7 @@ Size of each engine module, as classified by [`data/files.csv`](data/files.csv):
 
 ### 2.2 Build configuration
 
-- `CMakeLists.txt` sets C++17. `FMEngineCore` is an **INTERFACE** library: no sources, and include directories for only 9 of the 20 modules.
+- `CMakeLists.txt` set C++17 at audit time (C++20 since 2026-12-27). `FMEngineCore` is an **INTERFACE** library: no sources, and include directories for only 9 of the 20 modules.
 - The optional OpenGL and Vulkan libraries are OFF by default. `FMEngineWebGPU` is built unconditionally.
 - There are 227 `add_executable` targets: 225 tests, `fm_engine_demo` and `fm_doctool`.
 - There is no `enable_testing()`. Only 2 `add_test` calls exist.

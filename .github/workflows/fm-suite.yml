@@ -1,0 +1,251 @@
+name: FM Engine Suite (desktop .exe)
+
+# The whole FM Engine software suite as one download per OS:
+#
+#   FM-Engine/
+#     fm_editor(.exe)          desktop editor window (C++20, webview) - start here
+#     fm_engine(.exe)          engine runtime/demo
+#     editor/                  editor UI + the C++ engine compiled to Wasm (served on 127.0.0.1)
+#     MaterialCraft/           MaterialCraft v0.5.0 PC app + CLI, built from third_party/materialcraft
+#     TextureCraft/            TextureCraft v0.7.4 PC app + CLI, built from third_party/texturecraft
+#     LICENSE, THIRD_PARTY_NOTICES.md
+#
+# Everything is compiled from this repository (git submodules pinned to the stable releases);
+# nothing is downloaded at run time.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    paths:
+      - 'desktop/**'
+      - 'tests/desktop/**'
+      - 'tests/desktop_editor_test.cpp'
+      - 'tests/web/desktop_e2e.cjs'
+      - 'tools/build-craft-apps.sh'
+      - 'tools/ci/craft_live_smoke.py'
+      - 'third_party/**'
+      - '.gitmodules'
+      - 'web-preview/**'
+      - 'CMakeLists.txt'
+      - '.github/workflows/fm-suite.yml'
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fm-suite-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Editor UI + C++ engine (Wasm) - identical for every OS.
+  # ---------------------------------------------------------------------------
+  editor-web:
+    name: Editor UI + engine (Wasm)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install zig 0.14.1
+        run: python -m pip install ziglang==0.14.1
+      - name: Build wasm/fm_engine.js (C++20 -> Wasm)
+        run: FM_WASM_TOOLCHAIN=zig web-preview/build-wasm.sh
+      - name: Verify the artifact
+        run: node tools/ci/verify_web_artifact.mjs web-preview
+      # Built-in node graph / layer stack engines of the editor (Rust -> Wasm, same sources).
+      - name: Rust stable + wasm32
+        run: |
+          rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown --no-self-update
+          rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/wasm-bindgen
+            build/materialcraft-src/target
+            build/texturecraft-src/target
+          key: fm-suite-bridges-${{ hashFiles('tools/materialcraft-bridge/**', 'tools/texturecraft-bridge/**', 'tools/build-craft-bridge.sh') }}
+          restore-keys: fm-suite-bridges-
+      - name: MaterialCraft / TextureCraft editor bridges (wasm)
+        env:
+          CARGO_TERM_COLOR: never
+        run: |
+          set -o pipefail
+          for app in materialcraft texturecraft; do
+            v=$(python3 -c "import re;print(re.search(r'name = \"wasm-bindgen\"\nversion = \"([^\"]+)\"', open('third_party/$app/Cargo.lock').read()).group(1))")
+            have=$( (wasm-bindgen --version 2>/dev/null || true) | awk '{print $2}')
+            [ "$have" = "$v" ] || cargo install wasm-bindgen-cli --version "$v" --locked --force
+            tools/build-craft-bridge.sh $app web 2>&1 | tee /tmp/$app-web.log \
+              || { python3 tools/ci/annotate_log.py /tmp/$app-web.log "$app wasm bridge"; exit 1; }
+          done
+      - name: Stage editor/
+        run: |
+          mkdir -p editor/wasm
+          cp web-preview/index.html editor/
+          cp -R web-preview/js web-preview/vendor editor/
+          cp web-preview/wasm/fm_engine.js editor/wasm/
+          for app in materialcraft texturecraft; do cp -R web-preview/wasm/$app editor/wasm/$app; done
+          node tools/ci/verify_web_artifact.mjs editor
+          du -sh editor
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fm-editor-web
+          path: editor/
+          if-no-files-found: error
+          retention-days: 7
+
+  # ---------------------------------------------------------------------------
+  # Per OS: craft apps (Rust) + fm_editor/fm_engine (C++20) -> one package.
+  # ---------------------------------------------------------------------------
+  suite:
+    name: Suite ${{ matrix.name }}
+    needs: editor-web
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: windows-x64, os: windows-latest, exe: .exe, archive: zip }
+          - { name: linux-x64, os: ubuntu-22.04, exe: '', archive: tar.gz }
+          - { name: macos-arm64, os: macos-latest, exe: '', archive: tar.gz }
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: 0
+      SUITE: dist/FM-Engine
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true   # third_party/{materialcraft,texturecraft,craft-fonts,webview} at their pins
+
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libwayland-dev libx11-dev libxrandr-dev libxi-dev libgl1-mesa-dev \
+            libasound2-dev libdbus-1-dev pkg-config \
+            libwebkit2gtk-4.1-dev libgtk-3-dev \
+            xvfb mesa-vulkan-drivers libvulkan1
+
+      - name: Rust stable
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustc --version && cargo --version
+
+      - name: Cache cargo + craft app builds
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            build/materialcraft-target
+            build/texturecraft-target
+          key: fm-suite-${{ matrix.name }}-mc-c913d46-tc-a9bcffc-${{ hashFiles('tools/build-craft-apps.sh') }}
+          restore-keys: fm-suite-${{ matrix.name }}-mc-c913d46-tc-a9bcffc-
+
+      - name: Build MaterialCraft + TextureCraft (PC apps, from third_party/)
+        run: |
+          set -o pipefail
+          tools/build-craft-apps.sh "$SUITE" all 2>&1 | tee craft.log \
+            || { $(command -v python3 || command -v python) tools/ci/annotate_log.py craft.log "craft apps ${{ matrix.name }}"; exit 1; }
+
+      - name: Configure + build fm_editor and fm_engine (C++20)
+        run: |
+          set -o pipefail
+          cmake -B build/cmake -DCMAKE_BUILD_TYPE=Release -DFM_TEST_SANITIZERS=OFF 2>&1 | tee cmake.log
+          cmake --build build/cmake --config Release --parallel \
+            --target fm_editor fm_engine_demo desktop_editor_test fake_craft_app 2>&1 | tee -a cmake.log \
+            || { $(command -v python3 || command -v python) tools/ci/annotate_log.py cmake.log "fm_editor ${{ matrix.name }}"; exit 1; }
+          grep -E "fm_editor: " cmake.log || true
+
+      - name: Desktop host tests
+        run: ctest --test-dir build/cmake -C Release -R desktop_editor_test --output-on-failure
+
+      - name: Stage the suite
+        run: |
+          set -euo pipefail
+          bin=build/cmake; [ -d build/cmake/Release ] && bin=build/cmake/Release
+          cp "$bin/fm_editor${{ matrix.exe }}" "$SUITE/"
+          cp "$bin/fm_engine_demo${{ matrix.exe }}" "$SUITE/fm_engine${{ matrix.exe }}"
+          cp LICENSE THIRD_PARTY_NOTICES.md "$SUITE/"
+          mkdir -p "$SUITE/third_party_licenses"
+          cp third_party/webview/LICENSE "$SUITE/third_party_licenses/webview-LICENSE.txt"
+          cat > "$SUITE/README.txt" <<'EOF'
+          FM Engine suite
+          ===============
+          Start fm_editor (fm_editor.exe on Windows). The Materials workspace opens the bundled
+          MaterialCraft and TextureCraft PC apps (folders beside this file) in one click; files you
+          save into the hand-off folder (Documents/FM Engine/Craft/<App>) come back into the project.
+          Windows needs the Microsoft Edge WebView2 Runtime (preinstalled on Windows 10/11).
+          Linux needs libwebkit2gtk-4.1 (Ubuntu 22.04+: sudo apt install libwebkit2gtk-4.1-0).
+          EOF
+      - uses: actions/download-artifact@v4
+        with:
+          name: fm-editor-web
+          path: dist/FM-Engine/editor
+
+      - name: Self-test (packaged layout)
+        run: |
+          set -euo pipefail
+          "$SUITE/fm_editor${{ matrix.exe }}" --self-test | tee selftest.json
+          $(command -v python3 || command -v python) - <<'EOF'
+          import json
+          info = json.load(open("selftest.json"))
+          missing = [a["id"] for a in info["apps"] if not a["found"]]
+          for a in info["apps"]:
+              print(a["id"], "->", a["path"])
+          assert not missing, f"craft apps not found by fm_editor: {missing}"
+          EOF
+
+      - name: Desktop UI end-to-end (real fm_editor server + craft-host.js, jsdom)
+        if: runner.os == 'Linux'
+        run: |
+          npm install --no-save --no-package-lock jsdom@24 >/dev/null
+          FM_EDITOR="$SUITE/fm_editor" FAKE_CRAFT=build/cmake/fake_craft_app node tests/web/desktop_e2e.cjs
+
+      # The real apps need a display + a wgpu adapter: Xvfb + Mesa lavapipe on Linux. Reported, not
+      # blocking (software rendering on shared runners can be refused by wgpu).
+      - name: Live smoke - fm_editor drives the real MaterialCraft / TextureCraft
+        if: runner.os == 'Linux'
+        continue-on-error: true
+        run: xvfb-run -a -s "-screen 0 1600x1000x24" python3 tools/ci/craft_live_smoke.py "$SUITE"
+
+      - name: Package
+        run: |
+          set -euo pipefail
+          cd dist
+          if [ "${{ matrix.archive }}" = zip ]; then
+            7z a -r "../fm-engine-suite-${{ matrix.name }}.zip" FM-Engine >/dev/null
+          else
+            tar -czf "../fm-engine-suite-${{ matrix.name }}.tar.gz" FM-Engine
+          fi
+          cd .. && ls -la fm-engine-suite-*
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fm-engine-suite-${{ matrix.name }}
+          path: fm-engine-suite-${{ matrix.name }}.${{ matrix.archive }}
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Attach to the release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" "fm-engine-suite-${{ matrix.name }}.${{ matrix.archive }}" --clobber

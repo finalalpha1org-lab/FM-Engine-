@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build an FM <-> ArtCraft bridge from the app's own source at a pinned tag:
+# Build an FM <-> ArtCraft bridge from the app's in-tree source (third_party/<app>, pinned tag):
 #
 #   tools/build-craft-bridge.sh materialcraft web|native|test
 #   tools/build-craft-bridge.sh texturecraft  web|native|test
@@ -11,7 +11,7 @@
 # The bridge crate (tools/<app>-bridge) is compiled *inside* the app's workspace so it uses the
 # app's own Cargo.lock, [patch.crates-io] overrides and release profiles.
 #
-# Needs: git, python3, cargo (stable; the apps use edition 2024), and for `web` the
+# Needs: git, tar, python3, cargo (stable; the apps use edition 2024), and for `web` the
 # wasm32-unknown-unknown target plus wasm-bindgen-cli matching the app's Cargo.lock.
 set -euo pipefail
 
@@ -39,22 +39,21 @@ case "$MODE" in web|native|test) ;; *) die "usage: $0 $APP web|native|test" ;; e
 CRATE="fm-$APP-bridge"
 LIB="fm_${APP}_bridge"
 OUTNAME="fm_$APP"
-REPO="https://github.com/storytold/$APP.git"
+VENDOR="$ROOT/third_party/$APP"
 command -v cargo >/dev/null || die "cargo not found (install Rust: https://rustup.rs)"
 
-if [ ! -d "$SRC/.git" ]; then
-  # init + fetch instead of clone: $SRC may already hold a restored build cache (target/).
-  echo "[FM Engine] fetching $APP $TAG into $SRC"
-  mkdir -p "$SRC"
-  git -C "$SRC" init --quiet
-  git -C "$SRC" remote add origin "$REPO"
-fi
-git -C "$SRC" fetch --quiet --depth 1 origin "$COMMIT" 2>/dev/null || git -C "$SRC" fetch --quiet origin "refs/tags/$TAG:refs/tags/$TAG"
-git -C "$SRC" checkout --quiet --force "$COMMIT"
-got="$(git -C "$SRC" rev-parse HEAD)"
-[ "$got" = "$COMMIT" ] || die "$APP checkout is $got, expected $COMMIT ($TAG)"
+# The app's full source is in-tree (git submodule third_party/<app>, pinned). Nothing is downloaded
+# here: the build tree is a copy of the pinned commit (keeping any cached target/), so the bridge can
+# be added as a workspace member without touching the submodule.
+[ -e "$VENDOR/.git" ] || die "$VENDOR is empty: run  git submodule update --init --depth 1 third_party/$APP"
+got="$(git -C "$VENDOR" rev-parse HEAD)"
+[ "$got" = "$COMMIT" ] || die "third_party/$APP is at $got, expected $COMMIT ($TAG): run  git submodule update --init third_party/$APP"
+mkdir -p "$SRC"
+find "$SRC" -mindepth 1 -maxdepth 1 ! -name target -exec rm -rf {} +
+git -C "$VENDOR" archive --format=tar "$COMMIT" | tar -x -C "$SRC"
+echo "[FM Engine] $APP $TAG source: third_party/$APP ($COMMIT)"
 
-# Add the bridge as a workspace member (idempotent: the checkout is reset above). Handles both the
+# Add the bridge as a workspace member (idempotent: the tree is re-extracted above). Handles both the
 # multi-line (MaterialCraft) and single-line (TextureCraft) `members = [...]` layouts.
 rm -rf "$SRC/apps/$CRATE"
 cp -R "$ROOT/tools/$APP-bridge" "$SRC/apps/$CRATE"

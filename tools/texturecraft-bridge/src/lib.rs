@@ -178,6 +178,67 @@ pub fn open(name: &str, bytes: &[u8]) -> String {
     })())
 }
 
+/// Install a MaterialCraft material cooked by MaterialCraft's own exporter as a smart-material fill
+/// layer, without materialcraft-cli. `cooked` is the FMB1 container the MaterialCraft bridge's
+/// `export({profile:"maps"})` returns: header {ok, entries[{name, offset, length}], report{maps,
+/// material}} + the encoded map files. `source` (the .mcmat bytes, may be empty) is kept with the
+/// layer for later re-cooks on a desktop. Mirrors texturecraft link_job: usage -> channel ("diffuse"
+/// -> baseColor unless a baseColor map exists), each channel once, CookedMap::decode within the
+/// session's link memory budget, then Session::add_cooked_material (one undo step).
+pub fn add_cooked_material(cooked: &[u8], source: &[u8]) -> String {
+    use std::sync::Arc;
+    use texturecraft_engine::link_cmds::{CookedMap, CookedMaterial, MaterialInterface};
+    use texturecraft_engine::materials::Place;
+    reply((|| {
+        if cooked.len() < 8 || &cooked[..4] != b"FMB1" {
+            return Err("expected the FMB1 container of MaterialCraft's export (profile maps)".to_string());
+        }
+        let n = u32::from_le_bytes([cooked[4], cooked[5], cooked[6], cooked[7]]) as usize;
+        let header: Value = cooked.get(8..8 + n).ok_or("truncated FMB1 header").and_then(|h| serde_json::from_slice(h).map_err(|_| "FMB1 header is not JSON"))?;
+        if header["ok"] != json!(true) {
+            return Err(format!("MaterialCraft export failed: {}", header["error"].as_str().unwrap_or("unknown error")));
+        }
+        let payload = &cooked[8 + n..];
+        let file = |name: &str| -> Option<&[u8]> {
+            let entry = header["entries"].as_array()?.iter().find(|e| e["name"].as_str() == Some(name))?;
+            let (off, len) = (entry["offset"].as_u64()? as usize, entry["length"].as_u64()? as usize);
+            payload.get(off..off.checked_add(len)?)
+        };
+        let report = &header["report"];
+        let interface: MaterialInterface =
+            serde_json::from_value(report["material"].clone()).map_err(|e| format!("export report has no material interface: {e}"))?;
+        let entries = report["maps"].as_array().ok_or("export report has no maps (use profile \"maps\")")?;
+        let has_base_color = entries.iter().any(|m| m["usage"].as_str() == Some(Channel::BaseColor.id()));
+        with_session(|s| {
+            if !s.project_open {
+                *s = new_session(&json!({}))?;
+            }
+            let mut budget = s.link_memory_budget();
+            let mut maps: Vec<CookedMap> = Vec::new();
+            let mut size = 0u32;
+            for m in entries.iter().rev() {
+                let usage = m["usage"].as_str().unwrap_or("");
+                let channel = if usage == "diffuse" { Some(Channel::BaseColor) } else { Channel::ALL.into_iter().find(|c| c.id() == usage) };
+                let Some(channel) = channel else { continue };
+                if (usage == "diffuse" && has_base_color) || maps.iter().any(|x| x.channel == channel) {
+                    continue;
+                }
+                let name = m["file"].as_str().ok_or("map without a file name")?;
+                let dims = m["size"].as_array().and_then(|a| Some([a.first()?.as_u64()? as u32, a.get(1)?.as_u64()? as u32])).ok_or_else(|| format!("{usage} map has no size"))?;
+                let bytes = file(name).ok_or_else(|| format!("{name} is listed in the report but not in the container"))?;
+                maps.push(CookedMap::decode(channel, bytes.to_vec(), dims, &mut budget).map_err(engine_err)?);
+                size = size.max(dims[0]).max(dims[1]);
+            }
+            if maps.is_empty() {
+                return Err("MaterialCraft returned no paintable map usages".to_string());
+            }
+            let material = CookedMaterial::new(interface, maps, size);
+            let layer = s.add_cooked_material(&material, Arc::new(source.to_vec()), "mcmat", Place::Selection).map_err(engine_err)?;
+            Ok(json!({"kind": "material", "layer": layer.0, "session": inspect::session(s)}))
+        })
+    })())
+}
+
 // ---- binary container --------------------------------------------------------------------
 
 fn frame(header: &Value, payload: &[u8]) -> Vec<u8> {
@@ -341,6 +402,10 @@ mod web {
     #[wasm_bindgen]
     pub fn ftc_export(set: u32, params_json: &str) -> Vec<u8> {
         super::export(set, params_json)
+    }
+    #[wasm_bindgen]
+    pub fn ftc_add_cooked_material(cooked: &[u8], source: &[u8]) -> String {
+        super::add_cooked_material(cooked, source)
     }
 }
 

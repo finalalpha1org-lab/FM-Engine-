@@ -2726,6 +2726,18 @@
     if (window.FMCraftHost && $('craftws') && !craftHost) {
       craftHost = window.FMCraftHost.create($('craftws'), {
         onToast: (m) => toast(m),
+        // fm_editor desktop window: launch the bundled MaterialCraft / TextureCraft PC apps.
+        desktop: window.FMDesktop || null,
+        // Project files come from the C++ snapshot (WebEditor fileTree).
+        listProjectFiles: () => (snap && Array.isArray(snap.files) ? snap.files.filter((f) => !f.dir).map((f) => f.path) : []),
+        readProjectFile: (path) => {
+          const r = ed.command('fs.read', { path, base64: true });
+          if (!r.ok) throw new Error(r.error);
+          const bin = atob(r.base64);
+          const out = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+          return out;
+        },
         // Files exported by TextureCraft / MaterialCraft go through C++ (fs.write).
         importFile: (path, bytes) => {
           const r = /\.(json|txt|md|wgsl)$/i.test(path)

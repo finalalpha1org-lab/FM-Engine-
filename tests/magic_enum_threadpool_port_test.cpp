@@ -248,7 +248,7 @@ int main() {
             pool.push([&completed]() {
                 // Simulate some work
                 volatile double x = 0.0;
-                for (int j = 0; j < 1000; ++j) x += j;
+                for (int j = 0; j < 1000; ++j) x = x + j;
                 completed.fetch_add(1);
             });
         }

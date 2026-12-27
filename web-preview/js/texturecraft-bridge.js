@@ -39,6 +39,15 @@
       return reply.result;
     }
     save() { return unpack(this.m.ftc_save()).entries[0].bytes; }
+    // A MaterialCraft material cooked by MaterialCraft itself (MaterialCraft bridge
+    // exportContainer({profile:'maps'})) -> smart-material fill layer. No materialcraft-cli needed,
+    // so this works in the browser; `source` (.mcmat bytes) stays with the layer.
+    addCookedMaterial(container, source) {
+      if (typeof this.m.ftc_add_cooked_material !== 'function') throw new Error('this TextureCraft bridge build has no ftc_add_cooked_material (rebuild: tools/build-craft-bridge.sh texturecraft web)');
+      const reply = JSON.parse(this.m.ftc_add_cooked_material(container, source || new Uint8Array(0)));
+      if (!reply.ok) throw new Error(reply.error);
+      return reply.result;
+    }
     textureMaps(set, size) {
       const r = unpack(this.m.ftc_texture_maps(set | 0, size | 0));
       return { warnings: r.header.warnings || [], maps: r.entries.map((e) => ({ channel: e.channel, width: e.width, height: e.height, rgba: e.bytes })) };

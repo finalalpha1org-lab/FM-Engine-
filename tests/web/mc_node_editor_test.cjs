@@ -89,7 +89,14 @@ function makeMc() {
       [{ channel: 'roughness', width: size, height: size }, solid(size, [77, 77, 77, 255])],
       [{ channel: 'scattering', width: size, height: size }, solid(size, [1, 1, 1, 255])],   // not an FM channel: must be reported, not dropped silently
     ]),
-    fmc_export: () => fmb1({}, []),
+    fmc_export: (params) => {
+      const p = JSON.parse(params || '{}');
+      if (p.profile !== 'maps') return fmb1({}, []);
+      const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+      return fmb1({ report: { material: { name: g.name, graph: g.name, parameters: [], inputs: [], presets: [] },
+        maps: [{ identifier: 'basecolor', usage: 'baseColor', file: g.name + '_basecolor.png', size: [p.size, p.size] }] } },
+        [[{ name: g.name + '_basecolor.png' }, png]]);
+    },
   };
 }
 
@@ -115,6 +122,14 @@ function makeTc() {
       if (method === 'command.run') return run(p.id, p.params || {});
       if (method === 'command.batch') { for (const s of p.steps) run(s.id, s.params || {}); return { completed: p.steps.length, results: [], failed: null }; }
       throw new Error('unknown method');
+    }),
+    ftc_add_cooked_material: (container, source) => reply(() => {
+      const n = new DataView(container.buffer, container.byteOffset).getUint32(4, true);
+      const h = JSON.parse(Buffer.from(container.subarray(8, 8 + n)).toString());
+      if (!h.ok || !h.report || !h.report.maps.some((m) => m.usage === 'baseColor')) throw new Error('bad cooked container');
+      if (!(source && source.length)) throw new Error('no .mcmat source');
+      layers.push({ id: nextId++, name: h.report.material.name, kind: 'Fill', visible: true });
+      return { kind: 'material', session: inspect() };
     }),
     ftc_open: (name) => reply(() => { if (!/\.mcmat$/.test(name)) throw new Error('unsupported'); layers.push({ id: nextId++, name: name.replace(/\.mcmat$/, ''), kind: 'Fill', visible: true }); return { kind: 'material', session: inspect() }; }),
     ftc_save: () => fmb1({}, [[{ kind: 'tcraft' }, new Uint8Array([0x54, 0x43, 1])]]),

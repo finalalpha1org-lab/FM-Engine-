@@ -17,7 +17,7 @@ FM's API documentation works the way Godot's `doc/` folder does:
 
 ```sh
 # Build the tool once (or use the fm_doctool CMake target)
-g++ -std=c++17 -I . -I engine -I engine/core -I engine/scripting -I shared \
+g++ -std=c++20 -I . -I engine -I engine/core -I engine/scripting -I shared \
     -I engine/ecs -I engine/physics -I engine/audio -I engine/platform -I engine/rendering \
     -I engine/animation -I engine/editor -I engine/debug -I engine/media -I engine/asset \
     tools/fm_doctool.cpp -o fm_doctool

@@ -145,7 +145,7 @@ static void testCodegenCompiles() {
     CHECK(cpp.find("say \\\"hi\\\"") != std::string::npos, "codegen: quotes escaped in C++ literal");
 
     std::ofstream("/tmp/fm_script_v2_gen.cpp") << cpp;
-    int rc = std::system("g++ -std=c++17 -fsyntax-only -I engine -I engine/core "
+    int rc = std::system("g++ -std=c++20 -fsyntax-only -I engine -I engine/core "
                          "/tmp/fm_script_v2_gen.cpp 2>/tmp/fm_script_v2_gen.err");
     CHECK(rc == 0, "codegen: generated C++ passes g++ -fsyntax-only");
     if (rc != 0) std::system("head -5 /tmp/fm_script_v2_gen.err");

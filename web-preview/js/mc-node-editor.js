@@ -460,7 +460,8 @@
             el('option', { value: '', text: docs.length ? 'Open…' : 'No .tcraft / mesh' }), docs.map((p) => el('option', { value: p, text: p.replace('res://', '') })))),
         el('div', { class: 'mcn-tcrow' },
           el('button', { text: '+ Graph as fill layer', title: 'Publish this MaterialCraft graph (.mcmat) into TextureCraft as a linked smart-material layer',
-            onclick: () => tcDo(() => { const m = bridge.material(-1); tc.open(m.name, m.bytes); }) }),
+            // MaterialCraft cooks its own maps (exporter, profile maps); TextureCraft installs them.
+            onclick: () => tcDo(() => { const m = bridge.material(-1); tc.addCookedMaterial(bridge.exportContainer({ profile: 'maps', size: 1024 }), m.bytes); }) }),
           el('button', { text: '+ Paint layer', onclick: () => tcDo(() => tc.run('layer.add.paint', {})) })),
         el('div', { class: 'mcn-tclayers' }, layers.length ? layers.map((l) => el('div', { class: 'mcn-tclayer' + (tcSession.selectedLayer === l.id ? ' sel' : '') },
           el('input', { type: 'checkbox', checked: !!l.visible, title: 'Visible', onchange: (e) => tcDo(() => tc.run('layer.visible', { layer: l.id, visible: e.target.checked })) }),

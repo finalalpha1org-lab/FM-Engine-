@@ -53,4 +53,25 @@ project file system).
   reference only for the C++ layered material / node concepts in
   `engine/material/LayeredMaterial.h` and `engine/rendering/MaterialNodes.h`; no code copied.
 
+## Vendored sources (git submodules in `third_party/`, compiled into the desktop suite)
+
+| Path | Project | Pin | Licence |
+|---|---|---|---|
+| `third_party/materialcraft` | MaterialCraft (ArtCraft Team) | v0.5.0 `c913d46dd0d0` | MIT OR Apache-2.0 (+ `NOTICE`, `ATTRIBUTION.md`) |
+| `third_party/texturecraft` | TextureCraft (ArtCraft Team) | v0.7.4 `a9bcffc905db` | MIT OR Apache-2.0 (+ `NOTICE`, `ATTRIBUTION.md`) |
+| `third_party/craft-fonts` | craft-fonts (fonts the two UIs embed) | `c1db6d1a8ed7` | SIL Open Font License 1.1 per family (`fonts/*/OFL.txt`) |
+| `third_party/webview` | webview/webview (fm_editor's window) | 0.12.0 `3ab4b5d72243` | MIT (Copyright (c) 2017 Serge Zaitsev, (c) 2022 Steffen André Langnes) |
+
+- `tools/build-craft-apps.sh` builds the unmodified MaterialCraft / TextureCraft desktop apps and
+  CLIs (`cargo build --release --locked`, their own `Cargo.lock`) into `MaterialCraft/` and
+  `TextureCraft/` beside `fm_editor`. Each folder's `docs/` carries the project's `README.md`,
+  `LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE`, `ATTRIBUTION.md`, the `OFL-<family>.txt` font notices
+  and `SOURCE.txt` (repository + commit). The Rust dependencies' licences are those recorded in
+  each project's `Cargo.lock` / `NOTICE` — the same set the official releases ship.
+- On Windows `fm_editor` uses the Microsoft Edge WebView2 Runtime installed with Windows; the
+  WebView2 SDK headers (`Microsoft.Web.WebView2` NuGet package 1.0.1150.38, under the licence shipped in that package) are used at build
+  time only, through webview's CMake.
+- FM Engine starts the craft apps as separate programs and talks to them only through their
+  documented command line and `--control` JSON-lines interface; their code is not modified.
+
 All trademarks and copyrights remain the property of their respective owners.

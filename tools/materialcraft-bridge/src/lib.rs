@@ -261,11 +261,29 @@ pub fn material_maps(size: u32) -> Vec<u8> {
         s.cook_if_dirty();
         let size = side(size, 512);
         let mut pack = Pack::new();
-        for (channel, image) in s.material_maps() {
+        let mut seen = std::collections::BTreeSet::new();
+        let push = |pack: &mut Pack, channel: &str, source: &str, identifier: &str, image: &materialcraft_engine::image::Image| {
             let resized = image.resize(size, size, true);
             // `true`: hand out stored values unchanged (data maps must not be display-converted)
             let rgba = graph_pixels::rgba8(&resized, true);
-            pack.push(json!({"channel": channel, "width": size, "height": size, "format": "rgba8"}), &rgba);
+            pack.push(json!({"channel": channel, "width": size, "height": size, "format": "rgba8", "source": source, "identifier": identifier}), &rgba);
+        };
+        // 1. The open graph's output nodes by usage: exactly what file.export / .mcmat publish
+        //    (a graph needs no 3D-preview assignment for this; the sample graph has none).
+        if let Some(graph) = s.pkg.graphs.get(s.graph) {
+            for (_, usage, identifier, image) in materialcraft_engine::eval::outputs(graph, &s.cooked) {
+                let Some(image) = image else { continue };
+                let channel = if usage == "diffuse" { "baseColor" } else { usage };
+                if seen.insert(channel.to_string()) {
+                    push(&mut pack, channel, "output", &identifier, image);
+                }
+            }
+        }
+        // 2. 3D-preview channel assignments that no output covers (they may come from other graphs).
+        for (channel, image) in s.material_maps() {
+            if seen.insert(channel.to_string()) {
+                push(&mut pack, channel, "preview", "", image);
+            }
         }
         Ok(pack.finish(json!({})))
     }))
@@ -473,9 +491,13 @@ mod tests {
             assert_eq!(payload.len(), 32 * 32 * 4);
         }
 
+        // MaterialCraft's "Material outputs" template: maps come from the output nodes by usage.
+        ok(&call("command.run", r#"{"id":"file.new","params":{"template":"pbr","size":256,"name":"FM_PBR"}}"#));
         let bytes2 = material_maps(64);
         let (header, payload) = unpack(&bytes2);
         assert_eq!(header["ok"], json!(true), "{header}");
+        let channels: Vec<&str> = header["entries"].as_array().unwrap().iter().filter_map(|e| e["channel"].as_str()).collect();
+        assert!(channels.contains(&"baseColor") && channels.contains(&"normal"), "pbr template maps: {channels:?}");
         for entry in header["entries"].as_array().unwrap() {
             assert_eq!(entry["length"], json!(64 * 64 * 4));
         }

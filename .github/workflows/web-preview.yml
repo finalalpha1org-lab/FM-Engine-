@@ -48,7 +48,7 @@ jobs:
       - name: Native build of the Wasm bridge (web_main.cpp)
         run: |
           # Same translation units and defines as web-preview/build-wasm.sh.
-          g++ -std=c++17 -O1 -DFM_WEBAUDIO $FM_INCS web_main.cpp engine/rendering/PrimitiveMeshes.cpp \
+          g++ -std=c++20 -O1 -DFM_WEBAUDIO $FM_INCS web_main.cpp engine/rendering/PrimitiveMeshes.cpp \
               engine/rhi/null/NullBackend.cpp engine/rhi/BackendFactory.cpp \
               engine/scripting/ClassDB.cpp engine/scripting/ScriptServer.cpp \
               engine/animation/AnimationClip.cpp engine/audio/AudioMixer.cpp -o /tmp/web_main_native
@@ -90,6 +90,8 @@ jobs:
         app: [materialcraft, texturecraft]
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: true   # the apps' source: third_party/<app> (pinned stable tag)
 
       - name: Rust stable + wasm32 target
         run: |
@@ -144,7 +146,7 @@ jobs:
           set -o pipefail
           tools/build-craft-bridge.sh materialcraft native 2>&1 | tee /tmp/craft-native.log \
             || { python3 tools/ci/annotate_log.py /tmp/craft-native.log "materialcraft native"; exit 1; }
-          g++ -std=c++17 -O1 $FM_INCS -I tools/materialcraft-bridge/include tests/materialcraft_bridge_test.cpp \
+          g++ -std=c++20 -O1 $FM_INCS -I tools/materialcraft-bridge/include tests/materialcraft_bridge_test.cpp \
               build/materialcraft-bridge/libfm_materialcraft_bridge.a $(cat build/materialcraft-bridge/link-flags.txt) \
               -o /tmp/materialcraft_bridge_test 2>&1 | tee /tmp/mcb-build.log \
             || { python3 tools/ci/annotate_log.py /tmp/mcb-build.log "materialcraft_bridge_test link"; exit 1; }
@@ -234,6 +236,8 @@ jobs:
           test -s _site/craft/manifest.json || { echo "::error::craft manifest missing"; exit 1; }
           cp web-preview/index.html _site/
           cp web-preview/js/*.js _site/js/
+          # js/main.js imports vendor/vendor-entry.js (zip/glTF/image codecs) at start-up.
+          cp -R web-preview/vendor _site/vendor
           # The page loads only the single-file module (no separate .wasm fetch).
           cp web-preview/wasm/fm_engine.js _site/wasm/
           for app in materialcraft texturecraft; do

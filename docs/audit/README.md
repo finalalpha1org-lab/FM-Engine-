@@ -45,13 +45,13 @@ python3 -m venv /tmp/cmv && /tmp/cmv/bin/pip install cmake ninja
 INCS="-I . -I engine -I engine/core -I engine/ecs -I engine/physics -I engine/audio \
  -I engine/platform -I engine/rendering -I engine/animation -I engine/editor -I engine/debug \
  -I engine/media -I engine/asset -I engine/scripting -I engine/rhi -I shared -I third_party"
-FLAGS="-std=c++17 -O0 -fsanitize=address,undefined -fno-omit-frame-pointer -pthread -w"
+FLAGS="-std=c++20 -O0 -fsanitize=address,undefined -fno-omit-frame-pointer -pthread -w"
 #    (for f in engine/**/*.cpp minus rhi/{vulkan,opengl,webgpu}: g++ $FLAGS $INCS -c ...; ar rcs libfm.a *.o)
 #    for t in tests/*.cpp: g++ $FLAGS $INCS $t libfm.a -o t && ASAN_OPTIONS=detect_leaks=0 ./t
 
 # 4. GPU backend compile checks
 git clone --depth 1 https://github.com/KhronosGroup/Vulkan-Headers /tmp/Vulkan-Headers
-g++ -std=c++17 -fsyntax-only $INCS -I/tmp/Vulkan-Headers/include engine/rhi/vulkan/VulkanBackend.cpp
+g++ -std=c++20 -fsyntax-only $INCS -I/tmp/Vulkan-Headers/include engine/rhi/vulkan/VulkanBackend.cpp
 ```
 
 The environment was Debian 12, GCC 12.2, 2 cores and 4 GB of RAM, with no GPU or audio device.

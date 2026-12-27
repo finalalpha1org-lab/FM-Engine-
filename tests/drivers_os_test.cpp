@@ -3,7 +3,7 @@
 //   Hashing, PlatformPath (Windows rules are pure logic → tested on Linux),
 //   FileAccess (disk/pack/memory), FileAccessPipe, DirAccess.
 // Build (ASan/UBSan):
-//   g++ -std=c++17 -g -fsanitize=address,undefined -pthread $INCS
+//   g++ -std=c++20 -g -fsanitize=address,undefined -pthread $INCS
 //       tests/drivers_os_test.cpp -o drivers_os_test
 // ============================================================================
 #include <core/DirAccess.h>

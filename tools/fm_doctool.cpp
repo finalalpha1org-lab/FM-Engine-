@@ -11,7 +11,7 @@
 //   --check     exit 1 on cross-reference errors or malformed XML (CI mode,
 //               like make_rst.py's non-zero exit)
 //
-// Build:  g++ -std=c++17 -I . -I engine -I shared ... tools/fm_doctool.cpp
+// Build:  g++ -std=c++20 -I . -I engine -I shared ... tools/fm_doctool.cpp
 #include <core/DocData.h>
 #include <editor/DocGenerator.h>
 #include <editor/DocMarkdown.h>

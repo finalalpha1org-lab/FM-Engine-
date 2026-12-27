@@ -76,6 +76,16 @@ const treeNames = () => [...d.querySelectorAll('#tree .n')].map((n) => n.textCon
   // main.js opens straight into the workspace (no blocking root card); the
   // root buttons stay available inside it.
   ok(treeNames().length === 0 && !!d.querySelector('[data-root="Node3D"]'), 'empty scene, root buttons present');
+  { // Scene/Project menus must draw above the 2D/3D bar and scene tabs (iOS Safari overlap fix)
+    const cs = (el) => w.getComputedStyle(el);
+    const top = $('topbar'), drop = d.querySelector('#menus .menu .drop');
+    ok(cs(top).position === 'relative' && Number(cs(top).zIndex) >= 200, 'top bar is a raised stacking context: ' + cs(top).position + ' z=' + cs(top).zIndex);
+    ok(!!drop && Number(cs(drop).zIndex) > Number(cs(top).zIndex) && /translateZ/.test(cs(drop).transform), 'menu dropdown has its own raised layer: z=' + (drop && cs(drop).zIndex));
+    const m0 = d.querySelector('#menus .menu');
+    m0.firstChild.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+    ok(m0.classList.contains('open') && cs(drop).display === 'block', 'Scene menu opens');
+    d.body.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  }
   click(d.querySelector('[data-root="Node3D"]')); await sleep(30);
   ok(treeNames().length === 1 && $('vpempty').hidden, 'root created: ' + treeNames());
   // Add a RigidBody3D through the Create dialog

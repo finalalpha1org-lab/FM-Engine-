@@ -67,6 +67,13 @@
     materialMaps(size) {
       return unpack(this.m.fmc_material_maps(size | 0)).entries.map((e) => ({ channel: e.channel, width: e.width, height: e.height, rgba: e.bytes }));
     }
+    // Raw FMB1 container of MaterialCraft's exporter (e.g. {profile:'maps', size}) — TextureCraft's
+    // addCookedMaterial() takes it as is (report + encoded maps).
+    exportContainer(params) {
+      const bytes = this.m.fmc_export(JSON.stringify(params || {}));
+      unpack(bytes);  // throws the exact engine error when the export failed
+      return bytes;
+    }
     exportFiles(params) {
       const r = unpack(this.m.fmc_export(JSON.stringify(params || {})));
       return { report: r.header.report, files: r.entries.map((e) => ({ name: e.name, bytes: e.bytes })) };

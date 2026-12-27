@@ -98,7 +98,7 @@ async function installMaps(kind, maps, label) {
   console.log(label + ': installed ' + used.join(', ') + (skipped.length ? ' | not FM channels: ' + skipped.join('; ') : ''));
 }
 
-let mcmat = null;
+let mcmat = null, mcCooked = null;
 
 if (apps.includes('materialcraft')) {
   const mc = await loadBridge('materialcraft');
@@ -107,9 +107,9 @@ if (apps.includes('materialcraft')) {
   ok(Array.isArray(lib) && lib.length > 20 && lib.every((d) => d.id && d.category), 'library.list: ' + lib.length + ' node definitions');
   mc.newSession(true);
   let s = mc.inspect();
-  const g0 = s.graphs ? s.graphs[0] : s.graph;
-  const nodes0 = (g0 && g0.nodes) || s.nodes || [];
-  ok(nodes0.length > 0, 'sample graph has nodes (' + nodes0.length + ')');
+  // inspect::session: `graph` is the open graph (nodes = array); `graphs[]` is a summary (nodes = count).
+  const nodes0 = s.graph && Array.isArray(s.graph.nodes) ? s.graph.nodes : [];
+  ok(nodes0.length > 0 && s.graphs[s.openGraph].nodes === nodes0.length, 'sample graph has nodes (' + nodes0.length + ')');
   const def = lib.find((d) => d.id === 'uniform');
   ok(!!def, 'library has the uniform generator');
   const added = mc.run('graph.node.add', { def: def.id, at: [40, 40] });
@@ -117,6 +117,11 @@ if (apps.includes('materialcraft')) {
   const img = mc.nodeImage(added.id, 0, 32);
   ok(img.width === 32 && img.height === 32 && img.rgba.length === 32 * 32 * 4, 'node_image RGBA8 32x32 from the real cook');
   ok(mc.run('edit.undo', {}) !== undefined, 'edit.undo');
+  // The atomic sample has no material outputs; MaterialCraft's own "Material outputs" template
+  // (file.new template pbr) has baseColor/normal/roughness/metallic/height/AO output nodes.
+  const created = mc.run('file.new', { template: 'pbr', size: 256, name: 'FM_PBR' });
+  s = mc.inspect();
+  ok(s.graph && s.graph.nodes.filter((n) => n.def === 'output').length >= 6, 'file.new pbr -> output nodes (' + JSON.stringify(created).slice(0, 200) + ')');
   const maps = mc.materialMaps(64);
   ok(maps.length > 0 && maps.every((p) => p.rgba.length === p.width * p.height * 4), 'material_maps: ' + maps.map((p) => p.channel).join(','));
   const saved = mc.save('bridge');
@@ -125,6 +130,11 @@ if (apps.includes('materialcraft')) {
   ok(reopened !== undefined, 'open .mcraft');
   mcmat = mc.material(-1);
   ok(/\.mcmat$/.test(mcmat.name) && mcmat.bytes.length > 0, 'publish ' + mcmat.name);
+  // MaterialCraft's own exporter (profile maps): encoded maps + report{maps, material} for TextureCraft.
+  mcCooked = mc.exportContainer({ profile: 'maps', size: 256 });
+  const cookedFiles = mc.exportFiles({ profile: 'maps', size: 256 });
+  ok(cookedFiles.report.maps.some((m) => m.usage === 'baseColor') && cookedFiles.report.material && cookedFiles.report.material.name,
+    'export profile maps: ' + cookedFiles.report.maps.map((m) => m.usage + ':' + m.file).join(', '));
   ok(/no\.such|unknown/i.test(throws(() => mc.run('no.such.command', {}))), 'unknown command -> exact engine error');
   if (maps.some((p) => p.channel === 'baseColor')) await installMaps('materialcraft', maps, 'MC sample');
   else ok(false, 'MaterialCraft sample graph produced no baseColor map');
@@ -147,9 +157,12 @@ if (apps.includes('texturecraft')) {
   tc.run('edit.undo', {});
   ok(tc.inspect().layers.length === n0 + 1, 'edit.undo restores the layer');
   if (mcmat) {
-    const r = tc.open(mcmat.name, mcmat.bytes);
+    // In the browser TextureCraft cannot run materialcraft-cli: opening .mcmat states exactly that.
+    ok(/materialcraft-cli/.test(throws(() => tc.open(mcmat.name, mcmat.bytes))), 'tc.open(.mcmat) on wasm -> exact materialcraft-cli error');
+    // MaterialCraft cooks; TextureCraft installs the cooked maps as a smart-material fill layer.
+    const r = tc.addCookedMaterial(mcCooked, mcmat.bytes);
     s = tc.inspect();
-    ok(r && r.kind === 'material' && s.layers.length === n0 + 2, 'MaterialCraft .mcmat -> TextureCraft smart-material layer: ' + JSON.stringify(r));
+    ok(r && r.kind === 'material' && s.layers.length === n0 + 2, 'MaterialCraft maps -> TextureCraft smart-material layer: ' + JSON.stringify({ kind: r && r.kind, layer: r && r.layer, layers: s.layers.length }));
   }
   const { maps, warnings } = tc.textureMaps(0, 128);
   ok(maps.length > 0 && maps.every((p) => p.width === 128 && p.rgba.length === 128 * 128 * 4), 'texture_maps 128: ' + maps.map((p) => p.channel).join(',') + (warnings.length ? ' warnings ' + warnings.join('; ') : ''));

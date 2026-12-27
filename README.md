@@ -1,6 +1,6 @@
 # FM Engine
 
-A high-performance game engine built in C++17, porting and extending
+A high-performance game engine built in C++20, porting and extending
 techniques from the [Godot Engine](https://godotengine.org) (MIT-licensed).
 
 ## Overview
@@ -47,10 +47,13 @@ tests/          Standalone test suite (ASan/UBSan verified)
 ## Building
 
 ```bash
+git submodule update --init --depth 1   # third_party: MaterialCraft, TextureCraft, craft-fonts, webview
 cmake -B build
 cmake --build build
 ctest --test-dir build
 ```
+
+C++20 (`CMAKE_CXX_STANDARD 20`) with GCC 11+, Clang 14+, MSVC 2022 or AppleClang 15+.
 
 The test suite is verified with AddressSanitizer and UndefinedBehaviorSanitizer.
 
@@ -70,6 +73,38 @@ Open `http://localhost:8000`. Scene editing, undo/redo, `.fm` save/load,
 physics and FM Script all run in C++. There is no JavaScript fallback: if the
 Wasm module is missing or fails validation the page shows the error. See
 [docs/WEB_EDITOR.md](docs/WEB_EDITOR.md).
+
+## Desktop Suite (fm_editor + MaterialCraft + TextureCraft)
+
+`fm_editor` is the desktop editor: a native window (webview/webview, MIT) showing the editor
+above, served from disk on 127.0.0.1 by a small C++20 host (`desktop/`). The Materials workspace
+opens the **MaterialCraft** and **TextureCraft** PC apps that ship in the same folder, built from
+their pinned stable sources in `third_party/` (git submodules, MIT OR Apache-2.0) — nothing is
+downloaded at run time:
+
+```
+FM-Engine/
+  fm_editor(.exe)      start here
+  fm_engine(.exe)      engine runtime
+  editor/              editor UI + C++ engine (Wasm)
+  MaterialCraft/       materialcraft(.exe) + materialcraft-cli(.exe)   v0.5.0
+  TextureCraft/        texturecraft(.exe)  + texturecraft-cli(.exe)    v0.7.4
+```
+
+One click starts the real app with `--control <port>` and a per-launch token, so FM can drive
+it over its own JSON-lines control channel; project files are handed over through
+`Documents/FM Engine/Craft/<App>/`, and files saved there are imported back into the project.
+TextureCraft cooks MaterialCraft materials with the bundled `materialcraft-cli`.
+
+Build it locally (needs Rust stable and, on Linux, `libwebkit2gtk-4.1-dev`):
+
+```bash
+tools/build-craft-apps.sh dist/FM-Engine          # cargo build --release --locked, both apps
+cmake -B build && cmake --build build --target fm_editor
+```
+
+GitHub Actions → **FM Engine Suite (desktop .exe)** builds the whole folder for Windows (.zip
+with `fm_editor.exe`), Linux and macOS and attaches it to releases.
 
 ## Licensing
 
