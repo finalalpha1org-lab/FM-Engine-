@@ -128,11 +128,15 @@ if (apps.includes('materialcraft')) {
   ok(saved.bytes[0] === 0x50 && saved.bytes[1] === 0x4b, '.mcraft is a zip (' + saved.bytes.length + ' B)');
   const reopened = mc.open('bridge.mcraft', saved.bytes);
   ok(reopened !== undefined, 'open .mcraft');
-  mcmat = mc.material(-1);
+  // Reopening a package opens its first graph (the atomic sample): address FM_PBR by index.
+  const graphsNow = mc.inspect().graphs;
+  const pbrIndex = graphsNow.findIndex((g) => /FM_PBR/.test(g.name + ' ' + g.path));
+  ok(pbrIndex >= 0, 'reopened package lists FM_PBR: ' + graphsNow.map((g) => g.index + ':' + g.name + '(' + g.nodes + ')').join(', '));
+  mcmat = mc.material(pbrIndex);
   ok(/\.mcmat$/.test(mcmat.name) && mcmat.bytes.length > 0, 'publish ' + mcmat.name);
   // MaterialCraft's own exporter (profile maps): encoded maps + report{maps, material} for TextureCraft.
-  mcCooked = mc.exportContainer({ profile: 'maps', size: 256 });
-  const cookedFiles = mc.exportFiles({ profile: 'maps', size: 256 });
+  mcCooked = mc.exportContainer({ profile: 'maps', size: 256, graph: pbrIndex });
+  const cookedFiles = mc.exportFiles({ profile: 'maps', size: 256, graph: pbrIndex });
   ok(cookedFiles.report.maps.some((m) => m.usage === 'baseColor') && cookedFiles.report.material && cookedFiles.report.material.name,
     'export profile maps: ' + cookedFiles.report.maps.map((m) => m.usage + ':' + m.file).join(', '));
   ok(/no\.such|unknown/i.test(throws(() => mc.run('no.such.command', {}))), 'unknown command -> exact engine error');
