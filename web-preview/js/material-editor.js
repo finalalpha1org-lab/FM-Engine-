@@ -1,10 +1,14 @@
 // ============================================================================
-// FM Engine — TextureCraft & Material Maker Workspace (web-preview/js/material-editor.js)
+// FM Engine — FM Layered Material Workstation (web-preview/js/material-editor.js)
 // ----------------------------------------------------------------------------
-// Provides:
-//   * Left: Material Library + Presets + Global Surface Props + Apply / Export ZIP
-//   * Center: Interactive Live WebGL2 PBR 3D Preview (Sphere/Cube/Torus) + 5 Channel Maps
-//   * Right: TextureCraft Layer Stack (Fill + Smart Masks) + MaterialCraft Node Graph + WGSL
+// Mount-once, zero-teardown DOM architecture:
+//   * Single persistent WebGL2 context (never recreated on state changes)
+//   * Scroll containers are never replaced — scroll position NEVER jumps back
+//   * Pointer-safe slider & toggle updates (immune to mobile Safari focus quirks)
+//   * Ultra-compact 3D PBR preview thumbnail by default + one-tap Expand
+//   * Real persistent Material Node Graph powered by FMMaterialGraphEngine
+//     (add/delete/drag/wire/edit nodes actually synthesize the PBR maps & WGSL)
+//   * Built-in integration with Texture Paint & Material Nodes workspaces
 // ============================================================================
 (function (global) {
   'use strict';
@@ -30,28 +34,25 @@
     return e;
   }
 
-  // Layer field accessors: the C++ LayeredMaterial snapshot uses baseColor / uvScale /
-  // visible / blendMode; the JS fallback host used color / scale / enabled / blend.
   const layerColor = (l) => (l && (l.baseColor || l.color)) || [0.7, 0.7, 0.7];
   const layerScale = (l) => Number(l && (l.uvScale ?? l.scale)) || 4;
   const layerOn = (l) => !!l && (l.visible ?? l.enabled) !== false;
   const layerBlend = (l) => (l && (l.blendMode || l.blend)) || 'normal';
   const PRESET_LABELS = {
-    clean_pbr: 'Standard', mossy_brick: 'Mossy Brick', brushed_steel: 'Steel',
+    clean_pbr: 'Standard', mossy_brick: 'Brick', brushed_steel: 'Steel',
     aged_wood: 'Wood', volcanic_rock: 'Basalt', painted_metal: 'Painted',
   };
   const toHex = (c) => '#' + (c || [0.8, 0.8, 0.8]).slice(0, 3).map((x) => Math.max(0, Math.min(255, Math.round(x * 255))).toString(16).padStart(2, '0')).join('');
   const fromHex = (s) => [1, 3, 5].map((i) => parseInt(s.slice(i, i + 2), 16) / 255);
+  const mapDim = (m) => (m && (m.size || m.width)) | 0;
 
+  // ---------------------------------------------------------------- Shared WebGL2 PBR Preview
   function buildUvSphere(rings, segs) {
-    const pos = [];
-    const idx = [];
+    const pos = [], idx = [];
     for (let y = 0; y <= rings; y++) {
-      const v = y / rings;
-      const phi = v * Math.PI;
+      const v = y / rings, phi = v * Math.PI;
       for (let x = 0; x <= segs; x++) {
-        const u = x / segs;
-        const theta = u * Math.PI * 2;
+        const u = x / segs, theta = u * Math.PI * 2;
         const nx = -Math.cos(theta) * Math.sin(phi);
         const ny = Math.cos(phi);
         const nz = Math.sin(theta) * Math.sin(phi);
@@ -60,8 +61,7 @@
     }
     for (let y = 0; y < rings; y++) {
       for (let x = 0; x < segs; x++) {
-        const a = y * (segs + 1) + x;
-        const b = a + segs + 1;
+        const a = y * (segs + 1) + x, b = a + segs + 1;
         idx.push(a, b, a + 1, b, b + 1, a + 1);
       }
     }
@@ -81,12 +81,7 @@
     let base = 0;
     for (const [n, rx, ry] of faces) {
       for (const [sx, sy, u, vv] of [[-1, -1, 0, 0], [1, -1, 1, 0], [1, 1, 1, 1], [-1, 1, 0, 1]]) {
-        v.push(
-          (n[0] + rx[0] * sx + ry[0] * sy) * 0.65,
-          (n[1] + rx[1] * sx + ry[1] * sy) * 0.65,
-          (n[2] + rx[2] * sx + ry[2] * sy) * 0.65,
-          n[0], n[1], n[2], u, vv
-        );
+        v.push((n[0] + rx[0] * sx + ry[0] * sy) * 0.65, (n[1] + rx[1] * sx + ry[1] * sy) * 0.65, (n[2] + rx[2] * sx + ry[2] * sy) * 0.65, n[0], n[1], n[2], u, vv);
       }
       idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
       base += 4;
@@ -97,21 +92,15 @@
   function buildTorus(R, r, segU, segV) {
     const v = [], idx = [];
     for (let j = 0; j <= segV; j++) {
-      const phi = (j / segV) * Math.PI * 2;
-      const cp = Math.cos(phi), sp = Math.sin(phi);
+      const phi = (j / segV) * Math.PI * 2, cp = Math.cos(phi), sp = Math.sin(phi);
       for (let i = 0; i <= segU; i++) {
-        const theta = (i / segU) * Math.PI * 2;
-        const ct = Math.cos(theta), st = Math.sin(theta);
-        const px = (R + r * cp) * ct;
-        const py = r * sp;
-        const pz = (R + r * cp) * st;
-        v.push(px, py, pz, cp * ct, sp, cp * st, (i / segU) * 2, j / segV);
+        const theta = (i / segU) * Math.PI * 2, ct = Math.cos(theta), st = Math.sin(theta);
+        v.push((R + r * cp) * ct, r * sp, (R + r * cp) * st, cp * ct, sp, cp * st, (i / segU) * 2, j / segV);
       }
     }
     for (let j = 0; j < segV; j++) {
       for (let i = 0; i < segU; i++) {
-        const a = j * (segU + 1) + i;
-        const b = a + segU + 1;
+        const a = j * (segU + 1) + i, b = a + segU + 1;
         idx.push(a, b, a + 1, b, b + 1, a + 1);
       }
     }
@@ -166,7 +155,7 @@ void main() {
   vec3 upRef = abs(n.y) < 0.92 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
   vec3 tX = normalize(cross(upRef, n));
   vec3 bY = cross(n, tX);
-  n = normalize(n + (tX * nMap.x + bY * nMap.y) * clamp(uNormalStr, 0.0, 2.0) * 0.5);
+  n = normalize(n + (tX * nMap.x + bY * nMap.y) * clamp(uNormalStr, 0.0, 2.0) * 0.55);
 
   vec3 lDir = normalize(uSunDir);
   vec3 vDir = normalize(uEye - vWorld);
@@ -186,18 +175,19 @@ void main() {
 }`;
 
   function createPreviewGL(canvas) {
-    const gl = canvas.getContext('webgl2', { antialias: true, alpha: false });
+    const gl = canvas.getContext('webgl2', { antialias: true, alpha: false, preserveDrawingBuffer: true });
     if (!gl) return null;
-    const compile = (type, src) => {
-      const sh = gl.createShader(type);
-      gl.shaderSource(sh, src);
+    const comp = (t, s) => {
+      const sh = gl.createShader(t);
+      gl.shaderSource(sh, s);
       gl.compileShader(sh);
       return sh;
     };
     const p = gl.createProgram();
-    gl.attachShader(p, compile(gl.VERTEX_SHADER, PREVIEW_VS));
-    gl.attachShader(p, compile(gl.FRAGMENT_SHADER, PREVIEW_FS));
+    gl.attachShader(p, comp(gl.VERTEX_SHADER, PREVIEW_VS));
+    gl.attachShader(p, comp(gl.FRAGMENT_SHADER, PREVIEW_FS));
     gl.linkProgram(p);
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) return null;
     const u = {};
     for (let i = 0, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i < n; i++) {
       const info = gl.getActiveUniform(p, i);
@@ -209,12 +199,9 @@ void main() {
       const vbo = gl.createBuffer();
       gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
       gl.bufferData(gl.ARRAY_BUFFER, g.v, gl.STATIC_DRAW);
-      gl.enableVertexAttribArray(0);
-      gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 32, 0);
-      gl.enableVertexAttribArray(1);
-      gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 32, 12);
-      gl.enableVertexAttribArray(2);
-      gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 32, 24);
+      gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 32, 0);
+      gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 32, 12);
+      gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 2, gl.FLOAT, false, 32, 24);
       const ibo = gl.createBuffer();
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
       gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, g.i, gl.STATIC_DRAW);
@@ -222,9 +209,9 @@ void main() {
       return { vao, count: g.i.length };
     };
     const geos = {
-      sphere: uploadGeo(buildUvSphere(28, 36)),
+      sphere: uploadGeo(buildUvSphere(24, 32)),
       cube: uploadGeo(buildCube()),
-      torus: uploadGeo(buildTorus(0.62, 0.26, 36, 20)),
+      torus: uploadGeo(buildTorus(0.62, 0.26, 32, 18)),
     };
     const mkTex = () => {
       const t = gl.createTexture();
@@ -233,23 +220,29 @@ void main() {
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      const white = new Uint8Array([128, 128, 128, 255]);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, white);
       return t;
     };
     const tex = { albedo: mkTex(), normal: mkTex(), roughness: mkTex(), metallic: mkTex(), ao: mkTex() };
     let texVersionKey = '';
 
     const uploadMaps = (maps, key) => {
-      if (texVersionKey === key) return;
-      texVersionKey = key;
+      const s = mapDim(maps);
+      if (!s || s < 1 || (key && texVersionKey === key)) return;
+      texVersionKey = key || '';
       for (const [k, t] of Object.entries(tex)) {
+        const data = maps[k];
+        if (!data || data.length < s * s * 4) continue;
         gl.bindTexture(gl.TEXTURE_2D, t);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, maps.size, maps.size, 0, gl.RGBA, gl.UNSIGNED_BYTE, maps[k]);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, s, s, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
         gl.generateMipmap(gl.TEXTURE_2D);
       }
     };
 
     const draw = (shape, yaw, pitch, mat, env) => {
-      const w = canvas.width, hh = canvas.height;
+      const w = canvas.width | 0, hh = canvas.height | 0;
+      if (w < 1 || hh < 1) return;
       gl.viewport(0, 0, w, hh);
       const zen = (env && env.enabled && env.zenithColor) || [0.10, 0.12, 0.16];
       const hor = (env && env.enabled && env.horizonColor) || [0.16, 0.19, 0.24];
@@ -260,18 +253,15 @@ void main() {
 
       const cy = Math.cos(yaw), sy = Math.sin(yaw);
       const cp = Math.cos(pitch), sp = Math.sin(pitch);
-      const dist = 2.6;
+      const dist = 2.55;
       const ex = dist * cp * sy, ey = dist * sp, ez = dist * cp * cy;
-      // Camera looking at origin
       const fx = -ex, fy = -ey, fz = -ez;
       const fl = Math.hypot(fx, fy, fz) || 1;
       const fnx = fx / fl, fny = fy / fl, fnz = fz / fl;
       let rx = -fnz, ry = 0, rz = fnx;
       const rl = Math.hypot(rx, ry, rz) || 1;
       rx /= rl; rz /= rl;
-      const ux = ry * fnz - rz * fny;
-      const uy = rz * fnx - rx * fnz;
-      const uz = rx * fny - ry * fnx;
+      const ux = ry * fnz - rz * fny, uy = rz * fnx - rx * fnz, uz = rx * fny - ry * fnx;
       const view = [
         rx, ux, -fnx, 0,
         ry, uy, -fny, 0,
@@ -279,8 +269,7 @@ void main() {
         -(rx * ex + ry * ey + rz * ez), -(ux * ex + uy * ey + uz * ez), -(-fnx * ex - fny * ey - fnz * ez), 1,
       ];
       const f = 1 / Math.tan((42 * Math.PI) / 360);
-      const asp = w / Math.max(1, hh), near = 0.1, far = 20;
-      const nf = 1 / (near - far);
+      const asp = w / Math.max(1, hh), near = 0.1, far = 20, nf = 1 / (near - far);
       const proj = [f / asp, 0, 0, 0, 0, f, 0, 0, 0, 0, (far + near) * nf, -1, 0, 0, 2 * far * near * nf, 0];
       const mvp = new Float32Array(16);
       for (let c = 0; c < 4; c++) {
@@ -291,15 +280,15 @@ void main() {
       const helpers = global.FMEnvMatHelpers;
       const sd = helpers && env ? helpers.sunDirectionFromAngles(env.sunElevation, env.sunAzimuth) : [0.55, 0.72, 0.42];
       const sc = (env && env.sunColor) || [1.0, 0.96, 0.88];
-      const gi = (env && env.gi) || { skyFill: [0.34, 0.40, 0.52], groundFill: [0.16, 0.15, 0.14] };
+      const gi = (env && env.gi) || { skyFill: [0.38, 0.44, 0.56], groundFill: [0.18, 0.17, 0.16] };
 
       gl.uniformMatrix4fv(u.uMvp, false, mvp);
       gl.uniformMatrix3fv(u.uNormalMat, false, new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1]));
-      gl.uniform1f(u.uUvScale, mat.uvScale || 1.0);
-      gl.uniform1f(u.uNormalStr, mat.normalStrength ?? 1.0);
-      gl.uniform1f(u.uAoStr, mat.aoStrength ?? 1.0);
-      const em = mat.emissive || [0, 0, 0];
-      const ee = mat.emissiveEnergy || 0;
+      gl.uniform1f(u.uUvScale, (mat && mat.uvScale) || 1.0);
+      gl.uniform1f(u.uNormalStr, (mat && mat.normalStrength) ?? 1.0);
+      gl.uniform1f(u.uAoStr, (mat && mat.aoStrength) ?? 1.0);
+      const em = (mat && mat.emissive) || [0, 0, 0];
+      const ee = (mat && mat.emissiveEnergy) || 0;
       gl.uniform3f(u.uEmissive, em[0] * ee, em[1] * ee, em[2] * ee);
       gl.uniform3f(u.uSunDir, sd[0], sd[1], sd[2]);
       gl.uniform3f(u.uSunColor, sc[0], sc[1], sc[2]);
@@ -322,73 +311,675 @@ void main() {
     return { uploadMaps, draw };
   }
 
+  global.FMPreviewGL = { createPreviewGL, toHex, fromHex, mapDim };
+
+  // ---------------------------------------------------------------- FM Layered Editor (Mount-Once)
   function create(hostEl, api) {
     let shape = 'sphere';
     let selectedLayerIdx = 0;
-    let showGraph = true;
-    let showWgsl = false;
+    let rightTab = 'layers'; // layers | graph | wgsl
     let previewExpanded = false;
-    let yaw = 0.55, pitch = 0.35, autoSpin = true;
-    let lastRenderKey = '';
+    let yaw = 0.55, pitch = 0.35, autoSpin = false;
     let lastSynthKey = '';
     let cachedMaps = null;
-    let previewGL = null;
-    let previewCanvas = null;
-    let mapCanvases = {};
+    let customPaintedMaps = {}; // matId -> maps from Texture Paint
+    let lastDrawTime = 0;
+    let needsDraw = true;
     let rafId = 0;
+    let activeDrag = false; // True while user drags any slider inside hostEl
+    let activeInp = null;   // Exact range element being dragged (mobile Safari doesn't focus sliders)
+    let selGraphNodeId = '';
+    let pendingWire = null; // { from, out }
+    let localGraphByMat = {}; // fallback cache when C++ Wasm host lacks mat.graph.*
+    let layerListKey = '';
+    let matListKey = '';
+    let presetRowKey = '';
+    let boundLayerId = '';
+    let boundMatId = '';
 
-    function getActiveMat(snap) {
+    const getGE = () => global.FMMaterialGraphEngine;
+    const getActiveMat = (snap) => {
       const mats = (snap && snap.materials) || [];
       return mats.find((m) => m.id === snap.activeMaterialId) || mats[0] || null;
+    };
+
+    function getGraphFor(mat) {
+      const GE = getGE();
+      if (!GE || !mat) return { nodes: [], wires: [] };
+      if (Array.isArray(mat.graphNodes) && mat.graphNodes.length) {
+        return GE.normalizeGraph({ nodes: mat.graphNodes, wires: mat.graphWires });
+      }
+      if (localGraphByMat[mat.id]) return localGraphByMat[mat.id];
+      const g = GE.createGraph(mat.preset || 'clean_pbr');
+      localGraphByMat[mat.id] = g;
+      return g;
     }
 
-    function ensureSynthesis(mat) {
+    function commitGraph(mat, g, useGraphFlag) {
+      localGraphByMat[mat.id] = g;
+      const r = api.cmd('mat.graph.replace', { id: mat.id, nodes: g.nodes, wires: g.wires, useGraph: useGraphFlag !== undefined ? useGraphFlag : mat.useGraph });
+      if (!r || !r.ok) {
+        // Wasm host fallback: keep graph live locally & re-synthesize immediately
+        mat.graphNodes = g.nodes;
+        mat.graphWires = g.wires;
+        if (useGraphFlag !== undefined) mat.useGraph = useGraphFlag;
+        mat._graphVer = (mat._graphVer || 0) + 1;
+      }
+      lastSynthKey = '';
+      ensureSynthesis(mat, true);
+      needsDraw = true;
+      renderGraphUI(mat);
+      if (rightTab === 'wgsl') renderWgsl(mat);
+    }
+
+    function isUsingGraph(mat) {
+      if (!mat) return false;
+      if (mat.useGraph !== undefined) return !!mat.useGraph;
+      return !!(localGraphByMat[mat.id] && localGraphByMat[mat.id]._active);
+    }
+
+    function setUseGraph(mat, flag) {
+      const g = getGraphFor(mat);
+      g._active = flag;
+      delete customPaintedMaps[mat.id];
+      const r = api.cmd('mat.update', { id: mat.id, useGraph: flag });
+      if (!r || !r.ok) mat.useGraph = flag;
+      lastSynthKey = '';
+      ensureSynthesis(mat, true);
+      needsDraw = true;
+      syncSourceToggle(mat);
+      if (rightTab === 'wgsl') renderWgsl(mat);
+    }
+
+    // ---- Build persistent DOM scaffold ONCE ----
+    const refs = {};
+
+    // Helper: create a slider row whose DOM element is NEVER destroyed during drags!
+    function makeSliderRow(labelText, min, max, step, onLive, onCommit) {
+      const lbl = h('label', { text: labelText });
+      const valOut = h('span', { class: 'mc-val mono', text: '0' });
+      const inp = h('input', { type: 'range', min: String(min), max: String(max), step: String(step), 'aria-label': labelText });
+      const startDrag = () => { activeDrag = true; activeInp = inp; };
+      const endDrag = () => {
+        if (activeInp !== inp && !activeDrag) return;
+        activeDrag = false;
+        if (activeInp === inp) activeInp = null;
+        if (onCommit) onCommit(Number(inp.value));
+      };
+      inp.addEventListener('pointerdown', startDrag);
+      inp.addEventListener('mousedown', startDrag);
+      inp.addEventListener('touchstart', startDrag, { passive: true });
+      inp.addEventListener('pointerup', endDrag);
+      inp.addEventListener('pointercancel', endDrag);
+      inp.addEventListener('mouseup', endDrag);
+      inp.addEventListener('touchend', endDrag);
+      inp.addEventListener('input', () => {
+        valOut.textContent = Number(inp.value).toFixed(step >= 0.5 ? 1 : 2);
+        onLive(Number(inp.value));
+      });
+      inp.addEventListener('change', () => {
+        activeDrag = false;
+        if (activeInp === inp) activeInp = null;
+        valOut.textContent = Number(inp.value).toFixed(step >= 0.5 ? 1 : 2);
+        if (onCommit) onCommit(Number(inp.value));
+      });
+      const row = h('div', { class: 'mc-slider-wrap' }, inp, valOut);
+      return { lbl, inp, valOut, row, set(v) {
+        if (activeInp === inp) return;
+        if (Number(inp.value) !== Number(v)) inp.value = String(v);
+        valOut.textContent = Number(v).toFixed(step >= 0.5 ? 1 : 2);
+      } };
+    }
+
+    // ---- Top Compact Strip: Material Preview + 5 Channel Maps + Shape/Expand ----
+    const previewCanvas = h('canvas', { class: 'mc-glcanvas', width: '160', height: '160', 'data-testid': 'mat-preview-canvas' });
+    let orbitDrag = false, lx = 0, ly = 0;
+    previewCanvas.addEventListener('pointerdown', (e) => {
+      orbitDrag = true; autoSpin = false; lx = e.clientX; ly = e.clientY;
+      refs.btnSpin.classList.remove('on');
+      try { previewCanvas.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
+    });
+    previewCanvas.addEventListener('pointermove', (e) => {
+      if (!orbitDrag) return;
+      yaw += (e.clientX - lx) * 0.012;
+      pitch = Math.max(-1.3, Math.min(1.3, pitch + (e.clientY - ly) * 0.012));
+      lx = e.clientX; ly = e.clientY;
+      needsDraw = true;
+    });
+    const stopOrbit = () => { orbitDrag = false; };
+    previewCanvas.addEventListener('pointerup', stopOrbit);
+    previewCanvas.addEventListener('pointercancel', stopOrbit);
+    const previewGL = createPreviewGL(previewCanvas);
+
+    const mapCanvases = {};
+    const chStrip = h('div', { class: 'mc-channels' },
+      [['albedo', 'Albedo'], ['normal', 'Normal'], ['roughness', 'Rough'], ['metallic', 'Metal'], ['ao', 'AO']].map(([k, lbl]) => {
+        const cv = h('canvas', { width: '96', height: '96' });
+        mapCanvases[k] = cv;
+        return h('div', { class: 'mc-ch' }, cv, h('span', { text: lbl }));
+      })
+    );
+
+    refs.previewTitle = h('span', { class: 'mc-title', text: 'PBR Preview' });
+    refs.btnShapes = ['sphere', 'cube', 'torus'].map((sh) => {
+      const b = h('button', {
+        class: shape === sh ? 'on' : '',
+        text: sh[0].toUpperCase() + sh.slice(1),
+        onclick: () => {
+          shape = sh;
+          refs.btnShapes.forEach((x) => x.classList.toggle('on', x.dataset.sh === shape));
+          needsDraw = true;
+        },
+      });
+      b.dataset.sh = sh;
+      return b;
+    });
+    refs.btnSpin = h('button', {
+      text: 'Spin',
+      onclick: () => { autoSpin = !autoSpin; refs.btnSpin.classList.toggle('on', autoSpin); needsDraw = true; },
+    });
+    refs.btnExpand = h('button', {
+      text: 'Expand',
+      title: 'Toggle compact / large 3D preview',
+      onclick: () => {
+        previewExpanded = !previewExpanded;
+        refs.stage.classList.toggle('expanded', previewExpanded);
+        refs.previewRow.classList.toggle('expanded', previewExpanded);
+        refs.btnExpand.textContent = previewExpanded ? 'Compact' : 'Expand';
+        refs.btnExpand.classList.toggle('on', previewExpanded);
+        const px = previewExpanded ? 260 : 120;
+        previewCanvas.width = px; previewCanvas.height = px;
+        needsDraw = true;
+      },
+    });
+    refs.stage = h('div', { class: 'mc-stage' }, previewCanvas);
+    refs.srcLayersBtn = h('button', { text: 'Layer Stack', class: 'on', onclick: () => { const m = getActiveMat(api.getSnapshot()); if (m) setUseGraph(m, false); } });
+    refs.srcGraphBtn = h('button', { text: 'Node Graph', onclick: () => { const m = getActiveMat(api.getSnapshot()); if (m) setUseGraph(m, true); } });
+    refs.paintedBadge = h('span', { class: 'dim mc-paint-tag', text: '' });
+
+    refs.previewRow = h('div', { class: 'mc-preview-row' },
+      refs.stage,
+      h('div', { class: 'mc-preview-meta' },
+        chStrip,
+        h('div', { class: 'row wrap', style: 'gap:4px' },
+          h('span', { class: 'dim', style: 'font-size:11px', text: 'Output:' }),
+          refs.srcLayersBtn,
+          refs.srcGraphBtn,
+          refs.paintedBadge,
+          h('button', { text: 'Texture Paint →', onclick: () => api.openTab && api.openTab('texturepaint') }),
+          h('button', { text: 'Material Nodes →', onclick: () => api.openTab && api.openTab('materialnodes') })
+        )
+      )
+    );
+
+    const centerCol = h('div', { class: 'mc-col mc-center' },
+      h('div', { class: 'mc-hdr wrap' },
+        refs.previewTitle,
+        h('div', { class: 'row wrap', style: 'gap:4px' }, refs.btnShapes, refs.btnSpin, refs.btnExpand)
+      ),
+      refs.previewRow
+    );
+
+    // ---- Left Column: Material Library + Presets + Surface Controls ----
+    refs.presetsBox = h('div', { class: 'mc-presets' });
+    refs.matList = h('div', { class: 'mc-list' });
+    refs.matName = h('input', {
+      type: 'text',
+      'aria-label': 'Material Name',
+      onchange: (e) => { const m = getActiveMat(api.getSnapshot()); if (m) api.cmd('mat.update', { id: m.id, name: e.target.value }); },
+    });
+    refs.matUv = makeSliderRow('UV Scale', 0.25, 6, 0.25, (v) => {
+      const m = getActiveMat(api.getSnapshot());
+      if (m) { m.uvScale = v; api.cmd('mat.update', { id: m.id, uvScale: v }); needsDraw = true; }
+    });
+    refs.matNrm = makeSliderRow('Normal Str', 0, 3, 0.05, (v) => {
+      const m = getActiveMat(api.getSnapshot());
+      if (m) { m.normalStrength = v; api.cmd('mat.update', { id: m.id, normalStrength: v }); needsDraw = true; }
+    });
+    refs.matAo = makeSliderRow('AO Strength', 0, 1.5, 0.05, (v) => {
+      const m = getActiveMat(api.getSnapshot());
+      if (m) { m.aoStrength = v; api.cmd('mat.update', { id: m.id, aoStrength: v }); needsDraw = true; }
+    });
+    refs.matEmCol = h('input', {
+      type: 'color', 'aria-label': 'Emissive Color',
+      onchange: (e) => { const m = getActiveMat(api.getSnapshot()); if (m) api.cmd('mat.update', { id: m.id, emissive: fromHex(e.target.value) }); },
+    });
+    refs.matEmEng = makeSliderRow('Emissive', 0, 2.5, 0.05, (v) => {
+      const m = getActiveMat(api.getSnapshot());
+      if (m) { m.emissiveEnergy = v; api.cmd('mat.update', { id: m.id, emissiveEnergy: v }); needsDraw = true; }
+    });
+    refs.applyBtn = h('button', {
+      class: 'primary', text: 'Apply to Selected Node',
+      onclick: () => {
+        const snap = api.getSnapshot(); const m = getActiveMat(snap);
+        if (m) api.cmd('mat.apply', { id: m.id, materialId: m.id, nodeId: snap.selection || 0 });
+      },
+    });
+    refs.exportBtn = h('button', {
+      text: 'Export PBR (.zip)',
+      onclick: () => {
+        const m = getActiveMat(api.getSnapshot());
+        const helpers = global.FMEnvMatHelpers;
+        if (!m || !helpers) return;
+        const maps = ensureSynthesis(m, false);
+        const files = helpers.buildPbrExportFiles(m, maps);
+        api.onExportZip(m, files);
+      },
+    });
+
+    const leftCol = h('div', { class: 'mc-col mc-left' },
+      h('div', { class: 'mc-hdr' },
+        h('span', { class: 'mc-title', text: 'Library' }),
+        h('button', {
+          class: 'primary', text: '+ New',
+          onclick: () => {
+            const snap = api.getSnapshot();
+            api.cmd('mat.new', { name: 'Material ' + ((snap.materials || []).length + 1), preset: 'clean_pbr' });
+          },
+        })
+      ),
+      refs.presetsBox,
+      refs.matList,
+      h('div', { class: 'mc-sect', text: 'Surface & Export' }),
+      h('div', { class: 'mc-props' },
+        h('label', { text: 'Name' }), refs.matName,
+        refs.matUv.lbl, refs.matUv.row,
+        refs.matNrm.lbl, refs.matNrm.row,
+        refs.matAo.lbl, refs.matAo.row,
+        refs.matEmEng.lbl, h('div', { class: 'row', style: 'gap:4px' }, refs.matEmCol, refs.matEmEng.row)
+      ),
+      h('div', { class: 'mc-actions' }, refs.applyBtn, refs.exportBtn)
+    );
+
+    // ---- Right Column: Tabs for Texture Layers | Material Graph | WGSL ----
+    refs.tabLayers = h('button', { class: 'on', text: 'Layers', onclick: () => setRightTab('layers') });
+    refs.tabGraph = h('button', { text: 'Node Graph', onclick: () => setRightTab('graph') });
+    refs.tabWgsl = h('button', { text: 'WGSL', onclick: () => setRightTab('wgsl') });
+    refs.addLayerBtn = h('button', {
+      class: 'primary', text: '+ Layer',
+      onclick: () => {
+        const m = getActiveMat(api.getSnapshot());
+        if (!m) return;
+        selectedLayerIdx = m.layers.length;
+        delete customPaintedMaps[m.id];
+        api.cmd('mat.layer.add', { id: m.id, name: 'Wear ' + (m.layers.length + 1), pattern: 'fbm', maskType: 'edge_wear', opacity: 0.45 });
+      },
+    });
+    refs.layerList = h('div', { class: 'mc-layers' });
+
+    // Layer property controls (mounted ONCE)
+    refs.lName = h('input', { type: 'text', 'aria-label': 'Layer Name', onchange: (e) => patchSelLayer({ name: e.target.value }) });
+    refs.lPattern = h('select', { 'aria-label': 'Layer Pattern', onchange: (e) => patchSelLayer({ pattern: e.target.value }) });
+    refs.lBlend = h('select', { 'aria-label': 'Layer Blend Mode', onchange: (e) => patchSelLayer({ blendMode: e.target.value }) });
+    refs.lMask = h('select', { 'aria-label': 'Layer Smart Mask', onchange: (e) => patchSelLayer({ maskType: e.target.value }) });
+    refs.lColor = h('input', { type: 'color', 'aria-label': 'Layer Base Color', onchange: (e) => patchSelLayer({ color: fromHex(e.target.value) }) });
+    refs.lOpacity = makeSliderRow('Opacity', 0, 1, 0.02, (v) => patchSelLayer({ opacity: v }));
+    refs.lScale = makeSliderRow('Scale', 1, 20, 0.5, (v) => patchSelLayer({ scale: v }));
+    refs.lRough = makeSliderRow('Roughness', 0.05, 1, 0.02, (v) => patchSelLayer({ roughness: v }));
+    refs.lMetal = makeSliderRow('Metallic', 0, 1, 0.02, (v) => patchSelLayer({ metallic: v }));
+    refs.lHeight = makeSliderRow('Height', 0, 1, 0.02, (v) => patchSelLayer({ height: v }));
+
+    refs.layersPane = h('div', { class: 'mc-pane' },
+      h('div', { class: 'mc-hdr' },
+        h('span', { class: 'mc-title', text: 'Texture Layer Stack' }),
+        refs.addLayerBtn
+      ),
+      refs.layerList,
+      h('div', { class: 'mc-sect', text: 'Active Layer' }),
+      h('div', { class: 'mc-props' },
+        h('label', { text: 'Name' }), refs.lName,
+        h('label', { text: 'Pattern' }), refs.lPattern,
+        h('label', { text: 'Blend' }), refs.lBlend,
+        h('label', { text: 'Mask' }), refs.lMask,
+        h('label', { text: 'Color' }), refs.lColor,
+        refs.lOpacity.lbl, refs.lOpacity.row,
+        refs.lScale.lbl, refs.lScale.row,
+        refs.lRough.lbl, refs.lRough.row,
+        refs.lMetal.lbl, refs.lMetal.row,
+        refs.lHeight.lbl, refs.lHeight.row
+      )
+    );
+
+    // Embedded REAL Interactive Material Graph Pane
+    refs.graphKindSel = h('select', { 'aria-label': 'Add Node Kind' });
+    refs.graphAddBtn = h('button', {
+      class: 'primary', text: '+ Add',
+      onclick: () => {
+        const m = getActiveMat(api.getSnapshot());
+        const GE = getGE();
+        if (!m || !GE) return;
+        const g = getGraphFor(m);
+        const node = GE.addNode(g, refs.graphKindSel.value || 'FBMNoise', 30 + (g.nodes.length * 18) % 160, 30 + (g.nodes.length * 22) % 140);
+        selGraphNodeId = node.id;
+        commitGraph(m, g, true);
+      },
+    });
+    refs.graphDelBtn = h('button', {
+      class: 'delbtn', text: 'Delete Node',
+      onclick: () => {
+        const m = getActiveMat(api.getSnapshot());
+        const GE = getGE();
+        if (!m || !GE || !selGraphNodeId) return;
+        const g = getGraphFor(m);
+        if (!GE.removeNode(g, selGraphNodeId)) { api.onToast && api.onToast('Output node cannot be deleted.'); return; }
+        selGraphNodeId = g.nodes[0]?.id || '';
+        pendingWire = null;
+        commitGraph(m, g, true);
+      },
+    });
+    refs.graphWireHint = h('div', { class: 'dim mc-wire-hint', text: 'Drag nodes. Tap an output dot then an input dot to wire. Double-click a wire to remove.' });
+    refs.graphBoard = h('div', { class: 'mc-minigraph' });
+    refs.graphInsp = h('div', { class: 'mc-props mc-graph-insp' });
+
+    refs.graphPane = h('div', { class: 'mc-pane', hidden: true },
+      h('div', { class: 'row wrap', style: 'gap:4px' }, refs.graphKindSel, refs.graphAddBtn, refs.graphDelBtn),
+      refs.graphWireHint,
+      refs.graphBoard,
+      h('div', { class: 'mc-sect', text: 'Node Properties' }),
+      refs.graphInsp
+    );
+
+    refs.wgslPre = h('pre', { class: 'mc-wgsl mono' });
+    refs.wgslPane = h('div', { class: 'mc-pane', hidden: true }, refs.wgslPre);
+
+    const rightCol = h('div', { class: 'mc-col mc-right' },
+      h('div', { class: 'mc-hdr' },
+        h('span', { class: 'mc-title', text: 'Authoring' }),
+        h('div', { class: 'row', style: 'gap:3px' }, refs.tabLayers, refs.tabGraph, refs.tabWgsl)
+      ),
+      refs.layersPane,
+      refs.graphPane,
+      refs.wgslPane
+    );
+
+    // Mount once!
+    hostEl.replaceChildren(leftCol, centerCol, rightCol);
+
+    function setRightTab(tab) {
+      rightTab = tab;
+      refs.tabLayers.classList.toggle('on', tab === 'layers');
+      refs.tabGraph.classList.toggle('on', tab === 'graph');
+      refs.tabWgsl.classList.toggle('on', tab === 'wgsl');
+      refs.layersPane.hidden = tab !== 'layers';
+      refs.graphPane.hidden = tab !== 'graph';
+      refs.wgslPane.hidden = tab !== 'wgsl';
+      const m = getActiveMat(api.getSnapshot());
+      if (m) {
+        if (tab === 'graph') renderGraphUI(m);
+        if (tab === 'wgsl') renderWgsl(m);
+      }
+    }
+
+    function populateGraphKinds() {
+      const GE = getGE();
+      if (!GE || refs.graphKindSel.options.length) return;
+      for (const [k, def] of Object.entries(GE.NODE_DEFS)) {
+        if (k === 'OutputPBR') continue;
+        refs.graphKindSel.append(h('option', { value: k, text: def.title + ' (' + def.cat + ')' }));
+      }
+    }
+
+    function patchSelLayer(patch) {
+      const snap = api.getSnapshot();
+      const m = getActiveMat(snap);
+      if (!m || !m.layers.length) return;
+      if (selectedLayerIdx >= m.layers.length) selectedLayerIdx = m.layers.length - 1;
+      const layer = m.layers[selectedLayerIdx];
+      if (!layer) return;
+      delete customPaintedMaps[m.id];
+      // Immediate optimistic local update so slider stays silky smooth even on Wasm/mobile
+      if (patch.opacity !== undefined) layer.opacity = patch.opacity;
+      if (patch.scale !== undefined) { layer.scale = patch.scale; layer.uvScale = patch.scale; }
+      if (patch.roughness !== undefined) layer.roughness = patch.roughness;
+      if (patch.metallic !== undefined) layer.metallic = patch.metallic;
+      if (patch.height !== undefined) layer.height = patch.height;
+      api.cmd('mat.layer.update', { id: m.id, layerId: layer.id, index: selectedLayerIdx, patch });
+      lastSynthKey = '';
+      ensureSynthesis(m, true);
+      needsDraw = true;
+    }
+
+    function syncSourceToggle(mat) {
+      const ug = isUsingGraph(mat);
+      refs.srcLayersBtn.classList.toggle('on', !ug);
+      refs.srcGraphBtn.classList.toggle('on', ug);
+      refs.paintedBadge.textContent = customPaintedMaps[mat.id] ? '· Painted override active' : '';
+    }
+
+    function ensureSynthesis(mat, force) {
       const helpers = global.FMEnvMatHelpers;
+      const GE = getGE();
       if (!mat || !helpers) return null;
-      const k = mat.id + '@' + (mat.version || 0) + '@' + JSON.stringify(mat.layers).length;
-      if (k !== lastSynthKey || !cachedMaps) {
-        // Wasm host: the bake is C++ (LayeredMaterial::bakeChannels). JS synthesis only
-        // runs for the JS host, which has no bake export.
-        cachedMaps = api.bake ? api.bake(mat.id, 128) : helpers.synthesizeMaterialMaps(mat, 128);
+      const painted = customPaintedMaps[mat.id];
+      if (painted) {
+        const pk = mat.id + '@painted@' + (painted._ver || 1);
+        if (force || pk !== lastSynthKey) {
+          cachedMaps = painted;
+          lastSynthKey = pk;
+          if (previewGL) previewGL.uploadMaps(cachedMaps, pk);
+          drawMapThumbnails();
+          needsDraw = true;
+        }
+        return cachedMaps;
+      }
+      const ug = isUsingGraph(mat) && !!GE;
+      const k = mat.id + '@' + (ug ? 'G' : 'L') + '@' + (mat.version || 0) + '@' + (mat._graphVer || 0) + '@' + JSON.stringify(mat.layers || []).length;
+      if (force || k !== lastSynthKey || !cachedMaps) {
+        if (ug) {
+          const g = getGraphFor(mat);
+          cachedMaps = GE.evaluateGraph(g, 96, { includePreviews: false });
+        } else {
+          cachedMaps = api.bake ? api.bake(mat.id, 96) : helpers.synthesizeMaterialMaps(mat, 96);
+        }
         lastSynthKey = k;
         if (previewGL) previewGL.uploadMaps(cachedMaps, k);
         drawMapThumbnails();
+        needsDraw = true;
       }
       return cachedMaps;
     }
 
     function drawMapThumbnails() {
       if (!cachedMaps) return;
-      const size = cachedMaps.size;
+      const s = mapDim(cachedMaps);
+      if (!s || s < 1) return;
       for (const ch of ['albedo', 'normal', 'roughness', 'metallic', 'ao']) {
         const cv = mapCanvases[ch];
-        if (!cv) continue;
-        if (cv.width !== size || cv.height !== size) { cv.width = size; cv.height = size; }
-        const w = cv.width | 0, h = cv.height | 0;
-        if (w <= 0 || h <= 0) continue;
+        const data = cachedMaps[ch];
+        if (!cv || !data || data.length < s * s * 4) continue;
+        if (cv.width !== s || cv.height !== s) { cv.width = s; cv.height = s; }
         const ctx = cv.getContext('2d');
-        const img = ctx.createImageData(w, h);
-        img.data.set(cachedMaps[ch]);
+        const img = ctx.createImageData(s, s);
+        img.data.set(data.subarray ? data.subarray(0, s * s * 4) : data);
         ctx.putImageData(img, 0, 0);
       }
     }
 
-    function tickPreview() {
-      if (!hostEl.hidden && previewGL && previewCanvas) {
-        const snap = api.getSnapshot();
-        const mat = getActiveMat(snap);
-        if (mat) {
-          ensureSynthesis(mat);
-          if (autoSpin) yaw += 0.008;
-          // The C++ bake already contains uvScale / normal / AO strength; don't apply them twice.
-          const shaded = api.bake ? Object.assign({}, mat, { uvScale: 1, normalStrength: 1, aoStrength: 1 }) : mat;
-          previewGL.draw(shape, yaw, pitch, shaded, snap.env || snap.environment);
+    function renderGraphUI(mat) {
+      populateGraphKinds();
+      const GE = getGE();
+      if (!GE || !mat) return;
+      const g = getGraphFor(mat);
+      if (!selGraphNodeId || !g.nodes.some((n) => n.id === selGraphNodeId)) {
+        selGraphNodeId = g.nodes[0]?.id || '';
+      }
+      // Compute compact positions inside the mini board
+      const NW = 112, NH = 56;
+      const maxX = Math.max(460, ...g.nodes.map((n) => n.x + NW + 30));
+      const maxY = Math.max(240, ...g.nodes.map((n) => n.y + NH + 60));
+
+      const svgNS = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(svgNS, 'svg');
+      svg.setAttribute('class', 'mc-mg-wires');
+      svg.setAttribute('width', String(maxX));
+      svg.setAttribute('height', String(maxY));
+
+      const nodePos = new Map(g.nodes.map((n) => [n.id, n]));
+      for (const w of g.wires) {
+        const fn = nodePos.get(w.from), tn = nodePos.get(w.to);
+        if (!fn || !tn) continue;
+        const fDef = GE.NODE_DEFS[fn.kind] || GE.NODE_DEFS.FBMNoise;
+        const tDef = GE.NODE_DEFS[tn.kind] || GE.NODE_DEFS.OutputPBR;
+        const fi = Math.max(0, fDef.outputs.findIndex((o) => o.id === w.out));
+        const ti = Math.max(0, tDef.inputs.findIndex((i) => i.id === w.in));
+        const x1 = fn.x + NW, y1 = fn.y + 32 + fi * 17;
+        const x2 = tn.x, y2 = tn.y + 32 + ti * 17;
+        const dx = Math.max(30, Math.abs(x2 - x1) * 0.45);
+        const path = document.createElementNS(svgNS, 'path');
+        path.setAttribute('d', `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`);
+        path.setAttribute('stroke', '#6fb0e8');
+        path.setAttribute('stroke-width', '2.5');
+        path.setAttribute('fill', 'none');
+        path.style.pointerEvents = 'stroke';
+        path.style.cursor = 'pointer';
+        const title = document.createElementNS(svgNS, 'title');
+        title.textContent = 'Double-click to disconnect';
+        path.append(title);
+        path.addEventListener('dblclick', (e) => {
+          e.stopPropagation();
+          GE.disconnectWire(g, w.to, w.in);
+          commitGraph(mat, g, true);
+        });
+        svg.append(path);
+      }
+
+      const stage = h('div', { class: 'mc-mg-stage', style: `width:${maxX}px;height:${maxY}px` }, svg);
+      for (const n of g.nodes) {
+        const def = GE.NODE_DEFS[n.kind] || GE.NODE_DEFS.FBMNoise;
+        const card = h('div', {
+          class: 'mc-mg-node' + (n.id === selGraphNodeId ? ' sel' : ''),
+          style: `left:${n.x}px;top:${n.y}px;width:${NW}px`,
+          onpointerdown: (e) => {
+            if (e.target.classList.contains('mc-pin')) return;
+            selGraphNodeId = n.id;
+            const startX = e.clientX, startY = e.clientY;
+            const origX = n.x, origY = n.y;
+            let moved = false;
+            const onMove = (ev) => {
+              const dx = ev.clientX - startX, dy = ev.clientY - startY;
+              if (Math.abs(dx) + Math.abs(dy) > 3) moved = true;
+              n.x = Math.max(4, Math.round(origX + dx));
+              n.y = Math.max(4, Math.round(origY + dy));
+              card.style.left = n.x + 'px';
+              card.style.top = n.y + 'px';
+            };
+            const onUp = () => {
+              window.removeEventListener('pointermove', onMove);
+              window.removeEventListener('pointerup', onUp);
+              if (moved) commitGraph(mat, g);
+              else renderGraphUI(mat);
+            };
+            window.addEventListener('pointermove', onMove);
+            window.addEventListener('pointerup', onUp);
+          },
+        },
+          h('div', { class: 'mc-mg-head', text: n.title || def.title }),
+          h('div', { class: 'mc-mg-body' },
+            h('div', { class: 'mc-mg-ins' }, def.inputs.map((inp) =>
+              h('div', { class: 'mc-pin-row' },
+                h('button', {
+                  type: 'button',
+                  class: 'mc-pin in',
+                  title: 'Connect to ' + inp.label + ' (click to wire / unwire)',
+                  style: `background:${GE.PORT_COLORS[inp.type] || '#9ec8f2'}`,
+                  onclick: (e) => {
+                    e.stopPropagation();
+                    if (pendingWire) {
+                      const res = GE.connectWire(g, pendingWire.from, pendingWire.out, n.id, inp.id);
+                      pendingWire = null;
+                      if (!res.ok) { api.onToast && api.onToast(res.error); return; }
+                      commitGraph(mat, g, true);
+                    } else {
+                      GE.disconnectWire(g, n.id, inp.id);
+                      commitGraph(mat, g, true);
+                    }
+                  },
+                }),
+                h('span', { text: inp.label })
+              )
+            )),
+            h('div', { class: 'mc-mg-outs' }, def.outputs.map((out) =>
+              h('div', { class: 'mc-pin-row right' },
+                h('span', { text: out.label }),
+                h('button', {
+                  type: 'button',
+                  class: 'mc-pin out' + (pendingWire && pendingWire.from === n.id && pendingWire.out === out.id ? ' armed' : ''),
+                  title: 'Start wire from ' + out.label,
+                  style: `background:${GE.PORT_COLORS[out.type] || '#f2b866'}`,
+                  onclick: (e) => {
+                    e.stopPropagation();
+                    pendingWire = (pendingWire && pendingWire.from === n.id) ? null : { from: n.id, out: out.id };
+                    renderGraphUI(mat);
+                  },
+                })
+              )
+            ))
+          )
+        );
+        stage.append(card);
+      }
+      refs.graphWireHint.textContent = pendingWire
+        ? 'Now click an input dot on another node to connect wire (click source again to cancel).'
+        : 'Drag nodes. Click output dot → input dot to wire. Double-click wire to remove.';
+      const gbST = refs.graphBoard.scrollTop, gbSL = refs.graphBoard.scrollLeft;
+      refs.graphBoard.replaceChildren(stage);
+      refs.graphBoard.scrollTop = gbST;
+      refs.graphBoard.scrollLeft = gbSL;
+
+      // Selected node inspector
+      const sel = g.nodes.find((x) => x.id === selGraphNodeId);
+      const giST = refs.graphInsp.scrollTop;
+      refs.graphInsp.replaceChildren();
+      queueMicrotask(() => { refs.graphInsp.scrollTop = giST; });
+      refs.graphDelBtn.disabled = !sel || sel.kind === 'OutputPBR';
+      if (!sel) return;
+      const def = GE.NODE_DEFS[sel.kind] || GE.NODE_DEFS.FBMNoise;
+      refs.graphInsp.append(
+        h('label', { text: 'Title' }),
+        h('input', { type: 'text', value: sel.title || def.title, onchange: (e) => { sel.title = e.target.value; commitGraph(mat, g); } })
+      );
+      for (const spec of (def.params || [])) {
+        refs.graphInsp.append(h('label', { text: spec.label }));
+        if (spec.kind === 'color') {
+          refs.graphInsp.append(h('input', {
+            type: 'color', value: toHex(sel.params[spec.key]),
+            onchange: (e) => { sel.params[spec.key] = fromHex(e.target.value); commitGraph(mat, g, true); },
+          }));
+        } else if (spec.kind === 'bool') {
+          refs.graphInsp.append(h('input', {
+            type: 'checkbox', checked: !!sel.params[spec.key],
+            onchange: (e) => { sel.params[spec.key] = e.target.checked; commitGraph(mat, g, true); },
+          }));
+        } else if (spec.kind === 'select') {
+          const s = h('select', { onchange: (e) => { sel.params[spec.key] = e.target.value; commitGraph(mat, g, true); } },
+            spec.options.map((o) => h('option', { value: o, text: o, selected: o === sel.params[spec.key] })));
+          refs.graphInsp.append(s);
+        } else {
+          const sr = makeSliderRow(spec.label, spec.min, spec.max, spec.step, (v) => {
+            sel.params[spec.key] = v;
+            localGraphByMat[mat.id] = g;
+            if (!isUsingGraph(mat)) { mat.useGraph = true; syncSourceToggle(mat); }
+            lastSynthKey = '';
+            ensureSynthesis(mat, true);
+            needsDraw = true;
+          }, () => commitGraph(mat, g, true));
+          sr.set(sel.params[spec.key] ?? spec.min);
+          refs.graphInsp.append(sr.row);
         }
       }
-      rafId = requestAnimationFrame(tickPreview);
     }
 
-    function render(force) {
+    function renderWgsl(mat) {
+      const GE = getGE();
+      const helpers = global.FMEnvMatHelpers;
+      if (isUsingGraph(mat) && GE) {
+        refs.wgslPre.textContent = GE.emitGraphWgsl(getGraphFor(mat), mat.name);
+      } else {
+        refs.wgslPre.textContent = api.wgsl ? api.wgsl(mat.id) : (helpers ? helpers.emitMaterialWgsl(mat) : '');
+      }
+    }
+
+    function render() {
       if (hostEl.hidden) return;
       const snap = api.getSnapshot();
       const helpers = global.FMEnvMatHelpers;
@@ -397,298 +988,159 @@ void main() {
       const mat = getActiveMat(snap);
       if (!mat) return;
 
-      const structKey = [
-        mats.length,
-        mat.id,
-        mat.preset,
-        mat.layers.length,
-        selectedLayerIdx,
-        shape,
-        showGraph ? 1 : 0,
-        showWgsl ? 1 : 0,
-        snap.selection || 0,
-      ].join('|');
+      ensureSynthesis(mat, false);
+      syncSourceToggle(mat);
 
-      ensureSynthesis(mat);
-
-      const activeEl = document.activeElement;
-      if (!force && activeEl && hostEl.contains(activeEl) && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'SELECT' || activeEl.tagName === 'TEXTAREA')) {
-        return;
-      }
-      if (!force && hostEl.contains(activeEl) && structKey === lastRenderKey) {
-        return;
-      }
-      lastRenderKey = structKey;
-
-      if (selectedLayerIdx >= mat.layers.length) selectedLayerIdx = Math.max(0, mat.layers.length - 1);
-      const selLayer = mat.layers[selectedLayerIdx] || null;
+      refs.previewTitle.textContent = '3D PBR · ' + mat.name;
       const selNode = (snap.nodes || []).find((n) => n.id === snap.selection);
+      refs.applyBtn.textContent = selNode ? 'Apply to "' + selNode.name + '"' : 'Apply to Selected Node';
 
-      // Build UI cleanly
-      hostEl.replaceChildren();
-
-      // 1. Left Column — Material Library & Global Props
-      const lib = h('div', { class: 'mc-col mc-left' },
-        h('div', { class: 'mc-hdr' },
-          h('span', { class: 'mc-title', text: 'Material Library' }),
-          h('button', {
-            class: 'primary',
-            text: '+ New',
-            onclick: () => api.cmd('mat.new', { name: 'Material ' + (mats.length + 1), preset: 'clean_pbr' }),
-          })
-        ),
-        h('div', { class: 'mc-presets' },
-          (helpers.MATERIAL_PRESETS || Object.keys(PRESET_LABELS)).map((pid) =>
+      // Presets row (rebuild only when active preset changes)
+      const pKey = mat.id + '|' + mat.preset;
+      if (pKey !== presetRowKey) {
+        presetRowKey = pKey;
+        refs.presetsBox.replaceChildren(
+          ...(helpers.MATERIAL_PRESETS || Object.keys(PRESET_LABELS)).map((pid) =>
             h('button', {
               class: mat.preset === pid ? 'on' : '',
               text: PRESET_LABELS[pid] || pid,
-              title: 'Apply ' + (PRESET_LABELS[pid] || pid) + ' smart-material stack',
-              onclick: () => api.cmd('mat.preset', { id: mat.id, preset: pid }),
+              onclick: () => {
+                delete customPaintedMaps[mat.id];
+                delete localGraphByMat[mat.id];
+                api.cmd('mat.preset', { id: mat.id, preset: pid });
+              },
             })
           )
-        ),
-        h('div', { class: 'mc-list' },
-          mats.map((m) =>
-            h('div', {
-              class: 'mc-item' + (m.id === mat.id ? ' sel' : ''),
-              onclick: () => api.cmd('mat.select', { id: m.id }),
-            }, h('span', { text: m.name }), h('span', { class: 'dim', text: m.layers.length + 'L' }))
-          )
-        ),
-        h('div', { class: 'mc-sect', text: 'Surface & Export' }),
-        h('div', { class: 'mc-props' },
-          h('label', { text: 'Name' }),
-          h('input', {
-            type: 'text',
-            value: mat.name,
-            onchange: (e) => api.cmd('mat.update', { id: mat.id, name: e.target.value }),
-          }),
-          h('label', { text: 'UV Scale (' + (mat.uvScale || 1).toFixed(1) + ')' }),
-          h('input', {
-            type: 'range', min: '0.25', max: '6', step: '0.25', value: String(mat.uvScale || 1),
-            oninput: (e) => api.cmd('mat.update', { id: mat.id, uvScale: Number(e.target.value) }),
-          }),
-          h('label', { text: 'Normal Str (' + (mat.normalStrength ?? 1).toFixed(2) + ')' }),
-          h('input', {
-            type: 'range', min: '0', max: '2', step: '0.05', value: String(mat.normalStrength ?? 1),
-            oninput: (e) => api.cmd('mat.update', { id: mat.id, normalStrength: Number(e.target.value) }),
-          }),
-          h('label', { text: 'AO Strength (' + (mat.aoStrength ?? 1).toFixed(2) + ')' }),
-          h('input', {
-            type: 'range', min: '0', max: '1.5', step: '0.05', value: String(mat.aoStrength ?? 1),
-            oninput: (e) => api.cmd('mat.update', { id: mat.id, aoStrength: Number(e.target.value) }),
-          }),
-          h('label', { text: 'Emissive' }),
-          h('div', { class: 'row' },
-            h('input', {
-              type: 'color',
-              value: toHex(mat.emissive || [0, 0, 0]),
-              onchange: (e) => api.cmd('mat.update', { id: mat.id, emissive: fromHex(e.target.value) }),
-            }),
-            h('input', {
-              type: 'range', class: 'grow', min: '0', max: '2.5', step: '0.05', value: String(mat.emissiveEnergy || 0),
-              oninput: (e) => api.cmd('mat.update', { id: mat.id, emissiveEnergy: Number(e.target.value) }),
-            })
-          )
-        ),
-        h('div', { class: 'mc-actions' },
-          h('button', {
-            class: 'primary',
-            text: selNode ? 'Apply to "' + selNode.name + '"' : 'Apply to Selected Node',
-            onclick: () => api.cmd('mat.apply', { id: mat.id, materialId: mat.id, nodeId: snap.selection || 0 }),
-          }),
-          h('button', {
-            text: 'Export PBR (.zip)',
-            onclick: () => {
-              const maps = ensureSynthesis(mat);
-              const files = helpers.buildPbrExportFiles(mat, maps);
-              api.onExportZip(mat, files);
-            },
-          })
-        )
-      );
+        );
+      }
 
-      // 2. Center Column — 3D PBR Live Viewport + 2D Map Channel Strip
-      previewCanvas = h('canvas', { class: 'mc-glcanvas', width: '440', height: '340' });
-      let dragging = false, lx = 0, ly = 0;
-      previewCanvas.addEventListener('pointerdown', (e) => {
-        dragging = true; autoSpin = false; lx = e.clientX; ly = e.clientY;
-        try { previewCanvas.setPointerCapture(e.pointerId); } catch (_) { /* ignore */ }
-      });
-      previewCanvas.addEventListener('pointermove', (e) => {
-        if (!dragging) return;
-        yaw += (e.clientX - lx) * 0.01;
-        pitch = Math.max(-1.3, Math.min(1.3, pitch + (e.clientY - ly) * 0.01));
-        lx = e.clientX; ly = e.clientY;
-      });
-      const stopDrag = () => { dragging = false; };
-      previewCanvas.addEventListener('pointerup', stopDrag);
-      previewCanvas.addEventListener('pointercancel', stopDrag);
-      previewGL = createPreviewGL(previewCanvas);
-      if (previewGL && cachedMaps) previewGL.uploadMaps(cachedMaps, mat.id + '@' + (mat.version || 0));
+      // Material list (preserve scrollTop!)
+      const mlKey = mats.map((m) => m.id + ':' + m.name + ':' + (m.layers || []).length).join('|') + '@' + mat.id;
+      if (mlKey !== matListKey) {
+        matListKey = mlKey;
+        const st = refs.matList.scrollTop;
+        refs.matList.replaceChildren(...mats.map((m) =>
+          h('div', {
+            class: 'mc-item' + (m.id === mat.id ? ' sel' : ''),
+            onclick: () => api.cmd('mat.select', { id: m.id }),
+          }, h('span', { text: m.name }), h('span', { class: 'dim', text: (m.layers || []).length + 'L' }))
+        ));
+        refs.matList.scrollTop = st;
+      }
 
-      mapCanvases = {};
-      const chStrip = h('div', { class: 'mc-channels' },
-        [['albedo', 'Albedo'], ['normal', 'Normal'], ['roughness', 'Roughness'], ['metallic', 'Metallic'], ['ao', 'AO']].map(([k, lbl]) => {
-          const cv = h('canvas', { width: '128', height: '128' });
-          mapCanvases[k] = cv;
-          return h('div', { class: 'mc-ch' }, cv, h('span', { text: lbl }));
-        })
-      );
-      drawMapThumbnails();
+      // Material scalar inputs (in-place update, never destroys elements!)
+      if (document.activeElement !== refs.matName && (boundMatId !== mat.id || refs.matName.value !== mat.name)) {
+        refs.matName.value = mat.name || '';
+      }
+      refs.matUv.set(mat.uvScale ?? 1);
+      refs.matNrm.set(mat.normalStrength ?? 1);
+      refs.matAo.set(mat.aoStrength ?? 1);
+      if (document.activeElement !== refs.matEmCol) refs.matEmCol.value = toHex(mat.emissive || [0, 0, 0]);
+      refs.matEmEng.set(mat.emissiveEnergy ?? 0);
+      boundMatId = mat.id;
 
-      const center = h('div', { class: 'mc-col mc-center' },
-        h('div', { class: 'mc-hdr' },
-          h('span', { class: 'mc-title', text: '3D PBR · ' + mat.name }),
-          h('div', { class: 'row' },
-            ['sphere', 'cube', 'torus'].map((sh) =>
-              h('button', {
-                class: shape === sh ? 'on' : '',
-                text: sh[0].toUpperCase() + sh.slice(1),
-                onclick: () => { shape = sh; render(true); },
-              })
-            ),
-            h('button', {
-              class: autoSpin ? 'on' : '',
-              text: 'Spin',
-              onclick: () => { autoSpin = !autoSpin; render(true); },
-            }),
-            h('button', {
-              class: previewExpanded ? 'on' : '',
-              text: previewExpanded ? '⊟ Compact' : '⛶ Expand',
-              title: 'Toggle preview size',
-              onclick: () => { previewExpanded = !previewExpanded; render(true); },
-            })
-          )
-        ),
-        h('div', { class: 'mc-stage' + (previewExpanded ? ' expanded' : '') }, previewCanvas),
-        chStrip
-      );
-
-      // 3. Right Column — TextureCraft Layer Stack + MaterialCraft Node Graph + WGSL
-      const layerCards = mat.layers.map((layer, idx) =>
-        h('div', {
-          class: 'mc-layer' + (idx === selectedLayerIdx ? ' sel' : '') + (layerOn(layer) ? '' : ' off'),
-          onclick: () => { selectedLayerIdx = idx; render(true); },
-        },
-        h('input', {
-          type: 'checkbox',
-          checked: layerOn(layer),
-          title: 'Toggle layer',
-          onclick: (e) => {
-            e.stopPropagation();
-            api.cmd('mat.layer.update', { id: mat.id, layerId: layer.id, index: idx, patch: { enabled: !layerOn(layer) } });
+      // Layer list (rebuild only on structural/selection/visibility change)
+      if (selectedLayerIdx >= mat.layers.length) selectedLayerIdx = Math.max(0, mat.layers.length - 1);
+      const llKey = mat.id + '|' + selectedLayerIdx + '|' + mat.layers.map((l) => l.id + ':' + l.name + ':' + l.pattern + ':' + (layerOn(l) ? 1 : 0) + ':' + toHex(layerColor(l))).join(',');
+      if (llKey !== layerListKey) {
+        layerListKey = llKey;
+        const st = refs.layerList.scrollTop;
+        refs.layerList.replaceChildren(...mat.layers.map((layer, idx) =>
+          h('div', {
+            class: 'mc-layer' + (idx === selectedLayerIdx ? ' sel' : '') + (layerOn(layer) ? '' : ' off'),
+            onclick: () => { selectedLayerIdx = idx; render(); },
           },
-        }),
-        h('span', { class: 'mc-swatch', style: 'background:' + toHex(layerColor(layer)) }),
-        h('span', { class: 'grow', text: layer.name + ' (' + layer.pattern + ')' }),
-        h('button', { class: 'icon', title: 'Move Up', disabled: idx === 0, onclick: (e) => { e.stopPropagation(); selectedLayerIdx = Math.max(0, idx - 1); api.cmd('mat.layer.move', { id: mat.id, layerId: layer.id, dir: -1, delta: -1 }); } }, '↑'),
-        h('button', { class: 'icon', title: 'Move Down', disabled: idx === mat.layers.length - 1, onclick: (e) => { e.stopPropagation(); selectedLayerIdx = Math.min(mat.layers.length - 1, idx + 1); api.cmd('mat.layer.move', { id: mat.id, layerId: layer.id, dir: 1, delta: 1 }); } }, '↓'),
-        h('button', { class: 'delbtn', title: 'Delete Layer', disabled: mat.layers.length <= 1, onclick: (e) => { e.stopPropagation(); selectedLayerIdx = Math.max(0, selectedLayerIdx - 1); api.cmd('mat.layer.remove', { id: mat.id, layerId: layer.id, index: idx }); } }, '✕')
-        )
-      );
-
-      const layerEditor = selLayer ? h('div', { class: 'mc-props' },
-        h('label', { text: 'Layer Name' }),
-        h('input', { type: 'text', value: selLayer.name, onchange: (e) => api.cmd('mat.layer.update', { id: mat.id, layerId: selLayer.id, index: selectedLayerIdx, patch: { name: e.target.value } }) }),
-        h('label', { text: 'Pattern' }),
-        h('select', {
-          value: selLayer.pattern,
-          onchange: (e) => api.cmd('mat.layer.update', { id: mat.id, layerId: selLayer.id, index: selectedLayerIdx, patch: { pattern: e.target.value } }),
-        }, (snap.materialPatterns || helpers.LAYER_PATTERNS).map((pt) => h('option', { value: pt, text: pt, selected: pt === selLayer.pattern }))),
-        h('label', { text: 'Blend Mode' }),
-        h('select', {
-          value: layerBlend(selLayer),
-          onchange: (e) => api.cmd('mat.layer.update', { id: mat.id, layerId: selLayer.id, index: selectedLayerIdx, patch: { blendMode: e.target.value } }),
-        }, helpers.BLEND_MODES.map((bm) => h('option', { value: bm, text: bm, selected: bm === layerBlend(selLayer) }))),
-        h('label', { text: 'Smart Mask' }),
-        h('select', {
-          value: selLayer.maskType || 'none',
-          onchange: (e) => api.cmd('mat.layer.update', { id: mat.id, layerId: selLayer.id, index: selectedLayerIdx, patch: { maskType: e.target.value } }),
-        }, helpers.MASK_TYPES.map((mk) => h('option', { value: mk, text: mk, selected: mk === (selLayer.maskType || 'none') }))),
-        h('label', { text: 'Base Color' }),
-        h('input', { type: 'color', value: toHex(layerColor(selLayer)), onchange: (e) => api.cmd('mat.layer.update', { id: mat.id, layerId: selLayer.id, index: selectedLayerIdx, patch: { color: fromHex(e.target.value) } }) }),
-        h('label', { text: 'Opacity (' + Number(selLayer.opacity ?? 1).toFixed(2) + ')' }),
-        h('input', { type: 'range', min: '0', max: '1', step: '0.02', value: String(selLayer.opacity ?? 1), oninput: (e) => api.cmd('mat.layer.update', { id: mat.id, layerId: selLayer.id, index: selectedLayerIdx, patch: { opacity: Number(e.target.value) } }) }),
-        h('label', { text: 'Scale (' + layerScale(selLayer).toFixed(1) + ')' }),
-        h('input', { type: 'range', min: '1', max: '20', step: '0.5', value: String(layerScale(selLayer)), oninput: (e) => api.cmd('mat.layer.update', { id: mat.id, layerId: selLayer.id, index: selectedLayerIdx, patch: { scale: Number(e.target.value) } }) }),
-        h('label', { text: 'Roughness (' + Number(selLayer.roughness ?? 0.5).toFixed(2) + ')' }),
-        h('input', { type: 'range', min: '0.05', max: '1', step: '0.02', value: String(selLayer.roughness ?? 0.5), oninput: (e) => api.cmd('mat.layer.update', { id: mat.id, layerId: selLayer.id, index: selectedLayerIdx, patch: { roughness: Number(e.target.value) } }) }),
-        h('label', { text: 'Metallic (' + Number(selLayer.metallic ?? 0).toFixed(2) + ')' }),
-        h('input', { type: 'range', min: '0', max: '1', step: '0.02', value: String(selLayer.metallic ?? 0), oninput: (e) => api.cmd('mat.layer.update', { id: mat.id, layerId: selLayer.id, index: selectedLayerIdx, patch: { metallic: Number(e.target.value) } }) }),
-        h('label', { text: 'Height (' + Number(selLayer.height ?? 0.2).toFixed(2) + ')' }),
-        h('input', { type: 'range', min: '0', max: '1', step: '0.02', value: String(selLayer.height ?? 0.5), oninput: (e) => api.cmd('mat.layer.update', { id: mat.id, layerId: selLayer.id, index: selectedLayerIdx, patch: { height: Number(e.target.value) } }) })
-      ) : null;
-
-      // Procedural SVG MaterialCraft Node Graph representation
-      const svgNS = 'http://www.w3.org/2000/svg';
-      const svg = document.createElementNS(svgNS, 'svg');
-      svg.setAttribute('viewBox', '0 0 360 118');
-      svg.setAttribute('class', 'mc-graph');
-      const nodeSpecs = [
-        [10, 14, 92, 34, 'Pattern', selLayer ? selLayer.pattern : 'noise'],
-        [10, 68, 92, 34, 'Smart Mask', selLayer ? (selLayer.maskType || 'none') : 'none'],
-        [134, 41, 96, 36, 'Blend Stack', mat.layers.length + ' Layers'],
-        [258, 41, 92, 36, 'PBR Output', 'Alb/Nrm/R/M'],
-      ];
-      const edges = [
-        'M 102 31 C 118 31, 118 53, 134 53',
-        'M 102 85 C 118 85, 118 65, 134 65',
-        'M 230 59 L 258 59',
-      ];
-      for (const d of edges) {
-        const p = document.createElementNS(svgNS, 'path');
-        p.setAttribute('d', d);
-        p.setAttribute('stroke', '#5ea1e0');
-        p.setAttribute('stroke-width', '2');
-        p.setAttribute('fill', 'none');
-        svg.append(p);
-      }
-      for (const [x, y, w, hh, t, sub] of nodeSpecs) {
-        const r = document.createElementNS(svgNS, 'rect');
-        r.setAttribute('x', x); r.setAttribute('y', y); r.setAttribute('width', w); r.setAttribute('height', hh); r.setAttribute('rx', '4');
-        r.setAttribute('fill', '#222834'); r.setAttribute('stroke', '#478cbf');
-        const t1 = document.createElementNS(svgNS, 'text');
-        t1.setAttribute('x', x + 7); t1.setAttribute('y', y + 14); t1.setAttribute('fill', '#8bc2f5'); t1.setAttribute('font-size', '10'); t1.setAttribute('font-weight', 'bold');
-        t1.textContent = t;
-        const t2 = document.createElementNS(svgNS, 'text');
-        t2.setAttribute('x', x + 7); t2.setAttribute('y', y + 27); t2.setAttribute('fill', '#cdd3dc'); t2.setAttribute('font-size', '9');
-        t2.textContent = sub;
-        svg.append(r, t1, t2);
-      }
-
-      const right = h('div', { class: 'mc-col mc-right' },
-        h('div', { class: 'mc-hdr' },
-          h('span', { class: 'mc-title', text: 'TextureCraft Stack' }),
-          h('button', {
-            class: 'primary',
-            text: '+ Add Layer',
-            onclick: () => {
-              selectedLayerIdx = mat.layers.length;
-              api.cmd('mat.layer.add', { id: mat.id, name: 'Wear ' + (mat.layers.length + 1), pattern: 'fbm', maskType: 'edge_wear', opacity: 0.45 });
+          h('input', {
+            type: 'checkbox',
+            checked: layerOn(layer),
+            'aria-label': 'Toggle ' + layer.name,
+            onclick: (e) => {
+              e.stopPropagation();
+              delete customPaintedMaps[mat.id];
+              layer.enabled = !layerOn(layer);
+              if (layer.visible !== undefined) layer.visible = layer.enabled;
+              api.cmd('mat.layer.update', { id: mat.id, layerId: layer.id, index: idx, patch: { enabled: layer.enabled, visible: layer.enabled } });
+              layerListKey = '';
+              lastSynthKey = '';
+              ensureSynthesis(mat, true);
+              render();
             },
-          })
-        ),
-        h('div', { class: 'mc-layers' }, layerCards),
-        h('div', { class: 'mc-sect', text: 'Active Layer Controls' }),
-        layerEditor,
-        h('div', { class: 'mc-hdr', style: 'margin-top:6px' },
-          h('span', { class: 'mc-title', text: 'MaterialCraft Graph & WGSL' }),
-          h('div', { class: 'row' },
-            h('button', { class: showGraph ? 'on' : '', text: 'Graph', onclick: () => { showGraph = true; showWgsl = false; render(true); } }),
-            h('button', { class: showWgsl ? 'on' : '', text: 'WGSL', onclick: () => { showGraph = false; showWgsl = true; render(true); } })
+          }),
+          h('span', { class: 'mc-swatch', style: 'background:' + toHex(layerColor(layer)) }),
+          h('span', { class: 'grow mc-layer-name', text: layer.name + ' (' + layer.pattern + ')' }),
+          h('button', { type: 'button', class: 'icon', 'aria-label': 'Move layer up', disabled: idx === 0, onclick: (e) => { e.stopPropagation(); selectedLayerIdx = Math.max(0, idx - 1); api.cmd('mat.layer.move', { id: mat.id, layerId: layer.id, dir: -1, delta: -1 }); } }, '↑'),
+          h('button', { type: 'button', class: 'icon', 'aria-label': 'Move layer down', disabled: idx === mat.layers.length - 1, onclick: (e) => { e.stopPropagation(); selectedLayerIdx = Math.min(mat.layers.length - 1, idx + 1); api.cmd('mat.layer.move', { id: mat.id, layerId: layer.id, dir: 1, delta: 1 }); } }, '↓'),
+          h('button', { type: 'button', class: 'delbtn', 'aria-label': 'Delete layer ' + layer.name, disabled: mat.layers.length <= 1, onclick: (e) => { e.stopPropagation(); selectedLayerIdx = Math.max(0, selectedLayerIdx - 1); api.cmd('mat.layer.remove', { id: mat.id, layerId: layer.id, index: idx }); } }, '✕')
           )
-        ),
-        showGraph ? svg : h('pre', { class: 'mc-wgsl mono', text: api.wgsl ? api.wgsl(mat.id) : helpers.emitMaterialWgsl(mat) })
-      );
+        ));
+        refs.layerList.scrollTop = st;
+      }
 
-      hostEl.append(lib, center, right);
+      // Active Layer controls (in-place update!)
+      const selLayer = mat.layers[selectedLayerIdx];
+      if (selLayer) {
+        const patterns = snap.materialPatterns || helpers.LAYER_PATTERNS;
+        if (refs.lPattern.options.length !== patterns.length) {
+          refs.lPattern.replaceChildren(...patterns.map((pt) => h('option', { value: pt, text: pt })));
+        }
+        if (!refs.lBlend.options.length) {
+          refs.lBlend.replaceChildren(...helpers.BLEND_MODES.map((bm) => h('option', { value: bm, text: bm })));
+        }
+        if (!refs.lMask.options.length) {
+          refs.lMask.replaceChildren(...helpers.MASK_TYPES.map((mk) => h('option', { value: mk, text: mk })));
+        }
+        if (document.activeElement !== refs.lName && (boundLayerId !== selLayer.id || refs.lName.value !== selLayer.name)) {
+          refs.lName.value = selLayer.name || '';
+        }
+        if (document.activeElement !== refs.lPattern) refs.lPattern.value = selLayer.pattern || 'fbm';
+        if (document.activeElement !== refs.lBlend) refs.lBlend.value = layerBlend(selLayer);
+        if (document.activeElement !== refs.lMask) refs.lMask.value = selLayer.maskType || 'none';
+        if (document.activeElement !== refs.lColor) refs.lColor.value = toHex(layerColor(selLayer));
+        refs.lOpacity.set(selLayer.opacity ?? 1);
+        refs.lScale.set(layerScale(selLayer));
+        refs.lRough.set(selLayer.roughness ?? 0.5);
+        refs.lMetal.set(selLayer.metallic ?? 0);
+        refs.lHeight.set(selLayer.height ?? 0.5);
+        boundLayerId = selLayer.id;
+      }
+
+      if (rightTab === 'graph' && !activeDrag) renderGraphUI(mat);
+      if (rightTab === 'wgsl') renderWgsl(mat);
+    }
+
+    // Gentle on-demand preview loop (never starves CPU/SwiftShader or interrupts UI)
+    function tickPreview(ts) {
+      if (!hostEl.hidden && previewGL && (autoSpin || needsDraw)) {
+        if (!autoSpin || ts - lastDrawTime >= 50) {
+          const snap = api.getSnapshot();
+          const mat = getActiveMat(snap);
+          if (mat) {
+            ensureSynthesis(mat, false);
+            if (autoSpin) yaw += 0.025;
+            const shaded = (api.bake && !isUsingGraph(mat) && !customPaintedMaps[mat.id])
+              ? Object.assign({}, mat, { uvScale: 1, normalStrength: 1, aoStrength: 1 })
+              : mat;
+            previewGL.draw(shape, yaw, pitch, shaded, snap.env || snap.environment);
+            needsDraw = false;
+            lastDrawTime = ts;
+          }
+        }
+      }
+      rafId = requestAnimationFrame(tickPreview);
     }
 
     rafId = requestAnimationFrame(tickPreview);
     return {
-      render: () => render(false),
-      forceRender: () => render(true),
+      render: () => render(),
+      forceRender: () => { layerListKey = ''; matListKey = ''; presetRowKey = ''; lastSynthKey = ''; render(); },
+      applyPaintedMaps(matId, maps) {
+        const snap = api.getSnapshot();
+        const id = matId || (getActiveMat(snap)?.id);
+        if (!id || !maps) return;
+        customPaintedMaps[id] = Object.assign({}, maps, { _ver: Date.now() });
+        lastSynthKey = '';
+        render();
+      },
       dispose: () => cancelAnimationFrame(rafId),
     };
   }

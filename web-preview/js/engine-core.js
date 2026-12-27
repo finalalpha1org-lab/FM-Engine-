@@ -3625,10 +3625,110 @@
           if (!m) return { ok: false, error: 'Material not found' };
           if (a.name !== undefined) m.name = String(a.name).trim() || m.name;
           if (a.uvScale !== undefined) m.uvScale = Math.max(0.25, Math.min(20, Number(a.uvScale) || 1));
-          if (a.normalStrength !== undefined) m.normalStrength = Math.max(0, Math.min(6, Number(a.normalStrength) || 1));
-          if (a.aoStrength !== undefined) m.aoStrength = Math.max(0, Math.min(2, Number(a.aoStrength) || 0.75));
+          if (a.normalStrength !== undefined) m.normalStrength = Math.max(0, Math.min(6, Number(a.normalStrength) || 0));
+          if (a.aoStrength !== undefined) m.aoStrength = Math.max(0, Math.min(2, Number(a.aoStrength) || 0));
           if (Array.isArray(a.emissive)) m.emissive = a.emissive.slice(0, 3).map(Number);
           if (a.emissiveEnergy !== undefined) m.emissiveEnergy = Math.max(0, Math.min(8, Number(a.emissiveEnergy) || 0));
+          if (a.useGraph !== undefined) m.useGraph = !!a.useGraph;
+          m.version = (m.version || 1) + 1;
+          dirty = true;
+          bump();
+          return { ok: true };
+        }
+        case 'mat.graph.replace': {
+          const m = findMaterial(a.id);
+          if (!m) return { ok: false, error: 'Material not found' };
+          if (Array.isArray(a.nodes)) m.graphNodes = JSON.parse(JSON.stringify(a.nodes));
+          if (Array.isArray(a.wires)) m.graphWires = JSON.parse(JSON.stringify(a.wires));
+          if (a.useGraph !== undefined) m.useGraph = !!a.useGraph;
+          m.version = (m.version || 1) + 1;
+          dirty = true;
+          bump();
+          return { ok: true };
+        }
+        case 'mat.graph.preset': {
+          const m = findMaterial(a.id);
+          if (!m) return { ok: false, error: 'Material not found' };
+          const GE = typeof FMMaterialGraphEngine !== 'undefined' ? FMMaterialGraphEngine : null;
+          if (!GE) return { ok: false, error: 'Graph engine unavailable' };
+          const g = GE.createGraph(a.preset || 'clean_pbr');
+          m.graphNodes = g.nodes;
+          m.graphWires = g.wires;
+          m.useGraph = true;
+          m.version = (m.version || 1) + 1;
+          dirty = true;
+          bump();
+          return { ok: true };
+        }
+        case 'mat.graph.add': {
+          const m = findMaterial(a.id);
+          if (!m) return { ok: false, error: 'Material not found' };
+          const GE = typeof FMMaterialGraphEngine !== 'undefined' ? FMMaterialGraphEngine : null;
+          if (!GE) return { ok: false, error: 'Graph engine unavailable' };
+          const g = GE.normalizeGraph({ nodes: m.graphNodes, wires: m.graphWires });
+          const node = GE.addNode(g, a.kind || 'FBMNoise', a.x, a.y);
+          m.graphNodes = g.nodes;
+          m.graphWires = g.wires;
+          m.version = (m.version || 1) + 1;
+          dirty = true;
+          bump();
+          return { ok: true, id: node.id };
+        }
+        case 'mat.graph.update': {
+          const m = findMaterial(a.id);
+          if (!m) return { ok: false, error: 'Material not found' };
+          if (!Array.isArray(m.graphNodes)) return { ok: false, error: 'No graph nodes' };
+          const n = m.graphNodes.find((x) => x.id === a.nodeId);
+          if (!n) return { ok: false, error: 'Graph node not found' };
+          if (a.title !== undefined) n.title = String(a.title);
+          if (a.x !== undefined) n.x = Number(a.x);
+          if (a.y !== undefined) n.y = Number(a.y);
+          if (a.params && typeof a.params === 'object') {
+            n.params = Object.assign({}, n.params || {}, JSON.parse(JSON.stringify(a.params)));
+          }
+          m.version = (m.version || 1) + 1;
+          dirty = true;
+          bump();
+          return { ok: true };
+        }
+        case 'mat.graph.remove': {
+          const m = findMaterial(a.id);
+          if (!m) return { ok: false, error: 'Material not found' };
+          const GE = typeof FMMaterialGraphEngine !== 'undefined' ? FMMaterialGraphEngine : null;
+          if (!GE) return { ok: false, error: 'Graph engine unavailable' };
+          const g = GE.normalizeGraph({ nodes: m.graphNodes, wires: m.graphWires });
+          if (!GE.removeNode(g, a.nodeId)) return { ok: false, error: 'Cannot remove Output node' };
+          m.graphNodes = g.nodes;
+          m.graphWires = g.wires;
+          m.version = (m.version || 1) + 1;
+          dirty = true;
+          bump();
+          return { ok: true };
+        }
+        case 'mat.graph.connect': {
+          const m = findMaterial(a.id);
+          if (!m) return { ok: false, error: 'Material not found' };
+          const GE = typeof FMMaterialGraphEngine !== 'undefined' ? FMMaterialGraphEngine : null;
+          if (!GE) return { ok: false, error: 'Graph engine unavailable' };
+          const g = GE.normalizeGraph({ nodes: m.graphNodes, wires: m.graphWires });
+          const res = GE.connectWire(g, a.from, a.out || 'out', a.to, a.in || 'in');
+          if (!res.ok) return res;
+          m.graphNodes = g.nodes;
+          m.graphWires = g.wires;
+          m.version = (m.version || 1) + 1;
+          dirty = true;
+          bump();
+          return { ok: true };
+        }
+        case 'mat.graph.disconnect': {
+          const m = findMaterial(a.id);
+          if (!m) return { ok: false, error: 'Material not found' };
+          const GE = typeof FMMaterialGraphEngine !== 'undefined' ? FMMaterialGraphEngine : null;
+          if (!GE) return { ok: false, error: 'Graph engine unavailable' };
+          const g = GE.normalizeGraph({ nodes: m.graphNodes, wires: m.graphWires });
+          GE.disconnectWire(g, a.to, a.in);
+          m.graphNodes = g.nodes;
+          m.graphWires = g.wires;
           m.version = (m.version || 1) + 1;
           dirty = true;
           bump();
@@ -3663,13 +3763,16 @@
         case 'mat.layer.update': {
           const m = findMaterial(a.id);
           if (!m) return { ok: false, error: 'Material not found' };
-          const L = m.layers.find((x) => x.id === a.layerId);
+          const L = m.layers.find((x) => x.id === a.layerId) || (Number.isInteger(a.index) ? m.layers[a.index] : null);
           if (!L) return { ok: false, error: 'Layer not found' };
           const patch = a.patch || a;
           for (const k of ['name', 'enabled', 'pattern', 'blendMode', 'maskType', 'opacity', 'scale', 'maskThreshold', 'maskSoftness', 'roughness', 'metallic', 'height', 'ao']) {
             if (patch[k] !== undefined) L[k] = patch[k];
           }
+          if (patch.visible !== undefined) L.enabled = !!patch.visible;
+          if (patch.uvScale !== undefined) L.scale = Number(patch.uvScale) || L.scale;
           if (Array.isArray(patch.color)) L.color = patch.color.slice(0, 3).map(Number);
+          else if (Array.isArray(patch.baseColor)) L.color = patch.baseColor.slice(0, 3).map(Number);
           m.version = (m.version || 1) + 1;
           dirty = true;
           bump();
@@ -3678,7 +3781,11 @@
         case 'mat.layer.remove': {
           const m = findMaterial(a.id);
           if (!m || m.layers.length <= 1) return { ok: false, error: 'Material must keep at least 1 layer' };
-          m.layers = m.layers.filter((x) => x.id !== a.layerId);
+          if (a.layerId && m.layers.some((x) => x.id === a.layerId)) {
+            m.layers = m.layers.filter((x) => x.id !== a.layerId);
+          } else if (Number.isInteger(a.index) && a.index >= 0 && a.index < m.layers.length) {
+            m.layers.splice(a.index, 1);
+          }
           m.version = (m.version || 1) + 1;
           dirty = true;
           bump();
@@ -3688,7 +3795,7 @@
           const m = findMaterial(a.id);
           if (!m) return { ok: false, error: 'Material not found' };
           const idx = m.layers.findIndex((x) => x.id === a.layerId);
-          const nextIdx = idx + (Number(a.dir) || 0);
+          const nextIdx = idx + (Number(a.dir ?? a.delta) || 0);
           if (idx < 0 || nextIdx < 0 || nextIdx >= m.layers.length) return { ok: false, error: 'Cannot move layer' };
           const tmp = m.layers[idx];
           m.layers[idx] = m.layers[nextIdx];
@@ -3699,7 +3806,7 @@
           return { ok: true };
         }
         case 'mat.apply': {
-          const m = findMaterial(a.id);
+          const m = findMaterial(a.id || a.materialId);
           const n = getNode(a.nodeId || selection);
           if (!m || !n) return { ok: false, error: 'Select a 3D node and material first' };
           pushUndo('Apply material ' + m.name);

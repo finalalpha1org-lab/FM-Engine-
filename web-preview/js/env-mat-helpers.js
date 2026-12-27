@@ -6,11 +6,11 @@
 // ============================================================================
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) {
-    module.exports = factory();
+    module.exports = factory(root);
   } else {
-    root.FMEnvMatHelpers = factory();
+    root.FMEnvMatHelpers = factory(root);
   }
-})(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function (root) {
   'use strict';
 
   const DEG2RAD = Math.PI / 180;
@@ -328,20 +328,21 @@
       seed: 42,
       version: 1,
       layers: [],
-      graphNodes: [
-        { id: 'n_uv', kind: 'UVTransform', title: 'UV Coordinates', x: 30, y: 80, params: { scale: 2.0 } },
-        { id: 'n_tex', kind: 'FBMNoise', title: 'Base Pattern', x: 220, y: 60, params: { octaves: 4, frequency: 4.0 } },
-        { id: 'n_mask', kind: 'CurvatureMask', title: 'Smart Edge/Cavity', x: 220, y: 210, params: { contrast: 1.4 } },
-        { id: 'n_blend', kind: 'PBRBlend', title: 'Layer Stack Mixer', x: 430, y: 120, params: { blend: 'height_blend' } },
-        { id: 'n_out', kind: 'OutputPBR', title: 'Material Output', x: 640, y: 120, params: {} },
-      ],
-      graphWires: [
-        { from: 'n_uv', out: 'uv', to: 'n_tex', in: 'uv' },
-        { from: 'n_tex', out: 'height', to: 'n_mask', in: 'height' },
-        { from: 'n_tex', out: 'color', to: 'n_blend', in: 'base' },
-        { from: 'n_mask', out: 'mask', to: 'n_blend', in: 'mask' },
-        { from: 'n_blend', out: 'pbr', to: 'n_out', in: 'surface' },
-      ],
+      useGraph: false,
+      graphNodes: (root && root.FMMaterialGraphEngine)
+        ? root.FMMaterialGraphEngine.createGraph(p).nodes
+        : [
+            { id: 'noise', kind: 'FBMNoise', title: 'Base Noise', x: 24, y: 60, params: { scale: 4, octaves: 4, gain: 0.5, seed: 42 } },
+            { id: 'ramp', kind: 'ColorRamp', title: 'Surface Tint', x: 240, y: 60, params: { colorA: [0.42, 0.52, 0.68], colorB: [0.68, 0.76, 0.88], posA: 0.15, posB: 0.85 } },
+            { id: 'out', kind: 'OutputPBR', title: 'PBR Output', x: 470, y: 80, params: { albedo: [0.56, 0.66, 0.80], roughness: 0.42, metallic: 0.12, normalStrength: 1.4 } },
+          ],
+      graphWires: (root && root.FMMaterialGraphEngine)
+        ? root.FMMaterialGraphEngine.createGraph(p).wires
+        : [
+            { from: 'noise', out: 'out', to: 'ramp', in: 'in' },
+            { from: 'ramp', out: 'out', to: 'out', in: 'albedo' },
+            { from: 'noise', out: 'out', to: 'out', in: 'height' },
+          ],
     };
 
     if (p === 'mossy_brick') {
@@ -566,6 +567,7 @@
     }
 
     return {
+      size: W,
       width: W,
       height: H,
       version: Number(mat && mat.version) || 1,
@@ -574,7 +576,7 @@
       roughness,
       metallic,
       ao,
-      height,
+      heightMap: height,
     };
   }
 
@@ -672,19 +674,27 @@
     return png;
   }
 
-  function buildPbrExportFiles(mat, size = 128) {
-    const maps = synthesizeMaterialMaps(mat, size);
+  function buildPbrExportFiles(mat, sizeOrMaps = 128) {
+    const maps = (sizeOrMaps && typeof sizeOrMaps === 'object' && sizeOrMaps.albedo)
+      ? sizeOrMaps
+      : synthesizeMaterialMaps(mat, sizeOrMaps || 128);
+    const mw = maps.width || maps.size || 128;
+    const mh = (typeof maps.height === 'number' ? maps.height : 0) || maps.size || mw;
+    const hBuf = maps.heightMap || (maps.height && maps.height.length ? maps.height : null);
     const slug = ((mat && mat.name) || 'material').replace(/[^A-Za-z0-9._-]+/g, '_').toLowerCase();
-    return {
+    const out = {
       [`${slug}.mcmat`]: JSON.stringify(mat, null, 2),
-      [`${slug}.wgsl`]: emitMaterialWgsl(mat),
-      [`${slug}_albedo.png`]: encodeRgbaPng(maps.width, maps.height, maps.albedo),
-      [`${slug}_normal.png`]: encodeRgbaPng(maps.width, maps.height, maps.normal),
-      [`${slug}_roughness.png`]: encodeRgbaPng(maps.width, maps.height, maps.roughness),
-      [`${slug}_metallic.png`]: encodeRgbaPng(maps.width, maps.height, maps.metallic),
-      [`${slug}_ao.png`]: encodeRgbaPng(maps.width, maps.height, maps.ao),
-      [`${slug}_height.png`]: encodeRgbaPng(maps.width, maps.height, maps.height),
+      [`${slug}.wgsl`]: (mat && mat.useGraph && root && root.FMMaterialGraphEngine)
+        ? root.FMMaterialGraphEngine.emitGraphWgsl({ nodes: mat.graphNodes, wires: mat.graphWires }, mat.name)
+        : emitMaterialWgsl(mat),
+      [`${slug}_albedo.png`]: encodeRgbaPng(mw, mh, maps.albedo),
+      [`${slug}_normal.png`]: encodeRgbaPng(mw, mh, maps.normal),
+      [`${slug}_roughness.png`]: encodeRgbaPng(mw, mh, maps.roughness),
+      [`${slug}_metallic.png`]: encodeRgbaPng(mw, mh, maps.metallic),
+      [`${slug}_ao.png`]: encodeRgbaPng(mw, mh, maps.ao),
     };
+    if (hBuf) out[`${slug}_height.png`] = encodeRgbaPng(mw, mh, hBuf);
+    return out;
   }
 
   return {

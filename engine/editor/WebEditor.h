@@ -3054,9 +3054,23 @@ private:
             if (a.has("normalStrength")) m->normalStrength = fm::clamp(float(a.num("normalStrength", 1.0)), 0.0f, 8.0f);
             if (a.has("aoStrength")) m->aoStrength = fm::clamp(float(a.num("aoStrength", 1.0)), 0.0f, 2.0f);
             if (a.has("emissiveEnergy")) m->emissiveEnergy = fm::clamp(float(a.num("emissiveEnergy", 0.0)), 0.0f, 16.0f);
+            if (a.has("useGraph")) m->useGraph = a.boolean("useGraph", m->useGraph);
             if (a.has("resolution")) m->resolution = std::max(16, std::min(2048, int(a.num("resolution", 128))));
             Vec3 e;
             if (a.vec3("emissive", e)) m->emissive = Vec4(fm::clamp(e.x, 0.0f, 1.0f), fm::clamp(e.y, 0.0f, 1.0f), fm::clamp(e.z, 0.0f, 1.0f), 1.0f);
+            touchMaterial(*m);
+            return true;
+        }
+        if (id == "mat.graph.replace") {
+            auto* m = findMaterial(a.str("id", activeMaterialId_));
+            if (!m) { err = "material not found"; return false; }
+            if (const JsonValue* nv = a.get("nodes"); nv && nv->type() == JsonValue::Type::Array) {
+                m->graphNodesJson = serializeJson(*nv);
+            }
+            if (const JsonValue* wv = a.get("wires"); wv && wv->type() == JsonValue::Type::Array) {
+                m->graphWiresJson = serializeJson(*wv);
+            }
+            if (a.has("useGraph")) m->useGraph = a.boolean("useGraph", m->useGraph);
             touchMaterial(*m);
             return true;
         }

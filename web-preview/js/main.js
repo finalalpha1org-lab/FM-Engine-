@@ -917,6 +917,7 @@
   // ---------------------------------------------------------------- filesystem dock
   function renderFS() {
     const fs = $('fs');
+    const st = fs.scrollTop, sl = fs.scrollLeft;
     fs.replaceChildren();
     const entries = snap.files.slice().sort((a, b) => a.path.localeCompare(b.path));
     fs.append(h('div', { class: 'n', style: 'padding-left:6px' }, h('span', { class: 'tico tnode', text: '▾' }), h('span', { text: 'res://' })));
@@ -945,6 +946,8 @@
     const has = !!snap.selectedFile;
     $('fs-delete').disabled = !has;
     $('fs-rename').disabled = !has;
+    fs.scrollTop = st;
+    fs.scrollLeft = sl;
   }
   async function openScene(path) {
     if (snap.dirty && !(await confirmDialog('Unsaved Scene', 'The current scene has unsaved changes. Open "' + path + '" anyway?', 'Open'))) return;
@@ -1027,9 +1030,11 @@
       metricsEl.replaceChildren(...formatGiMetrics(gi).map(([k, v]) => h('div', null, h('span', { class: 'dim', text: k + ': ' }), h('strong', { text: v }))));
       return;
     }
+    const st = box.scrollTop, sl = box.scrollLeft;
     box.replaceChildren();
     const p = h('div', { class: 'insp' });
     box.append(p);
+    queueMicrotask(() => { box.scrollTop = st; box.scrollLeft = sl; });
 
     const editable = snap.playState === 'stopped';
     const setEnv = (patch) => cmd('env.set', patch);
@@ -1198,10 +1203,12 @@
     // Do not rebuild under the user's cursor while they edit the same node.
     if (box.contains(document.activeElement) && insp && box.dataset.key === insp.kind + ':' + (insp.id || insp.path)) return;
     box.dataset.key = insp ? insp.kind + ':' + (insp.id || insp.path) : '';
+    const st = box.scrollTop, sl = box.scrollLeft;
     box.replaceChildren();
     if (!insp) { box.append(h('div', { class: 'insp dim' }, 'Select a node in the Scene dock (or a file in the FileSystem dock) to edit it.')); return; }
     const p = h('div', { class: 'insp' });
     box.append(p);
+    queueMicrotask(() => { box.scrollTop = st; box.scrollLeft = sl; });
     if (insp.kind === 'file') {
       p.append(h('div', { class: 'hdr' }, h('span', { class: 'tico tnode', text: '≡' }), insp.path),
         prop('Type', h('span', { text: insp.type })), prop('Size', h('span', { text: insp.size + ' bytes' })),
@@ -1381,15 +1388,17 @@
   const sigCollapsed = new Set();
   function renderNodeTab() {
     const box = $('rpane-node');
+    const st = box.scrollTop, sl = box.scrollLeft;
     box.replaceChildren();
     const insp = snap.inspector;
     if (!insp || insp.kind !== 'node') { box.append(h('div', { class: 'insp dim' }, 'Select a node to see its signals and groups.')); return; }
     const editable = snap.playState === 'stopped';
     const p = h('div', { class: 'insp' });
     box.append(p);
+    queueMicrotask(() => { box.scrollTop = st; box.scrollLeft = sl; });
     p.append(h('div', { class: 'sect', text: 'Signals (' + insp.signals.length + ')' }));
     const sSearch = h('input', { type: 'text', placeholder: 'Filter signals…', value: sigFilter, style: 'width:100%;margin-bottom:6px' });
-    sSearch.addEventListener('input', () => { sigFilter = sSearch.value; renderNodeTab(); const el = box.querySelector('input'); if (el) { el.focus(); el.setSelectionRange(sigFilter.length, sigFilter.length); } });
+    sSearch.addEventListener('input', () => { sigFilter = sSearch.value; renderNodeTab(); const el = box.querySelector('input'); if (el) { el.focus({ preventScroll: true }); el.setSelectionRange(sigFilter.length, sigFilter.length); } });
     p.append(sSearch);
     const q = sigFilter.trim().toLowerCase();
     const groups = (insp.signalGroups && insp.signalGroups.length)
@@ -1456,6 +1465,7 @@
 
   function renderHistory() {
     const box = $('rpane-history');
+    const st = box.scrollTop;
     box.replaceChildren();
     const undo = snap.history.undo, redo = snap.history.redo;
     const total = undo.length + redo.length;
@@ -1465,6 +1475,7 @@
     // redo labels are oldest-first from the C++ side: the next redo is the last one.
     redo.slice().reverse().forEach((label, k) => box.append(h('div', { class: 'h redo', onclick: () => go(undo.length + k + 1), text: label })));
     if (!total) box.append(h('div', { class: 'insp dim' }, 'No actions yet.'));
+    box.scrollTop = st;
   }
 
   // ---------------------------------------------------------------- script workspace
@@ -1506,6 +1517,7 @@
   function renderScriptWS() {
     if (snap.mode !== 'script') return;
     const list = $('scriptlist');
+    const st = list.scrollTop, sl = list.scrollLeft;
     list.replaceChildren(h('div', { class: 'dim', style: 'padding:4px 10px;font-size:11px', text: 'NODE SCRIPTS' }));
     for (const n of snap.nodes) {
       if (!n.script) continue;
@@ -1518,6 +1530,8 @@
       const on = ui.script && ui.script.kind === 'file' && ui.script.path === f.path;
       list.append(h('div', { class: 'it' + (on ? ' on' : ''), onclick: () => openFileScript(f.path) }, '≡ ', f.path.slice(6)));
     }
+    list.scrollTop = st;
+    list.scrollLeft = sl;
     if (!ui.script && snap.inspector && snap.inspector.kind === 'node' && snap.inspector.script) {
       ui.script = { kind: 'node', id: snap.inspector.id };
       loadScriptText();
@@ -1796,45 +1810,60 @@
       const panels = snap.layout.filter((p) => p.dock === zone && p.visible).sort((a, b) => a.order - b.order);
       const geo = (snap.docks && snap.docks[zone]) || { size: 0, collapsed: false };
       const isNarrow = window.innerWidth <= 820 || window.innerHeight > window.innerWidth;
-      const tabs = panels.map((p) => h('div', {
-        class: 'tab' + (p.active && !geo.collapsed ? ' on' : ''), draggable: 'true', dataset: { name: p.name },
-        title: geo.collapsed ? 'Tap to expand ' + p.display : 'Drag to another dock, or onto the viewport to float it',
-        onclick: () => {
-          if (geo.collapsed || !p.active) layoutCmd('panel.activate', { name: p.name });
-          else if (isNarrow && zone !== 'float') layoutCmd('panel.dock', { dock: zone, collapsed: true });
-        },
-        ondragstart: (e) => startPanelDrag(e, p.name), ondragend: endPanelDrag,
-      }, p.display, h('span', {
-        class: 'x', text: '✕', title: 'Close (reopen from Editor ▸ Panels)',
-        onclick: (e) => { e.stopPropagation(); layoutCmd('panel.toggle', { name: p.name, visible: false }); },
-      })));
-      const btns = zone === 'float'
-        ? [['◧', 'Dock left', 'left'], ['◨', 'Dock right', 'right'], ['⬓', 'Dock bottom', 'bottom']].map(([t, title, to]) =>
-          h('button', { class: 'zbtn', text: t, title, onclick: () => dockActive('float', to) }))
-        : [h('button', { class: 'zbtn zpop', text: '⧉', title: 'Pop out the active panel (floating window)', onclick: () => dockActive(zone, 'float') }),
-          h('button', { class: 'zbtn zcol', text: collapseIcon(zone, geo.collapsed), title: geo.collapsed ? 'Expand' : 'Collapse',
-            onclick: () => layoutCmd('panel.dock', { dock: zone, collapsed: !geo.collapsed }) })];
-      z.querySelector('.ztabs').replaceChildren(...tabs, h('div', { class: 'zgrow' }), ...btns);
+      const ztabsEl = z.querySelector('.ztabs');
+      const tabSig = (geo.collapsed ? 'C' : 'O') + ':' + (isNarrow ? 'N' : 'W') + ':' +
+        panels.map((p) => p.name + (p.active ? '*' : '') + '|' + p.display).join(',');
+      if (ztabsEl.dataset.sig !== tabSig) {
+        const zsl = ztabsEl.scrollLeft;
+        const tabs = panels.map((p) => h('div', {
+          class: 'tab' + (p.active && !geo.collapsed ? ' on' : ''), draggable: 'true', dataset: { name: p.name },
+          title: geo.collapsed ? 'Tap to expand ' + p.display : 'Drag to another dock, or onto the viewport to float it',
+          onclick: () => {
+            if (geo.collapsed || !p.active) layoutCmd('panel.activate', { name: p.name });
+            else if (isNarrow && zone !== 'float') layoutCmd('panel.dock', { dock: zone, collapsed: true });
+          },
+          ondragstart: (e) => startPanelDrag(e, p.name), ondragend: endPanelDrag,
+        }, p.display, h('span', {
+          class: 'x', text: '✕', title: 'Close (reopen from Editor ▸ Panels)',
+          onclick: (e) => { e.stopPropagation(); layoutCmd('panel.toggle', { name: p.name, visible: false }); },
+        })));
+        const btns = zone === 'float'
+          ? [['◧', 'Dock left', 'left'], ['◨', 'Dock right', 'right'], ['⬓', 'Dock bottom', 'bottom']].map(([t, title, to]) =>
+            h('button', { class: 'zbtn', text: t, title, onclick: () => dockActive('float', to) }))
+          : [h('button', { class: 'zbtn zpop', text: '⧉', title: 'Pop out the active panel (floating window)', onclick: () => dockActive(zone, 'float') }),
+            h('button', { class: 'zbtn zcol', text: collapseIcon(zone, geo.collapsed), title: geo.collapsed ? 'Expand' : 'Collapse',
+              onclick: () => layoutCmd('panel.dock', { dock: zone, collapsed: !geo.collapsed }) })];
+        ztabsEl.replaceChildren(...tabs, h('div', { class: 'zgrow' }), ...btns);
+        ztabsEl.dataset.sig = tabSig;
+        ztabsEl.scrollLeft = zsl;
+      }
       const body = z.querySelector('.zbody');
       for (const p of panels) {
         const sec = panelSection(p.name);
         if (!sec) continue;
         if (sec.parentNode !== body) body.append(sec);
-        sec.hidden = !p.active;
+        const wantHidden = !p.active;
+        if (sec.hidden !== wantHidden) sec.hidden = wantHidden;
       }
       for (const sec of [...body.children]) if (!panels.some((p) => p.name === sec.dataset.panel)) store.append(sec);
-      z.hidden = panels.length === 0;
+      const wantZHidden = panels.length === 0;
+      if (z.hidden !== wantZHidden) z.hidden = wantZHidden;
       z.classList.toggle('collapsed', !!geo.collapsed);
       const size = Math.max(MIN_SIZE, geo.size || DEFAULT_SIZE[zone]);
       if (zone === 'bottom') {
-        z.style.width = '';
-        z.style.height = geo.collapsed ? '' : size + 'px';
+        const wantH = geo.collapsed ? '' : size + 'px';
+        if (z.style.width !== '') z.style.width = '';
+        if (z.style.height !== wantH) z.style.height = wantH;
       } else {
-        z.style.height = '';
-        z.style.width = geo.collapsed ? '' : size + 'px';
+        const wantW = geo.collapsed ? '' : size + 'px';
+        if (z.style.height !== '') z.style.height = '';
+        if (z.style.width !== wantW) z.style.width = wantW;
       }
       const sp = document.querySelector('.splitter[data-zone="' + zone + '"]');
-      if (sp) sp.hidden = z.hidden || !!geo.collapsed;
+      if (sp) {
+        const wantSpHidden = z.hidden || !!geo.collapsed;
+        if (sp.hidden !== wantSpHidden) sp.hidden = wantSpHidden;
+      }
     }
     // Closed panels and panels without a web dock wait in the store.
     for (const p of snap.layout) {
@@ -2168,7 +2197,7 @@
     let gizmoOwnsPointer = false;
     vp.addEventListener('contextmenu', (e) => e.preventDefault());
     vp.addEventListener('pointerdown', guard((e) => {
-      vp.focus();
+      vp.focus({ preventScroll: true });
       // If a 3D gizmo handle is under this pointer/touch, let TransformControls/GizmoManager own the drag completely.
       if (e.button === 0 && renderer && ((renderer.isGizmoDragging && renderer.isGizmoDragging()) || (renderer.isGizmoHit && renderer.isGizmoHit(e.clientX, e.clientY)))) {
         gizmoOwnsPointer = true;
@@ -2705,6 +2734,17 @@
       materialEditor = window.FMMaterialEditor.create($('materialws'), {
         getSnapshot: () => snap,
         cmd: (id, args) => cmd(id, args),
+        openTab: (tab) => {
+          matTab = tab;
+          document.querySelectorAll('#matbar [data-mattab]').forEach((x) => x.classList.toggle('on', x.dataset.mattab === tab));
+          if (tab === 'materialnodes' && craftHost && snap) {
+            const m = (snap.materials || []).find((x) => x.id === snap.activeMaterialId) || (snap.materials || [])[0];
+            if (m && Array.isArray(m.graphNodes) && m.graphNodes.length) {
+              craftHost.loadGraph({ nodes: m.graphNodes, wires: m.graphWires });
+            }
+          }
+          refresh(true);
+        },
         // Wasm host only: bake + WGSL come from C++ (LayeredMaterial).
         bake: ed && typeof ed.materialBake === 'function' ? (id, size) => ed.materialBake(id, size) : null,
         wgsl: ed && typeof ed.materialBake === 'function' ? (id) => { const r = ed.command('mat.wgsl', { id }); return r.ok ? r.wgsl : ('// ' + r.error); } : null,
@@ -2721,11 +2761,41 @@
     if (window.FMCraftHost && $('craftws') && !craftHost) {
       craftHost = window.FMCraftHost.create($('craftws'), {
         onToast: (m) => toast(m),
-        // Files exported by TextureCraft / MaterialCraft go through C++ (fs.write).
+        getActiveMaterial: () => snap ? ((snap.materials || []).find((x) => x.id === snap.activeMaterialId) || (snap.materials || [])[0] || null) : null,
+        onApplyPainted: (maps, switchToLayered = true) => {
+          if (materialEditor) materialEditor.applyPaintedMaps(snap && snap.activeMaterialId, maps);
+          if (switchToLayered) {
+            matTab = 'layered';
+            document.querySelectorAll('#matbar [data-mattab]').forEach((x) => x.classList.toggle('on', x.dataset.mattab === 'layered'));
+          }
+          refresh(true);
+        },
+        onSyncGraph: (graph) => {
+          const m = snap ? ((snap.materials || []).find((x) => x.id === snap.activeMaterialId) || (snap.materials || [])[0] || null) : null;
+          if (m) {
+            const r = cmd('mat.graph.replace', { id: m.id, nodes: graph.nodes, wires: graph.wires, useGraph: true });
+            if (!r || !r.ok) {
+              m.graphNodes = JSON.parse(JSON.stringify(graph.nodes));
+              m.graphWires = JSON.parse(JSON.stringify(graph.wires));
+              m.useGraph = true;
+            }
+          }
+          matTab = 'layered';
+          document.querySelectorAll('#matbar [data-mattab]').forEach((x) => x.classList.toggle('on', x.dataset.mattab === 'layered'));
+          if (materialEditor) materialEditor.forceRender();
+          refresh(true);
+        },
+        // Files exported by Texture Paint / Material Nodes go through C++ (fs.write).
         importFile: (path, bytes) => {
-          const r = /\.(json|txt|md|wgsl)$/i.test(path)
-            ? ed.command('fs.write', { path, text: new TextDecoder().decode(bytes) })
-            : ed.command('fs.write', { path, base64: b64(bytes) });
+          const isTxt = /\.(json|txt|md|wgsl|mcmat)$/i.test(path);
+          let r;
+          if (isTxt) {
+            const text = typeof bytes === 'string' ? bytes : new TextDecoder().decode(bytes);
+            r = ed.command('fs.write', { path, text });
+          } else {
+            const u8 = typeof bytes === 'string' ? new TextEncoder().encode(bytes) : bytes;
+            r = ed.command('fs.write', { path, base64: b64(u8) });
+          }
           refresh();
           return r;
         },
@@ -2733,8 +2803,15 @@
     }
     document.querySelectorAll('#matbar [data-mattab]').forEach((b) => {
       b.onclick = () => {
+        const prev = matTab;
         matTab = b.dataset.mattab;
         document.querySelectorAll('#matbar [data-mattab]').forEach((x) => x.classList.toggle('on', x === b));
+        if (matTab === 'materialnodes' && prev !== 'materialnodes' && craftHost && snap) {
+          const m = (snap.materials || []).find((x) => x.id === snap.activeMaterialId) || (snap.materials || [])[0];
+          if (m && Array.isArray(m.graphNodes) && m.graphNodes.length) {
+            craftHost.loadGraph({ nodes: m.graphNodes, wires: m.graphWires });
+          }
+        }
         refresh(true);  // view-only change: C++ state version did not move
       };
     });

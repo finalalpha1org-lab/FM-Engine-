@@ -20,24 +20,24 @@ This repository and its web editor include or reference the following open-sourc
 - **stb** (referenced image decoding conventions) — MIT License / Public Domain — https://github.com/nothings/stb
 - **OpenAL / Audio concepts** (referenced spatial audio concepts) — MIT / LGPL patterns
 
-## Built-in Material Tools (embedded, fetched at deploy time — not committed)
+## Built-in Material Tools (Direct C++20 & Web JS Source Ports — Zero Runtime Downloads)
 
-`tools/fetch-craft-web.sh` downloads the official prebuilt web releases (pinned version +
-GitHub-published SHA-256) into `web-preview/craft/<app>/`, together with each project's
-`LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE` and `ATTRIBUTION.md`. The FM editor embeds them
-unmodified in the Materials workspace (same-origin iframe; exports are routed into the
-project file system).
+FM Engine includes built-in **Texture Paint** and **Material Nodes** tools directly inside the Materials workspace (zero iframes, zero runtime downloads, instant open). Core algorithms are translated directly into `engine/material/` (C++20) and `web-preview/js/` (JavaScript) under their permissive dual licenses:
 
-- **TextureCraft** 0.7.4 — MIT License OR Apache License 2.0 (at your option) —
+- **TextureCraft** (`storytold/texturecraft`) — MIT License OR Apache License 2.0 (at your option) —
   Copyright (c) 2026 ArtCraft Team and the TextureCraft contributors —
-  https://github.com/storytold/texturecraft. Bundled third-party material is listed in its
-  `NOTICE` / `ATTRIBUTION.md` (e.g. Poly Haven "Studio Small 09" HDR, CC0-1.0).
-- **MaterialCraft** 0.5.0 — MIT License OR Apache License 2.0 (at your option) —
+  https://github.com/storytold/texturecraft.
+  Ported algorithms: 32 blend modes & W3C luminance/soft-light (`crates/core/src/blend.rs`),
+  7 procedural `BrushAlpha` shapes & falloff (`crates/paint/src/brush.rs`), all 17 brush presets
+  (`crates/paint/src/presets.rs`), and exact `HistogramScan` math & edge guards (`crates/compose/src/histogram_scan.rs`).
+- **MaterialCraft** (`storytold/materialcraft`) — MIT License OR Apache License 2.0 (at your option) —
   Copyright (c) 2026 ArtCraft Team and the MaterialCraft contributors —
-  https://github.com/storytold/materialcraft. Third-party material: see its `NOTICE` /
-  `ATTRIBUTION.md`.
-- **Material Maker** (RodZill4, MIT License, https://github.com/RodZill4/material-maker) — design reference and node graph patterns for procedural material generation.
-- **FM Engine Built-in Texture Paint & Material Nodes**: Integrated natively into the editor workspace, providing complete PBR texture painting, brushes, layers, and procedural node graphs for Web and PC platforms without requiring external downloads.
+  https://github.com/storytold/materialcraft.
+  Ported algorithms: OpenGL/DirectX backward-difference `NormalFromHeight` (`crates/nodes/src/atomic/normal.rs`),
+  4-neighbor Laplacian `Sharpen` (`crates/nodes/src/atomic/sharpen.rs`), directional relief `Emboss`
+  (`crates/nodes/src/atomic/emboss.rs`), and content-addressed LRU DAG cook caching (25 node types).
+- **Material Maker** (`RodZill4/material-maker`, MIT License, https://github.com/RodZill4/material-maker) — design reference and node graph UX patterns for procedural material generation.
+- **Native Desktop & Web Engines**: `engine/material/TexturePaintEngine.h`, `engine/material/MaterialGraphEngine.h`, and `engine/material/LayeredMaterial.h` power the native C++ engine, while `web-preview/js/craft-host.js` and `web-preview/js/material-graph-engine.js` power the matching zero-download Web editor.
 
 ## License Summary
 All integrated and referenced open-source components adhere to their respective MIT, Apache 2.0, BSD 3-Clause, or Zlib licenses. Users and developers are free to use, modify, and distribute FM Engine and its compiled standalone `.exe` binaries in accordance with these open-source terms.

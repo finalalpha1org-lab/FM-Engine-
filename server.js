@@ -24,14 +24,24 @@ app.use(express.static(WEB_ROOT, {
   etag: false,
   lastModified: false,
   setHeaders(res, filePath) {
-    if (filePath.endsWith('.js') || filePath.endsWith('.mjs') || filePath.endsWith('.html') || filePath.endsWith('.css')) {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    if (filePath.endsWith('.wasm')) {
+      // Official TextureCraft/MaterialCraft WASM files are gzip bytes decoded by the page's DecompressionStream.
+      // Never mark Content-Encoding: gzip here; just serve raw bytes with application/wasm.
+      res.setHeader('Content-Type', 'application/wasm');
+      res.setHeader('Cache-Control', 'no-cache');
+    } else if (filePath.endsWith('.ttf')) {
+      res.setHeader('Content-Type', 'font/ttf');
+    } else if (filePath.endsWith('.hdr')) {
+      res.setHeader('Content-Type', 'image/vnd.radiance');
+    } else if (filePath.endsWith('.js') || filePath.endsWith('.mjs') || filePath.endsWith('.html') || filePath.endsWith('.css')) {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     }
   },
 }));
 
-// Never return HTML fallback for missing JS/CSS/vendor module files (prevents MIME type errors).
-app.get(['/vendor/*', '/js/*', '*.js', '*.mjs', '*.css', '*.wasm'], (_req, res) => {
+// Never return HTML fallback for missing JS/CSS/vendor/craft asset files (prevents MIME type errors).
+app.get(['/vendor/*', '/js/*', '/craft/*', '*.js', '*.mjs', '*.css', '*.wasm', '*.ttf', '*.hdr'], (_req, res) => {
   res.status(404).type('text/plain').send('Asset not found');
 });
 
