@@ -1542,4 +1542,26 @@ target_link_libraries(layered_material_test PRIVATE FMEngineCore)
 fm_test_flags(layered_material_test -fsanitize=address,undefined -fno-omit-frame-pointer -g)
 fm_test_link_sanitizers(layered_material_test)
 
+# MaterialCraft node engine (pure Rust, MIT OR Apache-2.0) linked natively through the FM bridge.
+# Build the library first:  tools/build-craft-bridge.sh materialcraft native
+option(FM_WITH_MATERIALCRAFT "Link the MaterialCraft node engine (build/materialcraft-bridge)" OFF)
+if(FM_WITH_MATERIALCRAFT)
+    set(FM_MC_BRIDGE_DIR "${CMAKE_SOURCE_DIR}/build/materialcraft-bridge")
+    if(NOT EXISTS "${FM_MC_BRIDGE_DIR}/libfm_materialcraft_bridge.a" OR NOT EXISTS "${FM_MC_BRIDGE_DIR}/link-flags.txt")
+        message(FATAL_ERROR "FM_WITH_MATERIALCRAFT: ${FM_MC_BRIDGE_DIR}/libfm_materialcraft_bridge.a not found - run tools/build-craft-bridge.sh materialcraft native")
+    endif()
+    file(READ "${FM_MC_BRIDGE_DIR}/link-flags.txt" _fm_mc_flags)
+    string(STRIP "${_fm_mc_flags}" _fm_mc_flags)
+    separate_arguments(_fm_mc_flags UNIX_COMMAND "${_fm_mc_flags}")
+    add_library(fm_materialcraft STATIC IMPORTED GLOBAL)
+    set_target_properties(fm_materialcraft PROPERTIES
+        IMPORTED_LOCATION "${FM_MC_BRIDGE_DIR}/libfm_materialcraft_bridge.a"
+        INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/tools/materialcraft-bridge/include"
+        INTERFACE_COMPILE_DEFINITIONS "FM_WITH_MATERIALCRAFT=1"
+        INTERFACE_LINK_LIBRARIES "${_fm_mc_flags}")
+    add_executable(materialcraft_bridge_test tests/materialcraft_bridge_test.cpp)
+    target_link_libraries(materialcraft_bridge_test PRIVATE FMEngineCore fm_materialcraft)
+    add_test(NAME materialcraft_bridge_test COMMAND materialcraft_bridge_test)
+endif()
+
 

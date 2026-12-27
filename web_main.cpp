@@ -49,7 +49,7 @@
 //   1 — editor ABI (fm_editor_*) + legacy fm_engine_* viewport ABI
 //   2 — + scene/selection/command exports, RHI command stream, picking,
 //         dock layout, script/asset/animation/audio subsystem groups
-#define FM_ENGINE_ABI_VERSION 3
+#define FM_ENGINE_ABI_VERSION 4
 
 #if defined(__wasm__)
 #define FM_EXPORT(name) extern "C" __attribute__((export_name(name), used))
@@ -186,6 +186,16 @@ FM_EXPORT("fm_editor_scene_export") int fm_editor_scene_export() { return out(ho
 // of size*size each in the out buffer. Returns the byte count (0 = unknown material).
 FM_EXPORT("fm_editor_material_bake")
 int fm_editor_material_bake(const char* id, int idLen, int size) { return out(host().materialBakeRGBA(str(id, idLen), size)); }
+// ABI v4: upload one MaterialSource plane (MaterialCraft node graph / TextureCraft maps, raw RGBA8
+// side*side*4 bytes) into a material declared with mat.source.set. 1 = ok; 0 = error text in out.
+FM_EXPORT("fm_editor_material_set_source")
+int fm_editor_material_set_source(const char* id, int idLen, const char* channel, int channelLen, int side,
+                                  const unsigned char* rgba, int len) {
+    const std::string e = host().materialSetSourcePlane(str(id, idLen), str(channel, channelLen), side,
+                                                        rgba, len > 0 ? std::size_t(len) : 0);
+    out(e);
+    return e.empty() ? 1 : 0;
+}
 FM_EXPORT("fm_editor_scene_import")
 int fm_editor_scene_import(const char* data, int len, const char* path, int pathLen) {
     std::string err;

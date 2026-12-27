@@ -193,6 +193,14 @@ const treeNames = () => [...d.querySelectorAll('#tree .n')].map((n) => n.textCon
     return !!h3 && /not installed/.test(h3.textContent) && /fetch-craft-web\.sh texturecraft/.test($('craftws').textContent);
   })();
   ok(craftHostOk, 'craft bundle missing -> exact install instructions');
+  click(d.querySelector('[data-mattab="mcnodes"]'));
+  await until(() => !$('mcnodews').hidden && $('craftws').hidden && $('materialws').hidden, 'node graph tab');
+  const mcMissing = await (async () => {
+    for (let i = 0; i < 80 && !d.querySelector('#mcnodews .craft-missing h3'); i++) await sleep(25);
+    const t = $('mcnodews').textContent;
+    return /not available/.test(t) && /manifest\.json/.test(t) && /build-craft-bridge\.sh/.test(t);
+  })();
+  ok(mcMissing, 'MaterialCraft engine missing -> exact error + build command (no mock graph)');
   click(d.querySelector('[data-mattab="layered"]')); await sleep(30);
   ok(!$('materialws').hidden && $('craftws').hidden, 'back to layered editor');
   click(d.querySelector('[data-mode="3d"]')); await sleep(30);

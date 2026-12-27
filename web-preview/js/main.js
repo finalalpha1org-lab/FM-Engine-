@@ -55,7 +55,8 @@
   let editor2D = null;     // Dedicated FM2DEditor Canvas 2D workspace
   let materialEditor = null; // FMMaterialEditor workstation
   let craftHost = null;      // FMCraftHost: embedded TextureCraft / MaterialCraft
-  let matTab = 'layered';    // Materials sub-tab (view only): layered | texturecraft | materialcraft
+  let mcNodes = null;        // FMMaterialCraftNodes: MaterialCraft node graph (built-in wasm engine)
+  let matTab = 'layered';    // Materials sub-tab (view only): layered | mcnodes | texturecraft | materialcraft
   let snap = null;         // last snapshot from engine
   let snapVersion = -1;
   let project = null;      // {id, name} of the open project record
@@ -622,8 +623,12 @@
     if ($('materialws')) $('materialws').hidden = !mats || matTab !== 'layered';
     if ($('matbar')) $('matbar').hidden = !mats;
     if ($('craftws')) {
-      $('craftws').hidden = !mats || matTab === 'layered';
-      if (mats && matTab !== 'layered' && craftHost) craftHost.show(matTab);
+      $('craftws').hidden = !mats || matTab === 'layered' || matTab === 'mcnodes';
+      if (mats && (matTab === 'texturecraft' || matTab === 'materialcraft') && craftHost) craftHost.show(matTab);
+    }
+    if ($('mcnodews')) {
+      $('mcnodews').hidden = !mats || matTab !== 'mcnodes';
+      if (mats && matTab === 'mcnodes' && mcNodes) mcNodes.show();
     }
     if (flow && flowEditor) requestAnimationFrame(() => flowEditor.render());
     if (mats && materialEditor && matTab === 'layered') requestAnimationFrame(() => materialEditor.render());
@@ -2728,6 +2733,30 @@
             : ed.command('fs.write', { path, base64: b64(bytes) });
           refresh();
           return r;
+        },
+      });
+    }
+    if (window.FMMaterialCraftNodes && window.FMMaterialCraft && $('mcnodews') && !mcNodes) {
+      mcNodes = window.FMMaterialCraftNodes.create($('mcnodews'), {
+        loadBridge: () => window.FMMaterialCraft.load(),
+        loadTextureCraft: () => (window.FMTextureCraft ? window.FMTextureCraft.load() : Promise.reject(new Error('js/texturecraft-bridge.js is not loaded'))),
+        getSnapshot: () => snap,
+        cmd: (id, args) => ed.command(id, args),
+        refresh: () => refresh(),
+        onToast: (m) => toast(m),
+        // MaterialCraft maps -> C++ LayeredMaterial source (ABI v4). Throws the exact C++ error.
+        setSourcePlane: (id, channel, side, rgba) => {
+          if (!ed || typeof ed.materialSetSource !== 'function') throw new Error('this engine build has no material source upload (ABI < 4)');
+          return ed.materialSetSource(id, channel, side, rgba);
+        },
+        writeFile: (path, bytes) => { const r = ed.command('fs.write', { path, base64: b64(bytes) }); refresh(); return r; },
+        readFile: (path) => {
+          const r = ed.command('fs.read', { path, base64: true });
+          if (!r.ok) throw new Error(r.error);
+          const bin = atob(r.base64);
+          const out = new Uint8Array(bin.length);
+          for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+          return out;
         },
       });
     }

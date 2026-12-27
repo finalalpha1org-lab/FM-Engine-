@@ -36,6 +36,16 @@ project file system).
   Copyright (c) 2026 ArtCraft Team and the MaterialCraft contributors —
   https://github.com/storytold/materialcraft. Third-party material: see its `NOTICE` /
   `ATTRIBUTION.md`.
+- **Built-in engines (source builds).** `tools/build-craft-bridge.sh` compiles FM's own bridge
+  crates (`tools/materialcraft-bridge`, `tools/texturecraft-bridge`, MIT OR Apache-2.0, written
+  for FM Engine) *inside* the MaterialCraft v0.5.0 (`c913d46dd0d0`) and TextureCraft v0.7.4
+  (`a9bcffc905db`) workspaces. This links their unmodified headless engine crates
+  (`materialcraft-engine`, `texturecraft-engine` and dependencies) into
+  `web-preview/wasm/<app>/fm_<app>_bg.wasm` (web editor Node Graph / TextureCraft stack) and
+  `build/<app>-bridge/libfm_<app>_bridge.a` (native, `-DFM_WITH_MATERIALCRAFT=ON`). The build
+  copies each project's `LICENSE*`, `NOTICE` and `ATTRIBUTION.md` next to the wasm. The
+  licences of their Rust dependencies are the ones recorded in each project's `Cargo.lock` /
+  `NOTICE` (the same set their own web releases ship).
 - The ArtCraft name, wordmark and logos are trademarks of the ArtCraft Team and are **not**
   covered by the licences above; FM Engine uses the product names only to identify the
   embedded tools and ships none of their logos.

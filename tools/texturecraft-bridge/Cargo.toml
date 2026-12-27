@@ -1,0 +1,22 @@
+[package]
+name = "fm-texturecraft-bridge"
+description = "FM Engine bridge: TextureCraft's painting / layer engine (headless) behind a small JSON + binary API, for the FM web editor (wasm) and the C++ engine (static library)"
+# Built inside the TextureCraft workspace at the pinned tag (tools/build-texturecraft-bridge.sh),
+# so it uses TextureCraft's own Cargo.lock, [patch] overrides and profiles.
+version.workspace = true
+license = "MIT OR Apache-2.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "fm_texturecraft_bridge"
+path = "src/lib.rs"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+texturecraft-engine = { workspace = true }
+serde_json = { workspace = true }
+image = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"

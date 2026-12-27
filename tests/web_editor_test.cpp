@@ -460,6 +460,52 @@ int main() {
         CHECK(mh2.projectImport(proj, perr), "project round-trip");
         JsonValue m2 = activeMat(mh2);
         CHECK(m2.find("materials") == nullptr && m2.find("uvScale") && m2.find("uvScale")->asNumber() > 0.0, "material restored");
+
+        // ---- MaterialCraft node-graph source (ABI v4) ----
+        const std::string sm = parse(mh.executeCommand("mat.new", "{\"name\":\"MC Brick\"}")).find("id")->asString();
+        std::vector<std::uint8_t> plane(8 * 8 * 4, 0);
+        for (int i = 0; i < 64; ++i) { plane[i * 4] = 210; plane[i * 4 + 1] = 90; plane[i * 4 + 2] = 30; plane[i * 4 + 3] = 255; }
+        CHECK(!mh.materialSetSourcePlane(sm, "baseColor", 8, plane.data(), plane.size()).empty(), "plane needs mat.source.set first");
+        CHECK(!ok(mh.executeCommand("mat.source.set", "{\"id\":\"" + sm + "\",\"kind\":\"x\",\"document\":\"res://a.mcraft\"}")), "bad source kind rejected");
+        CHECK(!ok(mh.executeCommand("mat.source.set", "{\"id\":\"" + sm + "\",\"kind\":\"materialcraft\",\"document\":\"/tmp/a.mcraft\"}")), "non-res:// document rejected");
+        CHECK(ok(mh.executeCommand("mat.source.set", "{\"id\":\"" + sm + "\",\"kind\":\"materialcraft\",\"document\":\"res://materials/materialcraft/MC_Brick.mcraft\",\"graph\":0,\"revision\":\"r1\",\"files\":{\"baseColor\":\"res://textures/materialcraft/MC_Brick_baseColor.png\"}}")),
+              "mat.source.set");
+        const std::uint64_t sv = mh.stateVersion();
+        CHECK(mh.materialSetSourcePlane(sm, "baseColor", 8, plane.data(), plane.size()).empty(), "plane upload");
+        CHECK(mh.stateVersion() > sv, "upload bumps the state version");
+        CHECK(!mh.materialSetSourcePlane(sm, "baseColor", 8, plane.data(), 10).empty(), "short plane rejected");
+        CHECK(!mh.materialSetSourcePlane(sm, "bogus", 8, plane.data(), plane.size()).empty(), "unknown channel rejected");
+        CHECK(!mh.materialSetSourcePlane("nope", "baseColor", 8, plane.data(), plane.size()).empty(), "unknown material rejected");
+        const std::string sb = mh.materialBakeRGBA(sm, 8);
+        CHECK(sb.size() == std::size_t(8 * 8 * 4 * 5) && std::uint8_t(sb[0]) == 210 && std::uint8_t(sb[1]) == 90, "bake uses the uploaded source");
+        JsonValue snapM = parse(mh.snapshot());
+        bool seen = false;
+        if (const JsonValue* ms = snapM.find("materials")) {
+            for (const auto& mm : ms->asArray()) {
+                const JsonValue* idv = mm.find("id");
+                if (!idv || idv->asString() != sm) continue;
+                const JsonValue* src = mm.find("source");
+                const JsonValue* layers = mm.find("layers");
+                seen = src && src->find("kind") && src->find("kind")->asString() == "materialcraft" && layers && layers->asArray().empty() &&
+                       src->find("loaded") && src->find("loaded")->asArray().size() == 1;
+            }
+        }
+        CHECK(seen, "snapshot shows the source, its loaded planes and the empty stack");
+        CHECK(ok(mh.executeCommand("mat.layer.add", "{\"id\":\"" + sm + "\",\"pattern\":\"grunge\"}")), "layer over the source");
+        {
+            const std::string p2 = mh.projectExport();
+            WebEditorHost mh3;
+            std::string e3;
+            CHECK(mh3.projectImport(p2, e3), "source project round-trip");
+            CHECK(mh3.materialSetSourcePlane(sm, "baseColor", 8, plane.data(), plane.size()).empty(), "source survives reload (planes re-uploadable)");
+        }
+        // binary project files are readable as base64 (the node editor reloads .mcraft packages)
+        CHECK(ok(mh.executeCommand("fs.write", "{\"path\":\"res://materials/materialcraft/x.mcraft\",\"base64\":\"UEsDBA==\"}")), "write binary");
+        CHECK(!ok(mh.executeCommand("fs.read", "{\"path\":\"res://materials/materialcraft/x.mcraft\"}")), "binary read without base64 rejected");
+        JsonValue rb = parse(mh.executeCommand("fs.read", "{\"path\":\"res://materials/materialcraft/x.mcraft\",\"base64\":true}"));
+        CHECK(rb.find("base64") && rb.find("base64")->asString() == "UEsDBA==", "fs.read base64 round-trip");
+        CHECK(ok(mh.executeCommand("mat.source.clear", "{\"id\":\"" + sm + "\"}")), "mat.source.clear");
+        CHECK(!ok(mh.executeCommand("mat.source.clear", "{\"id\":\"" + sm + "\"}")), "clear twice rejected");
     }
 
     // ---- PanelLayout docking (Studio.h) -------------------------------------------------------

@@ -1,0 +1,21 @@
+[package]
+name = "fm-materialcraft-bridge"
+description = "FM Engine bridge: MaterialCraft's node engine (headless) behind a small JSON + binary API, for the FM web editor (wasm) and the C++ engine (static library)"
+# Built inside the MaterialCraft workspace at the pinned tag (tools/build-materialcraft-bridge.sh),
+# so it uses MaterialCraft's own Cargo.lock, [patch] overrides and profiles.
+version.workspace = true
+license = "MIT OR Apache-2.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "fm_materialcraft_bridge"
+path = "src/lib.rs"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+materialcraft-engine = { workspace = true }
+serde_json = { workspace = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen = "0.2"

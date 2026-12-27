@@ -28,6 +28,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <map>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -131,6 +132,58 @@ struct MaterialLayer {
     float maskContrast = 2.0f;
 };
 
+// Channel maps authored outside the layer stack: a MaterialCraft node graph cooked by the
+// MaterialCraft bridge (tools/materialcraft-bridge), or maps painted in TextureCraft. The source
+// is the bottom of the stack; visible layers composite on top of it.
+//
+// Only the reference (kind, document, graph, revision, exported files) is serialized. The RGBA8
+// planes are runtime data: the editor re-cooks the source document and uploads them again.
+struct MaterialSource {
+    std::string kind;      // "" (none) | "materialcraft" | "texturecraft"
+    std::string document;  // res:// path of the source document (.mcraft / .mcmat / ...)
+    int graph = -1;        // graph index inside the document (-1 = the document's open graph)
+    std::string revision;  // opaque cook key from the editor (detects stale planes)
+    int size = 0;          // side of every plane in pixels
+    // channel -> size*size*4 RGBA8, channels as MaterialCraft names them:
+    // baseColor normal roughness metallic height ambientOcclusion emissive opacity
+    std::map<std::string, std::vector<std::uint8_t>> planes;
+    std::map<std::string, std::string> files;  // channel -> res:// exported image (runtime / export)
+
+    static const std::vector<std::string>& channelNames() {
+        static const std::vector<std::string> names = {
+            "baseColor", "normal", "roughness", "metallic", "height", "ambientOcclusion", "emissive", "opacity"};
+        return names;
+    }
+    static bool isKnownChannel(const std::string& c) {
+        const auto& n = channelNames();
+        return std::find(n.begin(), n.end(), c) != n.end();
+    }
+    bool active() const { return !kind.empty(); }
+    bool hasPlanes() const { return size > 0 && !planes.empty(); }
+    bool has(const std::string& channel) const { return size > 0 && planes.count(channel) != 0; }
+
+    // Stores one plane. Every plane shares one size: a different size drops the others.
+    bool setPlane(const std::string& channel, int side, const std::uint8_t* rgba, std::size_t len) {
+        if (!isKnownChannel(channel) || side <= 0 || side > 8192 || !rgba) return false;
+        const std::size_t want = std::size_t(side) * std::size_t(side) * 4;
+        if (len != want) return false;
+        if (side != size) { planes.clear(); size = side; }
+        planes[channel].assign(rgba, rgba + len);
+        return true;
+    }
+
+    // Nearest-texel sample with wrap-around (the maps tile), returning normalised RGBA.
+    Vec4 sample(const std::string& channel, float u, float v) const {
+        auto it = planes.find(channel);
+        if (it == planes.end() || size <= 0) return Vec4(0.0f, 0.0f, 0.0f, 0.0f);
+        u -= std::floor(u); v -= std::floor(v);
+        int x = std::min(size - 1, int(u * float(size)));
+        int y = std::min(size - 1, int(v * float(size)));
+        const std::uint8_t* p = &it->second[(std::size_t(y) * std::size_t(size) + std::size_t(x)) * 4];
+        return Vec4(p[0] / 255.0f, p[1] / 255.0f, p[2] / 255.0f, p[3] / 255.0f);
+    }
+};
+
 struct BakedMaterialMaps {
     int width = 0;
     int height = 0;
@@ -159,6 +212,7 @@ public:
     // Edit counter: bumped by every editor mutation so previews can cache bakes.
     std::uint64_t version = 1;
     std::string preset = "clean_pbr";  // last smart-material preset applied
+    MaterialSource source;               // optional bottom-of-stack maps (MaterialCraft / TextureCraft)
 
     // Procedural fill patterns understood by samplePattern() (UI lists come from here).
     static const std::vector<std::string>& patternNames() {
@@ -200,7 +254,7 @@ public:
     }
 
     bool removeLayer(const std::string& layerId) {
-        if (layers_.size() <= 1) return false;
+        if (layers_.size() <= 1 && !source.active()) return false;
         auto it = std::remove_if(layers_.begin(), layers_.end(),
                                  [&](const MaterialLayer& l) { return l.id == layerId; });
         if (it == layers_.end()) return false;
@@ -225,6 +279,12 @@ public:
         static const std::vector<std::string> names = {
             "clean_pbr", "mossy_brick", "brushed_steel", "aged_wood", "volcanic_rock", "painted_metal"};
         return names;
+    }
+
+    // A source-backed material may have no layers (the source is the whole material).
+    void clearLayers() {
+        if (!source.active()) return;
+        layers_.clear();
     }
 
     void applyPreset(const std::string& presetName) {
@@ -375,6 +435,28 @@ public:
         float normalWeight = 1.6f;
 
         const float globalUv = std::max(0.05f, uvScale);
+
+        // Bottom of the stack: the authored source maps (tiled by the material uvScale).
+        const bool srcColor = source.has("baseColor");
+        const bool srcNormal = source.has("normal");
+        std::vector<float> srcHeight;
+        if (source.hasPlanes()) {
+            if (srcNormal) srcHeight.assign(nPix, 0.5f);
+            for (int y = 0; y < h; ++y) {
+                for (int x = 0; x < w; ++x) {
+                    const float u = (float(x) + 0.5f) / float(w) * globalUv;
+                    const float v = (float(y) + 0.5f) / float(h) * globalUv;
+                    const std::size_t idx = std::size_t(y) * std::size_t(w) + std::size_t(x);
+                    if (srcColor) { Vec4 c = source.sample("baseColor", u, v); accCol[idx] = Vec4(c.x, c.y, c.z, 1.0f); }
+                    if (source.has("roughness")) accRough[idx] = source.sample("roughness", u, v).x;
+                    if (source.has("metallic")) accMetal[idx] = source.sample("metallic", u, v).x;
+                    if (source.has("ambientOcclusion")) accAO[idx] = source.sample("ambientOcclusion", u, v).x;
+                    if (source.has("height")) accHeight[idx] = source.sample("height", u, v).x;
+                    if (srcNormal) srcHeight[idx] = accHeight[idx];
+                }
+            }
+            firstApplied = true;
+        }
         for (const auto& srcLayer : layers_) {
             if (!srcLayer.visible || srcLayer.opacity <= 0.001f) continue;
             MaterialLayer layer = srcLayer;
@@ -459,8 +541,30 @@ public:
                 };
                 float dx = (hAt(x + 1, y) - hAt(x - 1, y)) * normalWeight;
                 float dy = (hAt(x, y + 1) - hAt(x, y - 1)) * normalWeight;
-                float len = std::sqrt(dx * dx + dy * dy + 1.0f);
-                float nx = -dx / len, ny = -dy / len, nz = 1.0f / len;
+                float nx, ny, nz;
+                if (srcNormal) {
+                    // The source normal already encodes the source height: only the relief the
+                    // layers added on top (accHeight - srcHeight) perturbs it.
+                    auto sAt = [&](int px, int py) {
+                        int wx = ((px % w) + w) % w;
+                        int wy = ((py % h) + h) % h;
+                        const std::size_t i = std::size_t(wy) * std::size_t(w) + std::size_t(wx);
+                        return accHeight[i] - srcHeight[i];
+                    };
+                    dx = (sAt(x + 1, y) - sAt(x - 1, y)) * normalWeight;
+                    dy = (sAt(x, y + 1) - sAt(x, y - 1)) * normalWeight;
+                    const float u = (float(x) + 0.5f) / float(w) * globalUv;
+                    const float v = (float(y) + 0.5f) / float(h) * globalUv;
+                    const Vec4 sn = source.sample("normal", u, v);
+                    nx = sn.x * 2.0f - 1.0f - dx;
+                    ny = sn.y * 2.0f - 1.0f - dy;
+                    nz = std::max(0.001f, sn.z * 2.0f - 1.0f);
+                    const float l = std::sqrt(nx * nx + ny * ny + nz * nz);
+                    nx /= l; ny /= l; nz /= l;
+                } else {
+                    float len = std::sqrt(dx * dx + dy * dy + 1.0f);
+                    nx = -dx / len; ny = -dy / len; nz = 1.0f / len;
+                }
                 out.normal.put_pixel(x, y,
                     static_cast<std::uint8_t>((nx * 0.5f + 0.5f) * 255.0f),
                     static_cast<std::uint8_t>((ny * 0.5f + 0.5f) * 255.0f),
@@ -558,11 +662,48 @@ public:
             {"version", JsonValue::makeNumber(double(version))},
             {"preset", JsonValue::makeString(preset)},
             {"layers", JsonValue::makeArray(std::move(arr))},
+            {"source", sourceJson()},
         });
     }
 
     std::string toJson() const {
         return serializeJson(toJsonValue());
+    }
+
+    JsonValue sourceJson() const {
+        if (!source.active()) return JsonValue();
+        std::vector<std::pair<std::string, JsonValue>> files;
+        for (const auto& kv : source.files) files.emplace_back(kv.first, JsonValue::makeString(kv.second));
+        std::vector<JsonValue> loaded;
+        for (const auto& kv : source.planes) loaded.push_back(JsonValue::makeString(kv.first));
+        return JsonValue::makeObject({
+            {"kind", JsonValue::makeString(source.kind)},
+            {"document", JsonValue::makeString(source.document)},
+            {"graph", JsonValue::makeNumber(source.graph)},
+            {"revision", JsonValue::makeString(source.revision)},
+            {"size", JsonValue::makeNumber(source.size)},
+            {"files", JsonValue::makeObject(std::move(files))},
+            // Runtime only (ignored on load): which planes are uploaded right now.
+            {"loaded", JsonValue::makeArray(std::move(loaded))},
+        });
+    }
+
+    // Reads {kind, document, graph, revision, files}; planes are never read from JSON.
+    static void sourceFromValue(const JsonValue& v, MaterialSource& src) {
+        src = MaterialSource{};
+        if (v.type() != JsonValue::Type::Object) return;
+        if (auto* x = v.find("kind")) if (x->type() == JsonValue::Type::String) src.kind = x->asString();
+        if (src.kind != "materialcraft" && src.kind != "texturecraft") { src = MaterialSource{}; return; }
+        if (auto* x = v.find("document")) if (x->type() == JsonValue::Type::String) src.document = x->asString();
+        if (auto* x = v.find("graph")) if (x->type() == JsonValue::Type::Number) src.graph = std::max(-1, int(x->asNumber()));
+        if (auto* x = v.find("revision")) if (x->type() == JsonValue::Type::String) src.revision = x->asString();
+        if (auto* x = v.find("files")) {
+            if (x->type() == JsonValue::Type::Object) {
+                for (const auto& ch : MaterialSource::channelNames()) {
+                    if (auto* f = x->find(ch)) if (f->type() == JsonValue::Type::String) src.files[ch] = f->asString();
+                }
+            }
+        }
     }
 
     static bool fromValue(const JsonValue& v, LayeredMaterial& out) {
@@ -586,8 +727,10 @@ public:
         }
         if (auto* x = v.find("preset")) if (x->type() == JsonValue::Type::String) out.preset = x->asString();
         if (auto* x = v.find("version")) if (x->type() == JsonValue::Type::Number && x->asNumber() >= 1.0) out.version = std::uint64_t(x->asNumber());
+        if (auto* x = v.find("source")) sourceFromValue(*x, out.source);
         if (auto* arr = v.find("layers")) {
-            if (arr->type() == JsonValue::Type::Array && !arr->asArray().empty()) {
+            const bool emptyOk = out.source.active();
+            if (arr->type() == JsonValue::Type::Array && (!arr->asArray().empty() || emptyOk)) {
                 out.layers_.clear();
                 for (const auto& item : arr->asArray()) {
                     if (item.type() != JsonValue::Type::Object) continue;

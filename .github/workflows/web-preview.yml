@@ -74,11 +74,77 @@ jobs:
           if-no-files-found: ignore
 
   # ---------------------------------------------------------------------------
+  # 1c. Built-in MaterialCraft node engine + TextureCraft layer engine (pure
+  #     Rust, MIT OR Apache-2.0): the FM bridge crates compiled inside each
+  #     app's workspace at the pinned tag (tools/build-craft-bridge.sh).
+  #     cargo test -> wasm (web editor) -> for MaterialCraft also the native
+  #     static library + the C++ integration test against the real engine.
+  # ---------------------------------------------------------------------------
+  craft-bridges:
+    needs: validate
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [materialcraft, texturecraft]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust stable + wasm32 target
+        run: |
+          rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
+          rustup default stable
+          rustc --version && cargo --version
+
+      - name: Cache cargo + app build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/wasm-bindgen
+            build/${{ matrix.app }}-src/target
+          key: craft-bridge-${{ matrix.app }}-${{ hashFiles(format('tools/{0}-bridge/**', matrix.app), 'tools/build-craft-bridge.sh') }}
+          restore-keys: craft-bridge-${{ matrix.app }}-
+
+      - name: cargo test (bridge against the real ${{ matrix.app }} engine)
+        run: tools/build-craft-bridge.sh ${{ matrix.app }} test
+
+      - name: wasm-bindgen-cli (version from the app's Cargo.lock)
+        run: |
+          v=$(python3 -c "import re;print(re.search(r'name = \"wasm-bindgen\"\nversion = \"([^\"]+)\"', open('build/${{ matrix.app }}-src/Cargo.lock').read()).group(1))")
+          have=$( (wasm-bindgen --version 2>/dev/null || true) | awk '{print $2}')
+          [ "$have" = "$v" ] || cargo install wasm-bindgen-cli --version "$v" --locked --force
+          wasm-bindgen --version
+
+      - name: Build the web bridge (wasm)
+        run: tools/build-craft-bridge.sh ${{ matrix.app }} web
+
+      - name: Native static library + C++ integration test
+        if: matrix.app == 'materialcraft'
+        run: |
+          tools/build-craft-bridge.sh materialcraft native
+          g++ -std=c++17 -O1 $FM_INCS -I tools/materialcraft-bridge/include tests/materialcraft_bridge_test.cpp \
+              build/materialcraft-bridge/libfm_materialcraft_bridge.a $(cat build/materialcraft-bridge/link-flags.txt) \\
+              -o /tmp/materialcraft_bridge_test
+          /tmp/materialcraft_bridge_test
+
+      - name: Upload the web bridge
+        uses: actions/upload-artifact@v4
+        with:
+          name: craft-bridge-${{ matrix.app }}
+          path: web-preview/wasm/${{ matrix.app }}/
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
   # 2. Build: C++ editor -> fm_editor.wasm (zig, WASI reactor), test it in
   #    Node through the real loader + a jsdom UI run, assemble the site.
   # ---------------------------------------------------------------------------
   build:
-    needs: [validate, cpp-tests]
+    # The craft bridges are built in parallel; a failed bridge build fails its own job (red) but
+    # does not block the site: the Node Graph tab then shows the exact missing-file error.
+    needs: [validate, cpp-tests, craft-bridges]
+    if: ${{ always() && needs.validate.result == 'success' && needs.cpp-tests.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -108,6 +174,16 @@ jobs:
           npm install --no-save --no-package-lock jsdom@24 fake-indexeddb@6
           node tests/web/ui_smoke.cjs
 
+      - name: Node graph + TextureCraft stack UI test (jsdom, real Wasm)
+        run: node tests/web/mc_node_editor_test.cjs
+
+      - name: Download the MaterialCraft / TextureCraft web bridges
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: craft-bridge-*
+          path: craft-bridges
+
       - name: Upload build log on failure
         if: failure()
         uses: actions/upload-artifact@v4
@@ -131,6 +207,14 @@ jobs:
           cp web-preview/js/*.js _site/js/
           # The page loads only the single-file module (no separate .wasm fetch).
           cp web-preview/wasm/fm_engine.js _site/wasm/
+          for app in materialcraft texturecraft; do
+            if [ -s "craft-bridges/craft-bridge-$app/manifest.json" ]; then
+              cp -R "craft-bridges/craft-bridge-$app" "_site/wasm/$app"
+              echo "bridge $app: $(cat _site/wasm/$app/manifest.json)"
+            else
+              echo "::warning::$app bridge not built in this run; the editor will show the exact missing-file error"
+            fi
+          done
           for f in index.html js/abi.js js/wasm.js js/main.js js/renderer.js wasm/fm_engine.js; do
             test -s "_site/$f" || { echo "::error::_site/$f missing"; exit 1; }
           done

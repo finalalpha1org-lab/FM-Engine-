@@ -1513,6 +1513,25 @@ public:
 
     // Bakes a material on the C++ side and returns 5 RGBA8 planes of size*size:
     // albedo, normal, roughness, metallic, ao (single-channel maps expanded to grey).
+    // Uploads one MaterialSource plane (raw RGBA8, side*side*4 bytes) into a material whose source
+    // was declared with mat.source.set. Runtime data: bumps the material and state versions but
+    // does not mark the project dirty (planes are re-cooked from the source document on load).
+    // Returns "" on success, else the exact reason.
+    std::string materialSetSourcePlane(const std::string& mid, const std::string& channel, int side,
+                                       const std::uint8_t* rgba, std::size_t len) {
+        LayeredMaterial* m = findMaterial(mid);
+        if (!m) return "unknown material \"" + mid + "\"";
+        if (!m->source.active()) return "material \"" + mid + "\" has no source (call mat.source.set first)";
+        if (!MaterialSource::isKnownChannel(channel)) return "unknown channel \"" + channel + "\"";
+        const std::size_t want = side > 0 ? std::size_t(side) * std::size_t(side) * 4 : 0;
+        if (side <= 0 || side > 8192 || len != want)
+            return "plane must be side*side*4 bytes (side " + std::to_string(side) + ", got " + std::to_string(len) + ")";
+        if (!m->source.setPlane(channel, side, rgba, len)) return "rejected plane \"" + channel + "\"";
+        ++m->version;
+        bump();
+        return std::string();
+    }
+
     std::string materialBakeRGBA(const std::string& mid, int size) {
         const LayeredMaterial* m = findMaterial(mid.empty() ? activeMaterialId_ : mid);
         if (!m) return std::string();
@@ -3128,6 +3147,53 @@ private:
             dirty_ = true;
             return true;
         }
+        // Authored source maps (MaterialCraft node graph / TextureCraft paint) under the layer stack.
+        // {id?, kind: materialcraft|texturecraft, document: res://..., graph?, revision?, files?: {channel: res://...},
+        //  clearLayers?: bool (default true: the source becomes the whole material)}
+        if (id == "mat.source.set") {
+            auto* m = findMaterial(a.str("id", activeMaterialId_));
+            if (!m) { err = "material not found"; return false; }
+            const std::string kind = a.str("kind");
+            if (kind != "materialcraft" && kind != "texturecraft") { err = "kind must be materialcraft or texturecraft"; return false; }
+            const std::string doc = a.str("document");
+            if (doc.rfind("res://", 0) != 0) { err = "document must be a res:// path"; return false; }
+            const bool sameDoc = m->source.kind == kind && m->source.document == doc;
+            MaterialSource next = sameDoc ? m->source : MaterialSource{};
+            next.kind = kind;
+            next.document = doc;
+            next.graph = std::max(-1, int(a.num("graph", next.graph)));
+            if (a.has("revision")) next.revision = a.str("revision");
+            if (const JsonValue* fv = a.get("files"); fv && fv->type() == JsonValue::Type::Object) {
+                next.files.clear();
+                for (const auto& ch : MaterialSource::channelNames()) {
+                    if (const JsonValue* f = fv->find(ch); f && f->type() == JsonValue::Type::String) {
+                        if (f->asString().rfind("res://", 0) != 0) { err = "files." + ch + " must be a res:// path"; return false; }
+                        next.files[ch] = f->asString();
+                    }
+                }
+            }
+            m->source = std::move(next);
+            bool clear = true;
+            if (const JsonValue* cv = a.get("clearLayers"); cv && cv->type() == JsonValue::Type::Bool) clear = cv->asBool();
+            if (clear) m->clearLayers();
+            w.kv("id", m->id);
+            touchMaterial(*m);
+            log("info", "material", "\"" + m->name + "\" now uses " + kind + " source " + doc);
+            return true;
+        }
+        if (id == "mat.source.clear") {
+            auto* m = findMaterial(a.str("id", activeMaterialId_));
+            if (!m) { err = "material not found"; return false; }
+            if (!m->source.active()) { err = "material has no source"; return false; }
+            m->source = MaterialSource{};
+            if (m->layerCount() == 0) {
+                const std::string keepName = m->name, keepCategory = m->category;
+                m->applyPreset("clean_pbr");
+                m->name = keepName; m->category = keepCategory;
+            }
+            touchMaterial(*m);
+            return true;
+        }
         // WGSL fragment emitted from the C++ layer stack (MaterialNodes.h graph).
         if (id == "mat.wgsl") {
             auto* m = findMaterial(a.str("id", activeMaterialId_));
@@ -3273,7 +3339,12 @@ private:
             std::string path = a.str("path");
             auto it = files_.find(path);
             if (it == files_.end()) { err = "file not found: " + path; return false; }
-            if (it->second.binary) { err = "binary file: " + path; return false; }
+            // {path, base64: true} returns any file as base64 (binary assets: .mcraft, .png, ...).
+            if (a.has("base64")) {
+                w.kv("path", path).kv("binary", it->second.binary).kv("base64", base64Encode(it->second.data));
+                return true;
+            }
+            if (it->second.binary) { err = "binary file: " + path + " (read it with base64: true)"; return false; }
             w.kv("path", path).kv("text", it->second.data);
             return true;
         }

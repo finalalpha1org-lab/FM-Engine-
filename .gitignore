@@ -72,3 +72,9 @@ web-preview/wasm/
 
 # Official TextureCraft / MaterialCraft web builds (tools/fetch-craft-web.sh; 11-30 MB each)
 web-preview/craft/
+
+# ArtCraft bridge builds (tools/build-craft-bridge.sh): app sources + native libraries
+/build/materialcraft-src/
+/build/texturecraft-src/
+/build/materialcraft-bridge/
+/build/texturecraft-bridge/
