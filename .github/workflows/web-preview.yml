@@ -130,6 +130,13 @@ jobs:
           tools/build-craft-bridge.sh ${{ matrix.app }} web 2>&1 | tee /tmp/craft-web.log \
             || { python3 tools/ci/annotate_log.py /tmp/craft-web.log "${{ matrix.app }} wasm"; exit 1; }
 
+      - name: Upload the web bridge
+        uses: actions/upload-artifact@v4
+        with:
+          name: craft-bridge-${{ matrix.app }}
+          path: web-preview/wasm/${{ matrix.app }}/
+          if-no-files-found: error
+
       - name: Native static library + C++ integration test
         if: matrix.app == 'materialcraft'
         run: |
@@ -137,17 +144,11 @@ jobs:
           tools/build-craft-bridge.sh materialcraft native 2>&1 | tee /tmp/craft-native.log \
             || { python3 tools/ci/annotate_log.py /tmp/craft-native.log "materialcraft native"; exit 1; }
           g++ -std=c++17 -O1 $FM_INCS -I tools/materialcraft-bridge/include tests/materialcraft_bridge_test.cpp \
-              build/materialcraft-bridge/libfm_materialcraft_bridge.a $(cat build/materialcraft-bridge/link-flags.txt) \\
-              -o /tmp/materialcraft_bridge_test
+              build/materialcraft-bridge/libfm_materialcraft_bridge.a $(cat build/materialcraft-bridge/link-flags.txt) \
+              -o /tmp/materialcraft_bridge_test 2>&1 | tee /tmp/mcb-build.log \
+            || { python3 tools/ci/annotate_log.py /tmp/mcb-build.log "materialcraft_bridge_test link"; exit 1; }
           /tmp/materialcraft_bridge_test 2>&1 | tee /tmp/mcb-test.log \
             || { python3 tools/ci/annotate_log.py /tmp/mcb-test.log "materialcraft_bridge_test"; exit 1; }
-
-      - name: Upload the web bridge
-        uses: actions/upload-artifact@v4
-        with:
-          name: craft-bridge-${{ matrix.app }}
-          path: web-preview/wasm/${{ matrix.app }}/
-          if-no-files-found: error
 
   # ---------------------------------------------------------------------------
   # 2. Build: C++ editor -> fm_editor.wasm (zig, WASI reactor), test it in

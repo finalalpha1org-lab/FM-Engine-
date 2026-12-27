@@ -17,7 +17,7 @@ blocks = []
 i = 0
 while i < len(lines):
     l = lines[i]
-    if re.match(r"^(error(\[E\d+\])?:|thread '.*' panicked|.*panicked at |error: test failed|---- .* stdout ----|error: could not compile)", l.strip()):
+    if re.match(r"^(error(\[E\d+\])?:|thread '.*' panicked|.*panicked at |error: test failed|---- .* stdout ----|error: could not compile|.*: (fatal )?error: |.*undefined reference to|collect2: error|.*ld: cannot find|FAIL\b)", l.strip()):
         block = [l.strip()]
         j = i + 1
         while j < len(lines) and len(block) < 14 and lines[j].strip() and not re.match(r"^(error|warning)(\[|:)", lines[j].strip()):
