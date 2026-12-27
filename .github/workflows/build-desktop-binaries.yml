@@ -5,6 +5,13 @@ on:
   push:
     branches: [main]
     tags: ['v*']
+  pull_request:
+    paths:
+      - 'CMakeLists.txt'
+      - 'main.cpp'
+      - 'engine/**'
+      - 'shared/**'
+      - '.github/workflows/build-desktop-binaries.yml'
   release:
     types: [published]
 
@@ -21,17 +28,32 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # No pinned "-G Visual Studio 17 2022": windows-latest images move to newer
+      # Visual Studio releases and a pinned generator then fails at configure
+      # time. CMake picks the newest installed Visual Studio by default.
       - name: Configure CMake for Windows
-        run: cmake -B build -G "Visual Studio 17 2022" -A x64 -DCMAKE_BUILD_TYPE=Release
+        run: cmake -B build -A x64 -DCMAKE_BUILD_TYPE=Release
 
       - name: Build Windows Executable
-        run: cmake --build build --config Release --target fm_engine_demo --parallel
+        shell: bash
+        run: |
+          set -o pipefail
+          cmake --build build --config Release --target fm_engine_demo --parallel 2>&1 | tee build.log
+      # Job logs are not always downloadable; annotations are. Surface the first
+      # compiler errors so a failure is diagnosable from the checks page / API.
+      - name: Report build errors
+        if: failure()
+        shell: bash
+        run: |
+          grep -E "error|Error|undefined" build.log | grep -v "^--" | head -n 10 | while IFS= read -r l; do echo "::error::${l:0:900}"; done
+          tail -n 5 build.log | while IFS= read -r l; do echo "::warning::${l:0:900}"; done
 
       - name: Package Windows Binary
         shell: bash
         run: |
           mkdir -p dist/windows-x64
           cp build/Release/fm_engine_demo.exe dist/windows-x64/fm_engine.exe
+          ./dist/windows-x64/fm_engine.exe | tail -n 3
           echo "FM Engine 4.8 Windows Standalone Runner" > dist/windows-x64/README.txt
           cd dist
           7z a ../fm-engine-windows-x64.zip windows-x64/*
@@ -56,13 +78,26 @@ jobs:
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
 
       - name: Build macOS Executable
-        run: cmake --build build --config Release --target fm_engine_demo --parallel
+        shell: bash
+        run: |
+          set -o pipefail
+          cmake --build build --config Release --target fm_engine_demo --parallel 2>&1 | tee build.log
+      # Job logs are not always downloadable; annotations are. Surface the first
+      # compiler errors so a failure is diagnosable from the checks page / API.
+      - name: Report build errors
+        if: failure()
+        shell: bash
+        run: |
+          grep -E "error|Error|undefined" build.log | grep -v "^--" | head -n 10 | while IFS= read -r l; do echo "::error::${l:0:900}"; done
+          tail -n 5 build.log | while IFS= read -r l; do echo "::warning::${l:0:900}"; done
 
       - name: Package macOS Binary
         run: |
           mkdir -p dist/macos
           cp build/fm_engine_demo dist/macos/fm_engine
           chmod +x dist/macos/fm_engine
+          lipo -info dist/macos/fm_engine
+          ./dist/macos/fm_engine | tail -n 3
           echo "FM Engine 4.8 macOS Universal Binary (arm64 + x86_64)" > dist/macos/README.txt
           tar -czvf fm-engine-macos-universal.tar.gz -C dist/macos .
 
@@ -91,13 +126,25 @@ jobs:
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release
 
       - name: Build Linux Executable
-        run: cmake --build build --config Release --target fm_engine_demo --parallel
+        shell: bash
+        run: |
+          set -o pipefail
+          cmake --build build --config Release --target fm_engine_demo --parallel 2>&1 | tee build.log
+      # Job logs are not always downloadable; annotations are. Surface the first
+      # compiler errors so a failure is diagnosable from the checks page / API.
+      - name: Report build errors
+        if: failure()
+        shell: bash
+        run: |
+          grep -E "error|Error|undefined" build.log | grep -v "^--" | head -n 10 | while IFS= read -r l; do echo "::error::${l:0:900}"; done
+          tail -n 5 build.log | while IFS= read -r l; do echo "::warning::${l:0:900}"; done
 
       - name: Package Linux Binary
         run: |
           mkdir -p dist/linux-x64
           cp build/fm_engine_demo dist/linux-x64/fm_engine
           chmod +x dist/linux-x64/fm_engine
+          ./dist/linux-x64/fm_engine | tail -n 3
           echo "FM Engine 4.8 Linux x86_64 Binary" > dist/linux-x64/README.txt
           tar -czvf fm-engine-linux-x64.tar.gz -C dist/linux-x64 .
 

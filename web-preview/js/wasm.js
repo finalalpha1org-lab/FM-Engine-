@@ -137,6 +137,16 @@
       });
     }
     sceneExport() { return this._outBytes(this.x.fm_editor_scene_export()); }
+    // C++ LayeredMaterial::bakeChannels -> {size, albedo, normal, roughness, metallic, ao} (RGBA8 each).
+    materialBake(id, size) {
+      const n = this._withStr(id || '', (p, l) => this.x.fm_editor_material_bake(p, l, size | 0));
+      if (!n) throw new Error('material bake failed: unknown material ' + JSON.stringify(id));
+      const bytes = this._outBytes(n);
+      const s = Math.round(Math.sqrt(n / 20));
+      const plane = s * s * 4;
+      const pick = (i) => bytes.subarray(plane * i, plane * (i + 1));
+      return { size: s, albedo: pick(0), normal: pick(1), roughness: pick(2), metallic: pick(3), ao: pick(4) };
+    }
     sceneImport(bytes, path) {
       return this._withBytes(bytes, (p, n) => this._withStr(path || '', (pp, pn) => {
         const ok = this.x.fm_editor_scene_import(p, n, pp, pn) !== 0;

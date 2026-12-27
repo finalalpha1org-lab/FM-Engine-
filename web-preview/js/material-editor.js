@@ -30,6 +30,16 @@
     return e;
   }
 
+  // Layer field accessors: the C++ LayeredMaterial snapshot uses baseColor / uvScale /
+  // visible / blendMode; the JS fallback host used color / scale / enabled / blend.
+  const layerColor = (l) => (l && (l.baseColor || l.color)) || [0.7, 0.7, 0.7];
+  const layerScale = (l) => Number(l && (l.uvScale ?? l.scale)) || 4;
+  const layerOn = (l) => !!l && (l.visible ?? l.enabled) !== false;
+  const layerBlend = (l) => (l && (l.blendMode || l.blend)) || 'normal';
+  const PRESET_LABELS = {
+    clean_pbr: 'Standard', mossy_brick: 'Mossy Brick', brushed_steel: 'Steel',
+    aged_wood: 'Wood', volcanic_rock: 'Basalt', painted_metal: 'Painted',
+  };
   const toHex = (c) => '#' + (c || [0.8, 0.8, 0.8]).slice(0, 3).map((x) => Math.max(0, Math.min(255, Math.round(x * 255))).toString(16).padStart(2, '0')).join('');
   const fromHex = (s) => [1, 3, 5].map((i) => parseInt(s.slice(i, i + 2), 16) / 255);
 
@@ -335,9 +345,11 @@ void main() {
     function ensureSynthesis(mat) {
       const helpers = global.FMEnvMatHelpers;
       if (!mat || !helpers) return null;
-      const k = mat.id + '@' + (mat.version || 0);
+      const k = mat.id + '@' + (mat.version || 0) + '@' + JSON.stringify(mat.layers).length;
       if (k !== lastSynthKey || !cachedMaps) {
-        cachedMaps = helpers.synthesizeMaterialMaps(mat, 128);
+        // Wasm host: the bake is C++ (LayeredMaterial::bakeChannels). JS synthesis only
+        // runs for the JS host, which has no bake export.
+        cachedMaps = api.bake ? api.bake(mat.id, 128) : helpers.synthesizeMaterialMaps(mat, 128);
         lastSynthKey = k;
         if (previewGL) previewGL.uploadMaps(cachedMaps, k);
         drawMapThumbnails();
@@ -368,7 +380,9 @@ void main() {
         if (mat) {
           ensureSynthesis(mat);
           if (autoSpin) yaw += 0.008;
-          previewGL.draw(shape, yaw, pitch, mat, snap.env || snap.environment);
+          // The C++ bake already contains uvScale / normal / AO strength; don't apply them twice.
+          const shaded = api.bake ? Object.assign({}, mat, { uvScale: 1, normalStrength: 1, aoStrength: 1 }) : mat;
+          previewGL.draw(shape, yaw, pitch, shaded, snap.env || snap.environment);
         }
       }
       rafId = requestAnimationFrame(tickPreview);
@@ -421,11 +435,11 @@ void main() {
           })
         ),
         h('div', { class: 'mc-presets' },
-          Object.entries(helpers.MATERIAL_PRESETS).map(([pid, p]) =>
+          (helpers.MATERIAL_PRESETS || Object.keys(PRESET_LABELS)).map((pid) =>
             h('button', {
               class: mat.preset === pid ? 'on' : '',
-              text: p.name,
-              title: 'Apply ' + p.name + ' stack preset',
+              text: PRESET_LABELS[pid] || pid,
+              title: 'Apply ' + (PRESET_LABELS[pid] || pid) + ' smart-material stack',
               onclick: () => api.cmd('mat.preset', { id: mat.id, preset: pid }),
             })
           )
@@ -478,7 +492,7 @@ void main() {
           h('button', {
             class: 'primary',
             text: selNode ? 'Apply to "' + selNode.name + '"' : 'Apply to Selected Node',
-            onclick: () => api.cmd('mat.apply', { materialId: mat.id, nodeId: snap.selection || 0 }),
+            onclick: () => api.cmd('mat.apply', { id: mat.id, materialId: mat.id, nodeId: snap.selection || 0 }),
           }),
           h('button', {
             text: 'Export PBR (.zip)',
@@ -551,56 +565,56 @@ void main() {
       // 3. Right Column — TextureCraft Layer Stack + MaterialCraft Node Graph + WGSL
       const layerCards = mat.layers.map((layer, idx) =>
         h('div', {
-          class: 'mc-layer' + (idx === selectedLayerIdx ? ' sel' : '') + (layer.enabled === false ? ' off' : ''),
+          class: 'mc-layer' + (idx === selectedLayerIdx ? ' sel' : '') + (layerOn(layer) ? '' : ' off'),
           onclick: () => { selectedLayerIdx = idx; render(true); },
         },
         h('input', {
           type: 'checkbox',
-          checked: layer.enabled !== false,
+          checked: layerOn(layer),
           title: 'Toggle layer',
           onclick: (e) => {
             e.stopPropagation();
-            api.cmd('mat.layer.update', { id: mat.id, index: idx, patch: { enabled: layer.enabled === false } });
+            api.cmd('mat.layer.update', { id: mat.id, layerId: layer.id, index: idx, patch: { enabled: !layerOn(layer) } });
           },
         }),
-        h('span', { class: 'mc-swatch', style: 'background:' + toHex(layer.color) }),
+        h('span', { class: 'mc-swatch', style: 'background:' + toHex(layerColor(layer)) }),
         h('span', { class: 'grow', text: layer.name + ' (' + layer.pattern + ')' }),
-        h('button', { class: 'icon', title: 'Move Up', disabled: idx === 0, onclick: (e) => { e.stopPropagation(); selectedLayerIdx = Math.max(0, idx - 1); api.cmd('mat.layer.move', { id: mat.id, from: idx, to: idx - 1 }); } }, '↑'),
-        h('button', { class: 'icon', title: 'Move Down', disabled: idx === mat.layers.length - 1, onclick: (e) => { e.stopPropagation(); selectedLayerIdx = Math.min(mat.layers.length - 1, idx + 1); api.cmd('mat.layer.move', { id: mat.id, from: idx, to: idx + 1 }); } }, '↓'),
-        h('button', { class: 'delbtn', title: 'Delete Layer', disabled: mat.layers.length <= 1, onclick: (e) => { e.stopPropagation(); selectedLayerIdx = Math.max(0, selectedLayerIdx - 1); api.cmd('mat.layer.remove', { id: mat.id, index: idx }); } }, '✕')
+        h('button', { class: 'icon', title: 'Move Up', disabled: idx === 0, onclick: (e) => { e.stopPropagation(); selectedLayerIdx = Math.max(0, idx - 1); api.cmd('mat.layer.move', { id: mat.id, layerId: layer.id, dir: -1, delta: -1 }); } }, '↑'),
+        h('button', { class: 'icon', title: 'Move Down', disabled: idx === mat.layers.length - 1, onclick: (e) => { e.stopPropagation(); selectedLayerIdx = Math.min(mat.layers.length - 1, idx + 1); api.cmd('mat.layer.move', { id: mat.id, layerId: layer.id, dir: 1, delta: 1 }); } }, '↓'),
+        h('button', { class: 'delbtn', title: 'Delete Layer', disabled: mat.layers.length <= 1, onclick: (e) => { e.stopPropagation(); selectedLayerIdx = Math.max(0, selectedLayerIdx - 1); api.cmd('mat.layer.remove', { id: mat.id, layerId: layer.id, index: idx }); } }, '✕')
         )
       );
 
       const layerEditor = selLayer ? h('div', { class: 'mc-props' },
         h('label', { text: 'Layer Name' }),
-        h('input', { type: 'text', value: selLayer.name, onchange: (e) => api.cmd('mat.layer.update', { id: mat.id, index: selectedLayerIdx, patch: { name: e.target.value } }) }),
+        h('input', { type: 'text', value: selLayer.name, onchange: (e) => api.cmd('mat.layer.update', { id: mat.id, layerId: selLayer.id, index: selectedLayerIdx, patch: { name: e.target.value } }) }),
         h('label', { text: 'Pattern' }),
         h('select', {
           value: selLayer.pattern,
-          onchange: (e) => api.cmd('mat.layer.update', { id: mat.id, index: selectedLayerIdx, patch: { pattern: e.target.value } }),
-        }, helpers.LAYER_PATTERNS.map((pt) => h('option', { value: pt, text: pt, selected: pt === selLayer.pattern }))),
+          onchange: (e) => api.cmd('mat.layer.update', { id: mat.id, layerId: selLayer.id, index: selectedLayerIdx, patch: { pattern: e.target.value } }),
+        }, (snap.materialPatterns || helpers.LAYER_PATTERNS).map((pt) => h('option', { value: pt, text: pt, selected: pt === selLayer.pattern }))),
         h('label', { text: 'Blend Mode' }),
         h('select', {
-          value: selLayer.blend,
-          onchange: (e) => api.cmd('mat.layer.update', { id: mat.id, index: selectedLayerIdx, patch: { blend: e.target.value } }),
-        }, helpers.BLEND_MODES.map((bm) => h('option', { value: bm, text: bm, selected: bm === selLayer.blend }))),
+          value: layerBlend(selLayer),
+          onchange: (e) => api.cmd('mat.layer.update', { id: mat.id, layerId: selLayer.id, index: selectedLayerIdx, patch: { blendMode: e.target.value } }),
+        }, helpers.BLEND_MODES.map((bm) => h('option', { value: bm, text: bm, selected: bm === layerBlend(selLayer) }))),
         h('label', { text: 'Smart Mask' }),
         h('select', {
           value: selLayer.maskType || 'none',
-          onchange: (e) => api.cmd('mat.layer.update', { id: mat.id, index: selectedLayerIdx, patch: { maskType: e.target.value } }),
+          onchange: (e) => api.cmd('mat.layer.update', { id: mat.id, layerId: selLayer.id, index: selectedLayerIdx, patch: { maskType: e.target.value } }),
         }, helpers.MASK_TYPES.map((mk) => h('option', { value: mk, text: mk, selected: mk === (selLayer.maskType || 'none') }))),
         h('label', { text: 'Base Color' }),
-        h('input', { type: 'color', value: toHex(selLayer.color), onchange: (e) => api.cmd('mat.layer.update', { id: mat.id, index: selectedLayerIdx, patch: { color: fromHex(e.target.value) } }) }),
+        h('input', { type: 'color', value: toHex(layerColor(selLayer)), onchange: (e) => api.cmd('mat.layer.update', { id: mat.id, layerId: selLayer.id, index: selectedLayerIdx, patch: { color: fromHex(e.target.value) } }) }),
         h('label', { text: 'Opacity (' + Number(selLayer.opacity ?? 1).toFixed(2) + ')' }),
-        h('input', { type: 'range', min: '0', max: '1', step: '0.02', value: String(selLayer.opacity ?? 1), oninput: (e) => api.cmd('mat.layer.update', { id: mat.id, index: selectedLayerIdx, patch: { opacity: Number(e.target.value) } }) }),
-        h('label', { text: 'Scale (' + Number(selLayer.scale ?? 4).toFixed(1) + ')' }),
-        h('input', { type: 'range', min: '1', max: '20', step: '0.5', value: String(selLayer.scale ?? 4), oninput: (e) => api.cmd('mat.layer.update', { id: mat.id, index: selectedLayerIdx, patch: { scale: Number(e.target.value) } }) }),
+        h('input', { type: 'range', min: '0', max: '1', step: '0.02', value: String(selLayer.opacity ?? 1), oninput: (e) => api.cmd('mat.layer.update', { id: mat.id, layerId: selLayer.id, index: selectedLayerIdx, patch: { opacity: Number(e.target.value) } }) }),
+        h('label', { text: 'Scale (' + layerScale(selLayer).toFixed(1) + ')' }),
+        h('input', { type: 'range', min: '1', max: '20', step: '0.5', value: String(layerScale(selLayer)), oninput: (e) => api.cmd('mat.layer.update', { id: mat.id, layerId: selLayer.id, index: selectedLayerIdx, patch: { scale: Number(e.target.value) } }) }),
         h('label', { text: 'Roughness (' + Number(selLayer.roughness ?? 0.5).toFixed(2) + ')' }),
-        h('input', { type: 'range', min: '0.05', max: '1', step: '0.02', value: String(selLayer.roughness ?? 0.5), oninput: (e) => api.cmd('mat.layer.update', { id: mat.id, index: selectedLayerIdx, patch: { roughness: Number(e.target.value) } }) }),
+        h('input', { type: 'range', min: '0.05', max: '1', step: '0.02', value: String(selLayer.roughness ?? 0.5), oninput: (e) => api.cmd('mat.layer.update', { id: mat.id, layerId: selLayer.id, index: selectedLayerIdx, patch: { roughness: Number(e.target.value) } }) }),
         h('label', { text: 'Metallic (' + Number(selLayer.metallic ?? 0).toFixed(2) + ')' }),
-        h('input', { type: 'range', min: '0', max: '1', step: '0.02', value: String(selLayer.metallic ?? 0), oninput: (e) => api.cmd('mat.layer.update', { id: mat.id, index: selectedLayerIdx, patch: { metallic: Number(e.target.value) } }) }),
+        h('input', { type: 'range', min: '0', max: '1', step: '0.02', value: String(selLayer.metallic ?? 0), oninput: (e) => api.cmd('mat.layer.update', { id: mat.id, layerId: selLayer.id, index: selectedLayerIdx, patch: { metallic: Number(e.target.value) } }) }),
         h('label', { text: 'Height (' + Number(selLayer.height ?? 0.2).toFixed(2) + ')' }),
-        h('input', { type: 'range', min: '-1', max: '1', step: '0.05', value: String(selLayer.height ?? 0.2), oninput: (e) => api.cmd('mat.layer.update', { id: mat.id, index: selectedLayerIdx, patch: { height: Number(e.target.value) } }) })
+        h('input', { type: 'range', min: '0', max: '1', step: '0.02', value: String(selLayer.height ?? 0.5), oninput: (e) => api.cmd('mat.layer.update', { id: mat.id, layerId: selLayer.id, index: selectedLayerIdx, patch: { height: Number(e.target.value) } }) })
       ) : null;
 
       // Procedural SVG MaterialCraft Node Graph representation
@@ -648,7 +662,7 @@ void main() {
             text: '+ Add Layer',
             onclick: () => {
               selectedLayerIdx = mat.layers.length;
-              api.cmd('mat.layer.add', { id: mat.id, layer: { name: 'Wear ' + (mat.layers.length + 1), pattern: 'noise', maskType: 'edge_wear', opacity: 0.45 } });
+              api.cmd('mat.layer.add', { id: mat.id, name: 'Wear ' + (mat.layers.length + 1), pattern: 'fbm', maskType: 'edge_wear', opacity: 0.45 });
             },
           })
         ),
@@ -662,7 +676,7 @@ void main() {
             h('button', { class: showWgsl ? 'on' : '', text: 'WGSL', onclick: () => { showGraph = false; showWgsl = true; render(true); } })
           )
         ),
-        showGraph ? svg : h('pre', { class: 'mc-wgsl mono', text: helpers.emitMaterialWgsl(mat) })
+        showGraph ? svg : h('pre', { class: 'mc-wgsl mono', text: api.wgsl ? api.wgsl(mat.id) : helpers.emitMaterialWgsl(mat) })
       );
 
       hostEl.append(lib, center, right);

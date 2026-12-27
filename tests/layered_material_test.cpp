@@ -88,6 +88,49 @@ int main() {
     check(mat.removeLayer("layer_2"), "remove layer succeeds when > 1 layer");
     check(!mat.removeLayer("layer_1"), "cannot remove final remaining layer");
 
+    // ---- surface params, patterns, ids (material maker step) ----
+    {
+        LayeredMaterial m;
+        m.applyPreset("mossy_brick");
+        check(m.preset == "mossy_brick", "preset recorded");
+        LayeredMaterial unk; unk.applyPreset("nope");
+        check(unk.preset == "clean_pbr", "unknown preset falls back to clean_pbr");
+        auto sumAO = [](const BakedMaterialMaps& b) {
+            long s = 0; for (int i = 0; i < b.width * b.height; ++i) s += b.ao.data()[i]; return s;
+        };
+        m.aoStrength = 0.0f;
+        const BakedMaterialMaps noAO = m.bakeChannels(16, 16);
+        check(sumAO(noAO) == long(255) * 16 * 16, "aoStrength 0 -> no occlusion");
+        m.aoStrength = 1.0f;
+        const BakedMaterialMaps a1 = m.bakeChannels(16, 16);
+        m.uvScale = 2.0f;
+        const BakedMaterialMaps a2 = m.bakeChannels(16, 16);
+        bool differs = false;
+        for (int i = 0; i < 16 * 16 * 4 && !differs; ++i) differs = a1.albedo.data()[i] != a2.albedo.data()[i];
+        check(differs, "global uvScale changes the bake");
+        check(LayeredMaterial::canonicalPattern("worley") == "voronoi" && LayeredMaterial::canonicalPattern("noise") == "fbm" &&
+              LayeredMaterial::canonicalPattern("bogus") == "fbm" && LayeredMaterial::canonicalPattern("ripples") == "ripples",
+              "pattern aliases");
+        for (const char* pn : {"checker", "stripes", "ripples", "grunge"}) {
+            MaterialLayer L; L.pattern = pn; L.uvScale = 4.0f;
+            float lo = 1.0f, hi = 0.0f;
+            for (int y = 0; y < 16; ++y) for (int x = 0; x < 16; ++x) {
+                float v = LayeredMaterial::samplePatternForTest(L, (x + 0.5f) / 16.0f, (y + 0.5f) / 16.0f);
+                lo = std::min(lo, v); hi = std::max(hi, v);
+            }
+            check(lo >= 0.0f && hi <= 1.0f && hi - lo > 0.2f, (std::string("pattern varies in [0,1]: ") + pn).c_str());
+        }
+        m.emissive = Vec4(1.0f, 0.5f, 0.0f, 1.0f); m.emissiveEnergy = 2.0f; m.normalStrength = 1.5f; m.version = 7;
+        LayeredMaterial r;
+        check(LayeredMaterial::fromValue(m.toJsonValue(), r), "surface params round-trip parse");
+        check(r.uvScale == 2.0f && r.normalStrength == 1.5f && r.emissiveEnergy == 2.0f && r.emissive.y == 0.5f &&
+              r.version == 7 && r.preset == "mossy_brick", "surface params restored");
+        MaterialLayer extra; extra.id.clear();
+        const std::string newId = r.addLayer(extra).id;
+        int same = 0; for (const auto& l : r.layers()) same += l.id == newId ? 1 : 0;
+        check(same == 1, "new layer id does not collide after load");
+    }
+
     std::cout << "layered_material_test: " << g_pass << " passed, " << g_fail << " failed\n";
     return g_fail ? 1 : 0;
 }

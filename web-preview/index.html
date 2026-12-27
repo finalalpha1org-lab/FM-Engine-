@@ -132,7 +132,7 @@
   .tabs .tab.on { background: var(--bg2); color: var(--text); box-shadow: inset 0 2px 0 var(--accent); }
   .toolrow { display: flex; gap: 4px; padding: 4px; align-items: center; border-bottom: 1px solid var(--line); flex-shrink: 0; }
   .scroll { overflow: auto; flex: 1; min-height: 0; }
-  #center { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  #center { flex: 1; display: flex; flex-direction: column; min-width: 0; container-type: inline-size; container-name: center; }
   #scenetabs { display: flex; align-items: stretch; min-height: 30px; background: var(--bg); border-bottom: 1px solid var(--line); flex-shrink: 0; overflow-x: auto; }
   #scenetabs .stab { display: flex; align-items: center; gap: 6px; padding: 0 10px; background: var(--bg2); box-shadow: inset 0 2px 0 var(--accent); flex-shrink: 0; }
   #scenetabs .qbar { display: flex; align-items: center; gap: 3px; padding: 2px 6px; margin-left: auto; flex-shrink: 0; }
@@ -164,7 +164,10 @@
   .vp2d-empty { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); background: #232933e0; border: 1px solid #3b4352; border-radius: 4px; padding: 5px 12px; font-size: 12px; color: var(--dim); pointer-events: none; white-space: nowrap; }
   #scriptws { flex: 1; display: flex; min-height: 0; }
   #flowws { flex: 1; display: flex; min-height: 0; }
-  #materialws { flex: 1; display: grid; grid-template-columns: 240px 1fr 290px; min-height: 0; background: var(--bg); overflow: hidden; }
+  #materialws { flex: 1; display: grid; grid-template-columns: minmax(200px, 240px) minmax(300px, 1fr) minmax(250px, 300px); grid-template-areas: 'lib center right'; min-height: 0; background: var(--bg); overflow: hidden; }
+  #materialws > .mc-left { grid-area: lib; } #materialws > .mc-center { grid-area: center; } #materialws > .mc-right { grid-area: right; }
+  /* Column children keep their natural height: never squash a section so the next one draws over it. */
+  .mc-col > * { flex-shrink: 0; }
   .mc-col { display: flex; flex-direction: column; min-height: 0; overflow: auto; padding: 8px; gap: 8px; background: var(--bg2); border-right: 1px solid var(--line); }
   .mc-col.mc-right { border-right: 0; border-left: 1px solid var(--line); }
   .mc-col.mc-center { background: #14181f; padding: 8px 10px; }
@@ -181,10 +184,46 @@
   .mc-props label { color: var(--dim); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .mc-props input[type=range] { width: 100%; accent-color: var(--accent); }
   .mc-actions { display: flex; flex-direction: column; gap: 6px; margin-top: auto; padding-top: 6px; }
-  .mc-stage { flex: 0 0 140px; height: 140px; min-height: 120px; max-height: 180px; display: flex; align-items: center; justify-content: center; background: #10141a; border: 1px solid #2b3240; border-radius: 6px; overflow: hidden; position: relative; transition: height .15s ease; }
-  .mc-stage.expanded { flex: 0 0 300px; height: 300px; max-height: 340px; }
+  /* Preview stage: compact by default (user toggle "Expand" grows it). Heights are fluid so the
+     stage never pushes the channel strip / layer stack underneath another panel. */
+  .mc-stage { flex: 0 0 auto; height: clamp(140px, 24vh, 200px); display: flex; align-items: center; justify-content: center; background: #10141a; border: 1px solid #2b3240; border-radius: 6px; overflow: hidden; position: relative; transition: height .15s ease; }
+  .mc-stage.expanded { height: clamp(220px, 46vh, 420px); }
   .mc-glcanvas { width: 100%; height: 100%; object-fit: contain; touch-action: none; cursor: grab; display: block; }
-  .mc-channels { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; flex-shrink: 0; }
+  .mc-channels { display: grid; grid-template-columns: repeat(auto-fill, minmax(62px, 1fr)); gap: 6px; flex-shrink: 0; }
+  /* The material workspace follows the width of the centre area (docks included), not the window:
+     medium = preview on top, library + layer stack below; narrow = one scrolling column. */
+  @container center (max-width: 980px) {
+    #materialws { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-areas: 'center center' 'lib right'; grid-auto-rows: max-content; align-content: start; overflow: auto; }
+    .mc-col { min-height: auto; overflow: visible; }
+    .mc-col.mc-center { border-bottom: 1px solid var(--line); }
+    .mc-stage { height: clamp(150px, 34cqw, 240px); }
+    .mc-stage.expanded { height: clamp(220px, 60cqw, 420px); }
+  }
+  @container center (max-width: 620px) {
+    #materialws { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'center' 'right' 'lib'; }
+    .mc-col { border-right: 0; border-left: 0; border-bottom: 1px solid var(--line); }
+    .mc-stage { height: clamp(150px, 52cqw, 260px); }
+    .mc-stage.expanded { height: clamp(220px, 86cqw, 420px); }
+  }
+  /* Materials sub-tabs + embedded TextureCraft / MaterialCraft */
+  .matbar { display: flex; gap: 2px; padding: 3px 6px 0; background: var(--bg2, #1d2129); border-bottom: 1px solid var(--line); flex: 0 0 auto; overflow-x: auto; }
+  .matbar button { border-radius: 4px 4px 0 0; border-bottom: 0; white-space: nowrap; }
+  .matbar button.on { background: var(--bg); color: var(--accent2); }
+  #craftws { flex: 1; display: flex; flex-direction: column; min-height: 0; background: var(--bg); }
+  #craftws[hidden] { display: none; }
+  .craft-bar { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-bottom: 1px solid var(--line); font-size: 12px; flex-wrap: wrap; }
+  .craft-title { font-weight: 600; color: var(--accent2); }
+  .craft-bar .grow { flex: 1; min-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .craft-toggle { display: flex; align-items: center; gap: 4px; color: var(--dim); }
+  .craft-stage { flex: 1; min-height: 0; position: relative; display: flex; }
+  .craft-frame { flex: 1; width: 100%; height: 100%; border: 0; background: #111; display: block; }
+  .craft-frame[hidden], .craft-msgslot[hidden] { display: none; }
+  .craft-msgslot { flex: 1; overflow: auto; }
+  .craft-missing { padding: 16px; max-width: 720px; font-size: 13px; line-height: 1.5; }
+  .craft-missing h3 { margin: 0 0 8px; font-size: 14px; color: var(--warn, #e0b25e); }
+  .craft-missing a { color: var(--accent2); }
+  .craft-missing pre { background: #10141a; border: 1px solid var(--line); padding: 6px 8px; border-radius: 4px; }
+  .craft-status { display: flex; gap: 12px; padding: 3px 8px; border-top: 1px solid var(--line); font-size: 11px; color: var(--ok, #7fd18b); overflow-x: auto; white-space: nowrap; }
   .mc-ch { display: flex; flex-direction: column; align-items: center; gap: 3px; background: #1a1f28; border: 1px solid #2d3545; border-radius: 4px; padding: 4px; font-size: 10px; color: var(--dim); }
   .mc-ch canvas { width: 100%; aspect-ratio: 1; border-radius: 3px; display: block; }
   .mc-layers { display: flex; flex-direction: column; gap: 4px; max-height: 150px; overflow: auto; }
@@ -291,9 +330,6 @@
     #vptools { overflow-x: auto; flex-wrap: nowrap; justify-content: flex-start; -webkit-overflow-scrolling: touch; gap: 3px; padding: 3px 6px; }
     #vptools > * { flex-shrink: 0; }
     #vptools .grow { display: none; }
-    #materialws { grid-template-columns: 1fr; overflow: auto; }
-    .mc-col { border-right: 0; border-bottom: 1px solid var(--line); overflow: visible; }
-    .mc-channels { grid-template-columns: repeat(3, 1fr); }
     #vp-hint, .vp2d-hint { display: none; }
     .vp2d-empty { font-size: 11px; max-width: 92%; white-space: normal; text-align: center; }
     #workspace { flex-direction: column; overflow: hidden; }
@@ -486,7 +522,13 @@
         </div>
       </div>
       <div id="flowws" hidden></div>
+      <div id="matbar" class="matbar" hidden role="tablist" aria-label="Material tools">
+        <button data-mattab="layered" class="on" role="tab">FM Layered (C++)</button>
+        <button data-mattab="texturecraft" role="tab">TextureCraft</button>
+        <button data-mattab="materialcraft" role="tab">MaterialCraft</button>
+      </div>
       <div id="materialws" hidden></div>
+      <div id="craftws" hidden></div>
       <div class="splitter h" data-zone="bottom" title="Drag to resize · double-click to collapse"></div>
       <div class="zone bottom" data-zone="bottom"><div class="ztabs"></div><div class="zbody"></div></div>
     </div>
@@ -653,6 +695,7 @@
 <script src="js/editor-2d.js?v=4.9"></script>
 <script src="js/flow-editor.js?v=4.9"></script>
 <script src="js/material-editor.js?v=4.9"></script>
+<script src="js/craft-host.js?v=1"></script>
 <script src="js/renderer.js?v=4.9"></script>
 <script type="module" src="vendor/vendor-entry.js?v=4.9"></script>
 <script src="js/main.js?v=4.9"></script>

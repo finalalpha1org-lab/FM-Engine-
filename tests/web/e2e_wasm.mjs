@@ -261,6 +261,41 @@ ok(/built for ABI 1/.test(await loadErr('wasm/fm_engine.js')), 'ABI mismatch rep
 serve({ 'wasm/fm_engine.js': 'console.log(1)' });
 ok(/payload not found/.test(await loadErr('wasm/fm_engine.js')), 'not a single file');
 globalThis.fetch = realFetch;
+// material maker (ABI v3): C++ LayeredMaterial commands + bake
+{
+  const sm = ed.snapshot();
+  ok(Array.isArray(sm.materials) && sm.materials.length >= 1, 'materials in snapshot');
+  ok(Array.isArray(sm.materialPatterns) && sm.materialPatterns.includes('brick') && sm.materialPatterns.includes('checker'), 'pattern list from C++');
+  const m0 = sm.materials.find((m) => m.id === sm.activeMaterialId);
+  ok(m0 && typeof m0.version === 'number' && typeof m0.preset === 'string' && m0.uvScale > 0, 'material carries version/preset/uvScale');
+  const v0 = m0.version;
+  ok(ed.command('mat.update', { id: m0.id, uvScale: 2, aoStrength: 0.5, emissive: [1, 0, 0], emissiveEnergy: 1.5 }).ok, 'mat.update');
+  let m1 = ed.snapshot().materials.find((m) => m.id === m0.id);
+  ok(m1.uvScale === 2 && m1.aoStrength === 0.5 && m1.emissive[0] === 1 && m1.version > v0, 'mat.update applied + version bumped');
+  const add = ed.command('mat.layer.add', { id: m0.id, name: 'Rust', pattern: 'worley', color: [0.6, 0.3, 0.1], scale: 6, maskType: 'edge_wear' });
+  ok(add.ok && typeof add.layerId === 'string', 'mat.layer.add returns layerId');
+  m1 = ed.snapshot().materials.find((m) => m.id === m0.id);
+  const L = m1.layers.find((l) => l.id === add.layerId);
+  ok(L && L.pattern === 'voronoi' && L.uvScale === 6 && Math.abs(L.baseColor[0] - 0.6) < 1e-6 && L.maskType === 'edge_wear', 'aliases (worley/scale/color) mapped to C++ fields');
+  ok(ed.command('mat.layer.update', { id: m0.id, layerId: add.layerId, patch: { enabled: false, blend: 'multiply', opacity: 2 } }).ok, 'mat.layer.update by layerId');
+  const L2 = ed.snapshot().materials.find((m) => m.id === m0.id).layers.find((l) => l.id === add.layerId);
+  ok(L2.visible === false && L2.blendMode === 'multiply' && L2.opacity === 1, 'patch aliases + clamping');
+  ok(ed.command('mat.layer.update', { id: m0.id, index: 0, patch: { roughness: 0.25 } }).ok, 'mat.layer.update by index');
+  ok(!ed.command('mat.layer.update', { id: m0.id, index: 99, patch: {} }).ok, 'bad layer index rejected');
+  ok(ed.command('mat.layer.move', { id: m0.id, layerId: add.layerId, dir: -1 }).ok, 'mat.layer.move dir');
+  const bake = ed.materialBake(m0.id, 32);
+  ok(bake.size === 32 && bake.albedo.length === 32 * 32 * 4 && bake.ao.length === 32 * 32 * 4, 'C++ bake 5 RGBA planes');
+  let lum = 0; for (let i = 0; i < bake.albedo.length; i += 4) lum += bake.albedo[i] + bake.albedo[i + 1] + bake.albedo[i + 2];
+  ok(lum > 0 && bake.normal[2] > 127, 'bake has albedo + upward normals');
+  let threw = false; try { ed.materialBake('nope', 32); } catch (e) { threw = /unknown material/.test(e.message); }
+  ok(threw, 'bake of unknown material throws exact error');
+  const wg = ed.command('mat.wgsl', { id: m0.id });
+  ok(wg.ok && /fn /.test(wg.wgsl), 'mat.wgsl from C++ MaterialNodes');
+  ok(ed.command('mat.layer.remove', { id: m0.id, layerId: add.layerId }).ok, 'mat.layer.remove');
+  const nm = ed.command('mat.new', { name: 'Tmp', preset: 'brushed_steel' });
+  ok(nm.ok && nm.id && ed.snapshot().materials.find((m) => m.id === nm.id).preset === 'brushed_steel', 'mat.new returns id + preset');
+  ok(ed.command('mat.delete', { id: nm.id }).ok && !ed.snapshot().materials.some((m) => m.id === nm.id), 'mat.delete');
+}
 // strict errors
 ok(!ed.command('node.create', { type: 'Nope' }).ok, 'strict type');
 ok(!ed.command('bogus.cmd').ok, 'strict cmd');
