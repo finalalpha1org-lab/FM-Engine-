@@ -17,7 +17,8 @@ const path = require('path');
 const { spawn } = require('child_process');
 const { JSDOM } = require('jsdom');
 
-const WEB = path.resolve(__dirname, '../../web-preview');
+// FM_WEB: the directory fm_editor serves (CI: the packaged suite's editor/, which has the wasm).
+const WEB = path.resolve(process.env.FM_WEB || path.join(__dirname, '../../web-preview'));
 const editorBin = process.env.FM_EDITOR, fakeBin = process.env.FAKE_CRAFT;
 if (!editorBin || !fakeBin) { console.error('set FM_EDITOR and FAKE_CRAFT'); process.exit(2); }
 

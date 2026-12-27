@@ -132,6 +132,11 @@ jobs:
         with:
           submodules: true   # third_party/{materialcraft,texturecraft,craft-fonts,webview} at their pins
 
+      # A real `python` on every runner (Windows' python3 can be the Store alias stub).
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
       - name: Linux build dependencies
         if: runner.os == 'Linux'
         run: |
@@ -148,8 +153,9 @@ jobs:
           rustup default stable
           rustc --version && cargo --version
 
-      - name: Cache cargo + craft app builds
-        uses: actions/cache@v4
+      - name: Restore cargo + craft app builds
+        id: craft-cache
+        uses: actions/cache/restore@v4
         with:
           path: |
             ~/.cargo/registry
@@ -163,7 +169,19 @@ jobs:
         run: |
           set -o pipefail
           tools/build-craft-apps.sh "$SUITE" all 2>&1 | tee craft.log \
-            || { $(command -v python3 || command -v python) tools/ci/annotate_log.py craft.log "craft apps ${{ matrix.name }}"; exit 1; }
+            || { python tools/ci/annotate_log.py craft.log "craft apps ${{ matrix.name }}"; exit 1; }
+
+      # Saved right after a successful Rust build, so a failure in a later step does not lose the ~1 h compile.
+      - name: Save cargo + craft app builds
+        if: steps.craft-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            build/materialcraft-target
+            build/texturecraft-target
+          key: ${{ steps.craft-cache.outputs.cache-primary-key }}
 
       - name: Configure + build fm_editor and fm_engine (C++20)
         run: |
@@ -171,7 +189,7 @@ jobs:
           cmake -B build/cmake -DCMAKE_BUILD_TYPE=Release -DFM_TEST_SANITIZERS=OFF 2>&1 | tee cmake.log
           cmake --build build/cmake --config Release --parallel \
             --target fm_editor fm_engine_demo desktop_editor_test fake_craft_app 2>&1 | tee -a cmake.log \
-            || { $(command -v python3 || command -v python) tools/ci/annotate_log.py cmake.log "fm_editor ${{ matrix.name }}"; exit 1; }
+            || { python tools/ci/annotate_log.py cmake.log "fm_editor ${{ matrix.name }}"; exit 1; }
           grep -E "fm_editor: " cmake.log || true
 
       - name: Desktop host tests
@@ -202,22 +220,40 @@ jobs:
 
       - name: Self-test (packaged layout)
         run: |
-          set -euo pipefail
-          "$SUITE/fm_editor${{ matrix.exe }}" --self-test | tee selftest.json
-          $(command -v python3 || command -v python) - <<'EOF'
-          import json
-          info = json.load(open("selftest.json"))
-          missing = [a["id"] for a in info["apps"] if not a["found"]]
+          set -uo pipefail
+          ls -la "$SUITE" "$SUITE/MaterialCraft" "$SUITE/TextureCraft" 2>&1 | tee selftest.log
+          "$SUITE/fm_editor${{ matrix.exe }}" --self-test > selftest.json 2>> selftest.log
+          rc=$?
+          cat selftest.json | tee -a selftest.log
+          python - "$rc" <<'EOF' 2>&1 | tee -a selftest.log
+          import json, sys
+          rc = int(sys.argv[1])
+          raw = open("selftest.json", encoding="utf-8", errors="replace").read()
+          assert rc == 0, f"fm_editor --self-test exited {rc}: {raw[:800]!r}"
+          info = json.loads(raw)
           for a in info["apps"]:
-              print(a["id"], "->", a["path"])
+              print(a["id"], "found" if a["found"] else "MISSING", "->", a["path"], a.get("candidates"))
+          missing = [a["id"] for a in info["apps"] if not a["found"]]
           assert not missing, f"craft apps not found by fm_editor: {missing}"
           EOF
+          ok=$?
+          if [ "$ok" != 0 ]; then
+            python - <<'EOF'
+          lines = [l.rstrip() for l in open("selftest.log", encoding="utf-8", errors="replace") if l.strip()]
+          print("::error title=self-test ${{ matrix.name }}::" + " | ".join(lines[-40:])[:3800])
+          EOF
+            exit 1
+          fi
 
       - name: Desktop UI end-to-end (real fm_editor server + craft-apps.js, jsdom)
         if: runner.os == 'Linux'
         run: |
           npm install --no-save --no-package-lock jsdom@24 >/dev/null
-          FM_EDITOR="$SUITE/fm_editor" FAKE_CRAFT=build/cmake/fake_craft_app node tests/web/desktop_e2e.cjs
+          set -o pipefail
+          # The packaged editor/ (with the C++ engine wasm from the editor-web job) is what fm_editor serves.
+          FM_WEB="$SUITE/editor" FM_EDITOR="$SUITE/fm_editor" FAKE_CRAFT=build/cmake/fake_craft_app \
+            node tests/web/desktop_e2e.cjs 2>&1 | tee e2e.log \
+            || { python tools/ci/annotate_log.py e2e.log "desktop e2e"; exit 1; }
 
       # The real apps need a display + a wgpu adapter: Xvfb + Mesa lavapipe on Linux. Reported, not
       # blocking (software rendering on shared runners can be refused by wgpu).
