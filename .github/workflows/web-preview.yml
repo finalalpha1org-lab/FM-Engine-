@@ -108,7 +108,12 @@ jobs:
           restore-keys: craft-bridge-${{ matrix.app }}-
 
       - name: cargo test (bridge against the real ${{ matrix.app }} engine)
-        run: tools/build-craft-bridge.sh ${{ matrix.app }} test
+        env:
+          CARGO_TERM_COLOR: never
+        run: |
+          set -o pipefail
+          tools/build-craft-bridge.sh ${{ matrix.app }} test 2>&1 | tee /tmp/craft-test.log \
+            || { python3 tools/ci/annotate_log.py /tmp/craft-test.log "${{ matrix.app }} cargo test"; exit 1; }
 
       - name: wasm-bindgen-cli (version from the app's Cargo.lock)
         run: |
@@ -118,16 +123,24 @@ jobs:
           wasm-bindgen --version
 
       - name: Build the web bridge (wasm)
-        run: tools/build-craft-bridge.sh ${{ matrix.app }} web
+        env:
+          CARGO_TERM_COLOR: never
+        run: |
+          set -o pipefail
+          tools/build-craft-bridge.sh ${{ matrix.app }} web 2>&1 | tee /tmp/craft-web.log \
+            || { python3 tools/ci/annotate_log.py /tmp/craft-web.log "${{ matrix.app }} wasm"; exit 1; }
 
       - name: Native static library + C++ integration test
         if: matrix.app == 'materialcraft'
         run: |
-          tools/build-craft-bridge.sh materialcraft native
+          set -o pipefail
+          tools/build-craft-bridge.sh materialcraft native 2>&1 | tee /tmp/craft-native.log \
+            || { python3 tools/ci/annotate_log.py /tmp/craft-native.log "materialcraft native"; exit 1; }
           g++ -std=c++17 -O1 $FM_INCS -I tools/materialcraft-bridge/include tests/materialcraft_bridge_test.cpp \
               build/materialcraft-bridge/libfm_materialcraft_bridge.a $(cat build/materialcraft-bridge/link-flags.txt) \\
               -o /tmp/materialcraft_bridge_test
-          /tmp/materialcraft_bridge_test
+          /tmp/materialcraft_bridge_test 2>&1 | tee /tmp/mcb-test.log \
+            || { python3 tools/ci/annotate_log.py /tmp/mcb-test.log "materialcraft_bridge_test"; exit 1; }
 
       - name: Upload the web bridge
         uses: actions/upload-artifact@v4
