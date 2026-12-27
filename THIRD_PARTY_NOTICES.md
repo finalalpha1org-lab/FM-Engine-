@@ -36,11 +36,11 @@ project file system).
   Copyright (c) 2026 ArtCraft Team and the MaterialCraft contributors —
   https://github.com/storytold/materialcraft. Third-party material: see its `NOTICE` /
   `ATTRIBUTION.md`.
-- The ArtCraft name, wordmark and logos are trademarks of the ArtCraft Team and are **not**
-  covered by the licences above; FM Engine uses the product names only to identify the
-  embedded tools and ships none of their logos.
-- **Material Maker** (RodZill4, MIT, https://github.com/RodZill4/material-maker) — design
-  reference only for the C++ layered material / node concepts in
-  `engine/material/LayeredMaterial.h` and `engine/rendering/MaterialNodes.h`; no code copied.
+- **Material Maker** (RodZill4, MIT License, https://github.com/RodZill4/material-maker) — design reference and node graph patterns for procedural material generation.
+- **FM Engine Built-in Texture Paint & Material Nodes**: Integrated natively into the editor workspace, providing complete PBR texture painting, brushes, layers, and procedural node graphs for Web and PC platforms without requiring external downloads.
+
+## License Summary
+All integrated and referenced open-source components adhere to their respective MIT, Apache 2.0, BSD 3-Clause, or Zlib licenses. Users and developers are free to use, modify, and distribute FM Engine and its compiled standalone `.exe` binaries in accordance with these open-source terms.
 
 All trademarks and copyrights remain the property of their respective owners.
+

@@ -411,8 +411,11 @@ void main() {
 
       ensureSynthesis(mat);
 
-      // Avoid destroying focused slider/input while dragging inside layer inspector
-      if (!force && hostEl.contains(document.activeElement) && structKey === lastRenderKey) {
+      const activeEl = document.activeElement;
+      if (!force && activeEl && hostEl.contains(activeEl) && (activeEl.tagName === 'INPUT' || activeEl.tagName === 'SELECT' || activeEl.tagName === 'TEXTAREA')) {
+        return;
+      }
+      if (!force && hostEl.contains(activeEl) && structKey === lastRenderKey) {
         return;
       }
       lastRenderKey = structKey;

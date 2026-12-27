@@ -19,17 +19,19 @@
   'use strict';
 
   const APPS = {
-    texturecraft: {
-      title: 'TextureCraft',
+    texturepaint: {
+      title: 'Texture Paint',
+      dir: 'texturecraft',
       blurb: 'Layered PBR texture painting: brushes, fill layers, smart masks, map export.',
       repo: 'https://github.com/storytold/texturecraft',
-      importDir: 'res://textures/texturecraft/',
+      importDir: 'res://textures/texturepaint/',
     },
-    materialcraft: {
-      title: 'MaterialCraft',
+    materialnodes: {
+      title: 'Material Nodes',
+      dir: 'materialcraft',
       blurb: 'Node-based procedural materials (Material Maker / Designer style graphs).',
       repo: 'https://github.com/storytold/materialcraft',
-      importDir: 'res://materials/materialcraft/',
+      importDir: 'res://materials/materialnodes/',
     },
   };
 
@@ -107,13 +109,14 @@
       }
     }
 
-    function frameFor(app, entry) {
+    function frameFor(app, entry, dir) {
       let f = frames[app];
       if (f) return f;
+      const subDir = dir || APPS[app].dir;
       f = el('iframe', {
         class: 'craft-frame',
         title: APPS[app].title,
-        src: (api.baseUrl || '') + 'craft/' + entry,
+        src: (api.baseUrl || '') + 'craft/' + subDir + '/' + entry,
         allow: 'clipboard-read; clipboard-write; fullscreen',
       });
       f.addEventListener('load', () => {
@@ -150,16 +153,16 @@
     function render() {
       if (hostEl.hidden) return;
       const info = APPS[active];
-      const m = manifest && manifest[active];
+      const m = manifest && manifest[info.dir];
       barSlot.replaceChildren(el('div', { class: 'craft-bar' },
         el('span', { class: 'craft-title', text: info.title + (m ? ' ' + m.version : '') }),
         el('span', { class: 'dim grow', text: info.blurb }),
         el('label', { class: 'craft-toggle', title: 'Write files exported by ' + info.title + ' into ' + info.importDir },
           el('input', { type: 'checkbox', checked: sendToProject, onchange: (e) => { sendToProject = e.target.checked; } }),
           ' Send exports to project'),
-        m ? el('button', { text: 'Open in new tab', onclick: () => global.open((api.baseUrl || '') + 'craft/' + m.entry, '_blank', 'noopener') }) : null));
+        m ? el('button', { text: 'Open in new tab', onclick: () => global.open((api.baseUrl || '') + 'craft/' + m.dir + '/' + m.entry, '_blank', 'noopener') }) : null));
       if (m) {
-        const f = frameFor(active, m.entry);
+        const f = frameFor(active, m.entry, info.dir);
         if (f.parentNode !== stage) stage.append(f);
       }
       for (const [app, f] of Object.entries(frames)) f.hidden = app !== active || !m;
