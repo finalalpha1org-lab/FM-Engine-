@@ -43,8 +43,11 @@ REPO="https://github.com/storytold/$APP.git"
 command -v cargo >/dev/null || die "cargo not found (install Rust: https://rustup.rs)"
 
 if [ ! -d "$SRC/.git" ]; then
-  mkdir -p "$(dirname "$SRC")"
-  git clone --quiet --filter=blob:none --no-checkout "$REPO" "$SRC"
+  # init + fetch instead of clone: $SRC may already hold a restored build cache (target/).
+  echo "[FM Engine] fetching $APP $TAG into $SRC"
+  mkdir -p "$SRC"
+  git -C "$SRC" init --quiet
+  git -C "$SRC" remote add origin "$REPO"
 fi
 git -C "$SRC" fetch --quiet --depth 1 origin "$COMMIT" 2>/dev/null || git -C "$SRC" fetch --quiet origin "refs/tags/$TAG:refs/tags/$TAG"
 git -C "$SRC" checkout --quiet --force "$COMMIT"

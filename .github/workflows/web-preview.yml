@@ -42,6 +42,7 @@ jobs:
         run: |
           for f in web-preview/js/*.js tests/web/*.cjs; do node --check "$f"; done
           node --check tests/web/e2e_wasm.mjs
+          node --check tests/web/craft_bridge_wasm.mjs
           node --check tools/ci/verify_web_artifact.mjs
 
       - name: Native build of the Wasm bridge (web_main.cpp)
@@ -197,6 +198,20 @@ jobs:
         with:
           pattern: craft-bridge-*
           path: craft-bridges
+
+      - name: Built-in MaterialCraft / TextureCraft engines (real bridge wasm + C++ editor wasm)
+        run: |
+          apps=""
+          for app in materialcraft texturecraft; do
+            if [ -s "craft-bridges/craft-bridge-$app/manifest.json" ]; then
+              rm -rf "web-preview/wasm/$app" && cp -R "craft-bridges/craft-bridge-$app" "web-preview/wasm/$app"
+              apps="$apps $app"
+            else
+              echo "::warning::$app bridge was not built in this run (see the craft-bridges job)"
+            fi
+          done
+          [ -n "$apps" ] || { echo "no bridge built; skipping"; exit 0; }
+          node tests/web/craft_bridge_wasm.mjs $apps
 
       - name: Upload build log on failure
         if: failure()
