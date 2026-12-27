@@ -220,7 +220,7 @@ jobs:
 
       - name: Self-test (packaged layout)
         run: |
-          set -uo pipefail
+          set +e -uo pipefail   # GitHub's bash runs with -e: keep going to report the failure
           ls -la "$SUITE" "$SUITE/MaterialCraft" "$SUITE/TextureCraft" 2>&1 | tee selftest.log
           "$SUITE/fm_editor${{ matrix.exe }}" --self-test > selftest.json 2>> selftest.log
           rc=$?

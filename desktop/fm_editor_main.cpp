@@ -90,11 +90,22 @@ int selfTest(DesktopServer& server) {
 int main(int argc, char** argv) {
 #ifdef _WIN32
     // GUI-subsystem exe: print --help / --self-test / errors into the console that started us.
-    if (AttachConsole(ATTACH_PARENT_PROCESS)) {
-        FILE* f = nullptr;
-        freopen_s(&f, "CONOUT$", "w", stdout);
-        freopen_s(&f, "CONOUT$", "w", stderr);
-        std::ios::sync_with_stdio(true);
+    // Streams the parent redirected (a pipe or file: `fm_editor --self-test > out.json`) are
+    // inherited by a GUI exe too and must stay where they are; only unattached ones go to the console.
+    {
+        const auto redirected = [](DWORD which) {
+            const HANDLE h = GetStdHandle(which);
+            if (h == nullptr || h == INVALID_HANDLE_VALUE) return false;
+            const DWORD type = GetFileType(h);
+            return type == FILE_TYPE_DISK || type == FILE_TYPE_PIPE;
+        };
+        const bool outRedirected = redirected(STD_OUTPUT_HANDLE), errRedirected = redirected(STD_ERROR_HANDLE);
+        if ((!outRedirected || !errRedirected) && AttachConsole(ATTACH_PARENT_PROCESS)) {
+            FILE* f = nullptr;
+            if (!outRedirected) freopen_s(&f, "CONOUT$", "w", stdout);
+            if (!errRedirected) freopen_s(&f, "CONOUT$", "w", stderr);
+            std::ios::sync_with_stdio(true);
+        }
     }
 #endif
     std::string webOverride;
