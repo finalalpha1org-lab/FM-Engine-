@@ -194,6 +194,9 @@ jobs:
       - name: Node graph + TextureCraft stack UI test (jsdom, real Wasm)
         run: node tests/web/mc_node_editor_test.cjs
 
+      - name: Craft exports -> FM materials (zip/PBR maps -> C++ material planes, real Wasm)
+        run: node --test tests/craft_link.test.mjs
+
       - name: Download the MaterialCraft / TextureCraft web bridges
         uses: actions/download-artifact@v4
         continue-on-error: true
@@ -224,10 +227,12 @@ jobs:
           if-no-files-found: ignore
 
       # Built-in TextureCraft + MaterialCraft (ArtCraft, MIT OR Apache-2.0):
-      # official release web builds, pinned and SHA-256 verified, embedded in
-      # the Materials workspace. Not committed (11-30 MB each).
-      - name: Fetch TextureCraft + MaterialCraft web builds
-        run: tools/fetch-craft-web.sh
+      # official release web builds, committed in web-preview/craft/ and embedded
+      # in the Materials workspace (Texture Paint / Material Nodes). This step
+      # downloads the pinned release zips (SHA-256 verified) and requires the
+      # committed files to be byte-identical.
+      - name: Verify the committed TextureCraft + MaterialCraft web builds against the releases
+        run: tools/verify-craft-web.sh
 
       - name: Prepare Pages artifact
         run: |

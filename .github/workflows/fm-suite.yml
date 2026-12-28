@@ -98,6 +98,10 @@ jobs:
           cp -R web-preview/js web-preview/vendor editor/
           cp web-preview/wasm/fm_engine.js editor/wasm/
           for app in materialcraft texturecraft; do cp -R web-preview/wasm/$app editor/wasm/$app; done
+          # The real TextureCraft / MaterialCraft (official web builds, committed): Texture Paint /
+          # Material Nodes open them inside fm_editor.
+          cp -R web-preview/craft editor/craft
+          test -s editor/craft/manifest.json && test -s editor/craft/texturecraft/index.html && test -s editor/craft/materialcraft/index.html
           node tools/ci/verify_web_artifact.mjs editor
           du -sh editor
       - uses: actions/upload-artifact@v4

@@ -2,13 +2,16 @@
 # Fetches the official, prebuilt web builds of TextureCraft and MaterialCraft
 # (ArtCraft, MIT OR Apache-2.0) from their GitHub releases, verifies the pinned
 # SHA-256, and unpacks them into web-preview/craft/<app>/ where the FM editor
-# embeds them (Materials workspace -> TextureCraft / MaterialCraft tabs).
+# embeds them (Materials workspace -> Texture Paint / Material Nodes tabs).
 #
-# The bundles are 11-30 MB, so they are NOT committed: CI runs this script
-# before publishing the editor, and local checkouts run it once.
+# The builds are committed in web-preview/craft/ (nothing to download for users).
+# This script re-fetches them, e.g. after a pin update; an app already present at
+# the pinned version is left alone unless --force is given.
+# tools/verify-craft-web.sh checks the committed files against the releases.
 #
 #   tools/fetch-craft-web.sh            # both apps
 #   tools/fetch-craft-web.sh texturecraft
+#   tools/fetch-craft-web.sh --force    # re-download even if present
 #
 # To update a pin: change VERSION and SHA256 below (the digest is shown by
 #   gh api repos/storytold/<app>/releases/tags/<tag> --jq '.assets[].digest').
@@ -23,7 +26,11 @@ PINS=(
   "materialcraft storytold/materialcraft  0.5.0  fe7f3c7295f7ab709702c5c8f23beee7b68eafdf06e73d55208fc29d7fa57120"
 )
 
-want=("$@")
+force=0
+want=()
+for a in "$@"; do
+  if [ "$a" = "--force" ]; then force=1; else want+=("$a"); fi
+done
 selected() {
   [ ${#want[@]} -eq 0 ] && return 0
   local a; for a in "${want[@]}"; do [ "$a" = "$1" ] && return 0; done; return 1
@@ -40,6 +47,12 @@ manifest_entries=()
 for pin in "${PINS[@]}"; do
   read -r app repo ver sha <<<"$pin"
   selected "$app" || continue
+  if [ "$force" = 0 ] && [ -f "$DEST/$app/index.html" ] && [ -f "$DEST/manifest.json" ] \
+     && python3 -c "import json,sys; m=json.load(open(sys.argv[1])).get(sys.argv[2],{}); sys.exit(0 if m.get('sha256')==sys.argv[3] else 1)" \
+          "$DEST/manifest.json" "$app" "$sha"; then
+    echo "== $app $ver already in $DEST/$app (use --force to re-download)"
+    continue
+  fi
   zip="$app-web-$ver.zip"
   url="https://github.com/$repo/releases/download/v$ver/$zip"
   echo "== $app $ver"
@@ -69,6 +82,7 @@ for pin in "${PINS[@]}"; do
   echo "   -> $DEST/$app ($(du -sh "$DEST/$app" | cut -f1))"
 done
 
+[ ${#manifest_entries[@]} -eq 0 ] && exit 0
 # Merge with an existing manifest so fetching one app keeps the other.
 python3 - "$DEST/manifest.json" "${manifest_entries[@]}" <<'PY'
 import json, sys, os

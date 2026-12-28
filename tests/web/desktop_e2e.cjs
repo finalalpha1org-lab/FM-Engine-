@@ -84,11 +84,40 @@ async function until(fn, what, ms = 8000) {
       readProjectFile: (p) => { if (p !== 'res://materials/Bricks.mcraft') throw new Error('unexpected ' + p); return projectBytes; },
     });
 
+    // The official web builds (web-preview/craft/, committed) are served by fm_editor with the right types.
+    const man = await (await fetch(origin + '/craft/manifest.json')).json();
+    ok(man.texturecraft && man.materialcraft, 'craft manifest served: ' + Object.keys(man));
+    for (const app of ['texturecraft', 'materialcraft']) {
+      const dir = path.join(WEB, 'craft', app);
+      const wasmFile = fs.readdirSync(dir).find((f) => f.endsWith('_bg.wasm'));
+      const rw = await fetch(origin + '/craft/' + app + '/' + wasmFile);
+      const body = Buffer.from(await rw.arrayBuffer());
+      // The release .wasm holds gzip bytes its own loader inflates (DecompressionStream, see the
+      // build's HOSTING.md): it must be served exactly as stored, without Content-Encoding.
+      ok(rw.status === 200 && rw.headers.get('content-type') === 'application/wasm' && !rw.headers.get('content-encoding') &&
+        body.length === fs.statSync(path.join(dir, wasmFile)).size && body[0] === 0x1f && body[1] === 0x8b,
+        app + ' wasm served as application/wasm (' + rw.status + ' ' + rw.headers.get('content-type') + ' ' + body.length + ' bytes, magic ' + body.subarray(0, 4).toString('hex') + ')');
+      const ri = await fetch(origin + '/craft/' + man[app].entry);
+      ok(ri.status === 200 && /text\/html/.test(ri.headers.get('content-type')), app + ' index.html served');
+    }
+
+    // Texture Paint: TextureCraft runs inside the editor window; "Open PC app" switches to the PC app.
     host.show('texturecraft');
+    await until(() => d.querySelector('iframe[title="TextureCraft"]'), 'TextureCraft embedded in fm_editor');
+    ok(d.querySelector('iframe[title="TextureCraft"]').getAttribute('src') === 'craft/' + man.texturecraft.entry, 'embedded TextureCraft frame');
+    const pcBtn = () => [...d.querySelectorAll('.craft-bar button')].find((b) => b.textContent === 'Open PC app');
+    ok(!!pcBtn(), 'Open PC app button offered in the desktop window');
+    pcBtn().click();
     await until(() => /was not found beside FM Engine/.test(d.body.textContent), 'texturecraft missing panel');
     ok(/TextureCraft[\\/]texturecraft/.test(d.body.textContent), 'missing panel lists the exact paths searched');
+    const back = [...d.querySelectorAll('.craft-bar button')].find((b) => /^Back to TextureCraft in FM$/.test(b.textContent));
+    ok(!!back, 'back-to-embedded button');
+    back.click();
+    await until(() => d.querySelector('iframe[title="TextureCraft"]') && !d.querySelector('iframe[title="TextureCraft"]').hidden && !/was not found/.test(d.body.textContent), 'back to embedded TextureCraft');
 
     host.show('materialcraft');
+    await until(() => d.querySelector('iframe[title="MaterialCraft"]') && pcBtn(), 'MaterialCraft embedded in fm_editor');
+    pcBtn().click();
     await until(() => /MaterialCraft — PC app/.test(d.body.textContent) && d.querySelector('.craft-desk select'), 'materialcraft panel');
     const opts = [...d.querySelectorAll('.craft-desk select option')].map((o) => o.value);
     ok(opts.length === 1 && opts[0] === 'res://materials/Bricks.mcraft', 'only files MaterialCraft opens are offered');

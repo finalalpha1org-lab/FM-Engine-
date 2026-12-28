@@ -798,11 +798,9 @@
       <div id="flowws" hidden></div>
       <div id="matbar" class="matbar" hidden role="tablist" aria-label="Material tools">
         <button data-mattab="layered" class="on" role="tab">FM Layered</button>
-        <button data-mattab="texturepaint" role="tab">Texture Paint</button>
-        <button data-mattab="materialnodes" role="tab">Material Nodes</button>
+        <button data-mattab="texturepaint" role="tab" title="TextureCraft (layered PBR texture painting), running inside FM Engine">Texture Paint</button>
+        <button data-mattab="materialnodes" role="tab" title="MaterialCraft (node-based procedural materials), running inside FM Engine">Material Nodes</button>
         <button data-mattab="mcnodes" role="tab" title="MaterialCraft's node engine, built in (Rust → wasm)">Node Graph (MaterialCraft)</button>
-        <button data-mattab="texturecraft" role="tab" title="The TextureCraft PC app bundled with FM Engine">TextureCraft app</button>
-        <button data-mattab="materialcraft" role="tab" title="The MaterialCraft PC app bundled with FM Engine">MaterialCraft app</button>
       </div>
       <div id="materialws" hidden></div>
       <div id="craftws" hidden></div>
@@ -998,12 +996,13 @@
 <script src="js/materialcraft-studio.js?v=7.0"></script>
 <script src="js/craft-host.js?v=7.0"></script>
 <script src="js/desktop-bridge.js?v=1"></script>
-<script src="js/craft-apps.js?v=1"></script>
+<script src="js/craft-apps.js?v=2"></script>
+<script src="js/craft-material-link.js?v=1"></script>
 <script src="js/materialcraft-bridge.js?v=2"></script>
 <script src="js/texturecraft-bridge.js?v=2"></script>
 <script src="js/mc-node-editor.js?v=2"></script>
 <script src="js/renderer.js?v=5.0"></script>
 <script type="module" src="vendor/vendor-entry.js?v=5.0"></script>
-<script src="js/main.js?v=5.1"></script>
+<script src="js/main.js?v=5.2"></script>
 </body>
 </html>

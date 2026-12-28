@@ -1,0 +1,14 @@
+{
+  "materialcraft": {
+    "entry": "materialcraft/index.html",
+    "repo": "storytold/materialcraft",
+    "sha256": "fe7f3c7295f7ab709702c5c8f23beee7b68eafdf06e73d55208fc29d7fa57120",
+    "version": "0.5.0"
+  },
+  "texturecraft": {
+    "entry": "texturecraft/index.html",
+    "repo": "storytold/texturecraft",
+    "sha256": "a3e9927b5a2dd6300a9a847c2fddf391c42ce369cb29d1bd953a4c3f77eb7d58",
+    "version": "0.7.4"
+  }
+}

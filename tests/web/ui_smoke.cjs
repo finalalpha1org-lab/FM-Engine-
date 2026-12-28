@@ -24,12 +24,14 @@ w.addEventListener('error', (e) => errors.push(String(e.error || e.message)));
 w.console.error = (...a) => errors.push(a.join(' '));
 w.indexedDB = indexedDB;
 w.WebAssembly = WebAssembly; w.TextEncoder = TextEncoder; w.TextDecoder = TextDecoder; w.crypto = globalThis.crypto;
-w.fetch = async (url) => { const b = fs.readFileSync(ROOT + url); return { ok: true, status: 200, text: async () => b.toString('utf8'), arrayBuffer: async () => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) }; };
+w.fetch = async (url) => { const b = fs.readFileSync(ROOT + url); return { ok: true, status: 200, text: async () => b.toString('utf8'), json: async () => JSON.parse(b.toString('utf8')), arrayBuffer: async () => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) }; };
 w.confirm = () => true;
 w.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
 w.HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new w.Event('close')); };
 w.HTMLElement.prototype.setPointerCapture = () => {};
 w.URL.createObjectURL = () => 'blob:x'; w.URL.revokeObjectURL = () => {};
+// jsdom has no image decoder: every bitmap is 32x32 (pixels come from getImageData above).
+w.createImageBitmap = async () => ({ width: 32, height: 32, close() {} });
 // Fake WebGL2 + 2D contexts that record calls.
 const glCalls = {};
 function fakeCtx() {
@@ -38,6 +40,8 @@ function fakeCtx() {
     if (k in cache) return cache[k];
     if (k === 'getShaderParameter') return cache[k] = () => true;
     if (k === 'createImageData') return cache[k] = (w, h) => ({ width: w, height: h, data: new Uint8ClampedArray(w * h * 4) });
+    // Decoded "images" (craft exports): a solid colour chosen by the test via w.__decodeRGBA.
+    if (k === 'getImageData') return cache[k] = (x, y, w, h) => { const data = new Uint8ClampedArray(w * h * 4); const c = globalThis.__decodeRGBA || [128, 128, 128, 255]; for (let i = 0; i < w * h; i++) data.set(c, i * 4); return { width: w, height: h, data }; };
     if (k === 'getProgramParameter') return cache[k] = (p, q) => (q === cache.ACTIVE_UNIFORMS ? 0 : true);
     return cache[k] = function () { glCalls[k] = (glCalls[k] || 0) + 1; return {}; };
   }, set(_, k, v) { cache[k] = v; return true; } });
@@ -196,17 +200,50 @@ const treeNames = () => [...d.querySelectorAll('#tree .n')].map((n) => n.textCon
   const layersBefore = d.querySelectorAll('.mc-layer').length;
   click([...d.querySelectorAll('#materialws button')].find((b) => /^\+ (Add )?Layer$/.test(b.textContent))); await sleep(40);
   ok(d.querySelectorAll('.mc-layer').length === layersBefore + 1, 'add layer via C++ mat.layer.add');
-  click(d.querySelector('[data-mattab="texturecraft"]'));
-  await until(() => !$('craftappws').hidden && $('craftws').hidden && $('materialws').hidden && /TextureCraft/.test($('craftappws').textContent), 'texturecraft tab');
-  const craftHostOk = await (async () => {
-    // jsdom has no bundle: the panel must state exactly what is missing (no mock app).
-    for (let i = 0; i < 40 && !d.querySelector('#craftappws .craft-missing h3'); i++) await sleep(25);
-    const h3 = d.querySelector('#craftappws .craft-missing h3');
-    return !!h3 && /not installed/.test(h3.textContent) && /fetch-craft-web\.sh texturecraft/.test($('craftappws').textContent);
-  })();
-  ok(craftHostOk, 'craft bundle missing -> exact install instructions');
+  // Texture Paint / Material Nodes = the real TextureCraft / MaterialCraft (official web builds,
+  // committed in web-preview/craft/) embedded in the editor.
+  ok(!d.querySelector('[data-mattab="texturecraft"]') && !d.querySelector('[data-mattab="materialcraft"]'), 'no separate "app" tabs');
+  const manifest = JSON.parse(fs.readFileSync(ROOT + 'craft/manifest.json', 'utf8'));
+  ok(manifest.texturecraft && manifest.materialcraft && fs.existsSync(ROOT + 'craft/' + manifest.texturecraft.entry) && fs.existsSync(ROOT + 'craft/' + manifest.materialcraft.entry), 'craft builds committed: ' + Object.keys(manifest));
   click(d.querySelector('[data-mattab="texturepaint"]'));
-  await until(() => !$('craftws').hidden && $('craftappws').hidden && $('materialws').hidden && /Texture Paint/.test($('craftws').textContent), 'built-in Texture Paint studio tab');
+  await until(() => !$('craftappws').hidden && $('craftws').hidden && $('materialws').hidden && d.querySelector('#craftappws iframe[title="TextureCraft"]'), 'Texture Paint -> TextureCraft embedded');
+  const tcFrame = d.querySelector('#craftappws iframe[title="TextureCraft"]');
+  ok(tcFrame.getAttribute('src') === 'craft/' + manifest.texturecraft.entry, 'TextureCraft frame src: ' + tcFrame.getAttribute('src'));
+  ok(/TextureCraft/.test(d.querySelector('#craftappws .craft-bar').textContent) && /Apply maps to material/.test($('craftappws').textContent), 'TextureCraft bar + auto-apply toggle');
+  ok(!d.querySelector('#craftappws .craft-missing'), 'no missing-bundle panel');
+  click(d.querySelector('[data-mattab="materialnodes"]'));
+  await until(() => !$('craftappws').hidden && $('craftws').hidden && d.querySelector('#craftappws iframe[title="MaterialCraft"]') && !d.querySelector('#craftappws iframe[title="MaterialCraft"]').hidden, 'Material Nodes -> MaterialCraft embedded');
+  ok(d.querySelector('#craftappws iframe[title="MaterialCraft"]').getAttribute('src') === 'craft/' + manifest.materialcraft.entry, 'MaterialCraft frame src');
+  ok(d.querySelector('#craftappws iframe[title="TextureCraft"]') === tcFrame, 'TextureCraft frame kept alive across tabs');
+  // Export from inside the app -> res:// -> FM material applied to the selected mesh.
+  // The bridge wraps <a download>.click() in the frame (what both apps' web downloads do).
+  click([...d.querySelectorAll('.mi')].find((m) => /Add Cube/.test(m.textContent))); await sleep(40);
+  click(d.querySelector('[data-mode="materials"]')); await sleep(30);
+  click(d.querySelector('[data-mattab="texturepaint"]')); await sleep(30);
+  const fw = tcFrame.contentWindow;
+  ok(!!fw, 'TextureCraft frame window');
+  const exportOk = await (async () => {
+    if (!fw) return false;
+    tcFrame.dispatchEvent(new w.Event('load'));   // jsdom does not load the build; install the bridge now
+    const pm = w.FMPMHelpers;
+    // Stored zip like TextureCraft's "<project>_textures.zip" (bytes only matter for the file names here).
+    const zip = pm.createStoredZip({ 'Crate_BaseColor.png': 'png-a', 'Crate_Normal.png': 'png-b', 'Crate_OcclusionRoughnessMetallic.png': 'png-c' });
+    fw.fetch = async () => ({ arrayBuffer: async () => zip.buffer.slice(zip.byteOffset, zip.byteOffset + zip.byteLength) });
+    globalThis.__decodeRGBA = [200, 40, 20, 255];
+    const a = fw.document.createElement('a');
+    a.download = 'Crate_textures.zip'; a.href = 'blob:http://localhost:8080/abc';
+    a.click();
+    return until(() => /material "Crate" \(new\)/.test($('toast').textContent), 'export -> material toast', 6000);
+  })();
+  ok(exportOk, 'TextureCraft export -> material: ' + $('toast').textContent);
+  ok(/baseColor/.test($('toast').textContent) && /roughness/.test($('toast').textContent) && /applied to Cube/.test($('toast').textContent), 'maps linked + applied to the cube: ' + $('toast').textContent);
+  click(d.querySelector('[data-mattab="layered"]')); await sleep(40);
+  ok(/Crate \(TextureCraft\)/.test($('materialws').textContent), 'new material listed in the material editor');
+  // Remove the helper cube again (the persisted-scene check below expects root + Ball).
+  click(d.querySelector('[data-mode="3d"]')); await sleep(30);
+  key('Delete'); await sleep(40);
+  ok(!treeNames().some((n) => /Cube/.test(n)), 'helper cube deleted: ' + treeNames());
+  click(d.querySelector('[data-mode="materials"]')); await sleep(30);
   click(d.querySelector('[data-mattab="mcnodes"]'));
   await until(() => !$('mcnodews').hidden && $('craftws').hidden && $('craftappws').hidden && $('materialws').hidden, 'node graph tab');
   const mcMissing = await (async () => {

@@ -1,0 +1,3 @@
+# Official TextureCraft / MaterialCraft web builds are committed byte-for-byte as released
+# (tools/verify-craft-web.sh compares them with the release zips): never convert line endings.
+web-preview/craft/** -text

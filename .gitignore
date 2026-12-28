@@ -70,8 +70,8 @@ Testing/
 # Web editor Wasm build output (web-preview/build-wasm.sh)
 web-preview/wasm/
 
-# Official TextureCraft / MaterialCraft web builds (tools/fetch-craft-web.sh; 11-30 MB each)
-web-preview/craft/
+# web-preview/craft/ (official TextureCraft / MaterialCraft web builds, ~42 MB) IS committed so the
+# editor opens them with nothing to download; tools/verify-craft-web.sh checks them against the releases.
 
 # ArtCraft bridge builds (tools/build-craft-bridge.sh): app sources + native libraries
 /build/materialcraft-src/

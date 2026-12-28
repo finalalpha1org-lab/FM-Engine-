@@ -89,6 +89,7 @@ inline const char* mimeType(const fs::path& p) {
         {".svg", "image/svg+xml"},             {".ico", "image/x-icon"},                     {".txt", "text/plain; charset=utf-8"},
         {".md", "text/plain; charset=utf-8"},  {".woff2", "font/woff2"},                     {".ttf", "font/ttf"},
         {".exr", "application/octet-stream"},  {".hdr", "application/octet-stream"},         {".webp", "image/webp"},
+        {".bmp", "image/bmp"},                 {".gif", "image/gif"},
     };
     const auto it = types.find(ext);
     return it == types.end() ? "application/octet-stream" : it->second;
