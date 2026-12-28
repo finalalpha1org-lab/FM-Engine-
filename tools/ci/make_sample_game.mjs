@@ -8,7 +8,7 @@
 // the player's ready report (?fmprobe=Ball), that the ball has fallen: the engine really ran.
 import fs from 'fs';
 import path from 'path';
-import { fileURLToPath } from 'url';
+import { fileURLToPath, pathToFileURL } from 'url';
 import { webcrypto } from 'crypto';
 
 const out = process.argv[2];
@@ -19,8 +19,9 @@ globalThis.fetch = async (url) => {
   const b = fs.readFileSync(WEB + url);
   return { ok: true, status: 200, text: async () => b.toString('utf8'), arrayBuffer: async () => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) };
 };
-await import(WEB + 'js/abi.js');
-await import(WEB + 'js/wasm.js');
+// file:// URLs: a bare absolute path (C:\...) is not an importable specifier on Windows.
+await import(pathToFileURL(WEB + 'js/abi.js').href);
+await import(pathToFileURL(WEB + 'js/wasm.js').href);
 
 const ed = await globalThis.FMWasm.load('wasm/fm_engine.js', { onStdout: () => {}, onStderr: () => {} });
 const must = (r, what) => { if (!r || !r.ok) { console.error('make_sample_game: ' + what + ' failed: ' + JSON.stringify(r)); process.exit(1); } return r; };

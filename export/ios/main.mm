@@ -40,7 +40,10 @@ static NSString* const kScheme = @"fmgame";
     NSData* data = nil;
     if ([path rangeOfString:@".."].location == NSNotFound) data = [NSData dataWithContentsOfFile:[root stringByAppendingPathComponent:path]];
     NSInteger status = data ? 200 : 404;
-    if (!data) data = [@"not found" dataUsingEncoding:NSUTF8StringEncoding];
+    if (!data) {
+        NSLog(@"FM_PLAYER_LOG 404 %@ (bundle data: %@)", path, root);
+        data = [@"not found" dataUsingEncoding:NSUTF8StringEncoding];
+    }
     NSDictionary* headers = @{
         @"Content-Type" : status == 200 ? [self mimeFor:path.pathExtension] : @"text/plain",
         @"Content-Length" : [NSString stringWithFormat:@"%lu", (unsigned long)data.length],
@@ -59,7 +62,18 @@ static NSString* const kScheme = @"fmgame";
 @interface FMGameViewController : UIViewController <WKScriptMessageHandler, WKNavigationDelegate>
 @property(nonatomic, strong) WKWebView* web;
 @property(nonatomic, strong) FMSchemeHandler* handler;
+@property(nonatomic) BOOL reported;
 @end
+
+// Page console + uncaught errors -> the app log ("FM_PLAYER_LOG ..."), so a game that fails before
+// it can report is still diagnosable from Xcode's console / `log stream` / CI.
+static NSString* const kConsoleBridge =
+    @"(function(){var h=window.webkit&&webkit.messageHandlers&&webkit.messageHandlers.fmLog;if(!h)return;"
+     "function s(a){try{return Array.prototype.map.call(a,function(x){return (x&&x.stack)?String(x.stack):(typeof x==='object'?JSON.stringify(x):String(x));}).join(' ');}catch(e){return String(a[0]);}}"
+     "['log','info','warn','error'].forEach(function(k){var o=console[k];console[k]=function(){try{h.postMessage(k+': '+s(arguments).slice(0,2000));}catch(e){}"
+     "return o&&o.apply(console,arguments);};});"
+     "window.addEventListener('error',function(e){h.postMessage('uncaught: '+(e.message||'')+' @ '+(e.filename||'')+':'+(e.lineno||0));});"
+     "window.addEventListener('unhandledrejection',function(e){var r=e.reason;h.postMessage('unhandled rejection: '+(r&&r.stack?r.stack:String(r)));});})();";
 
 @implementation FMGameViewController
 - (void)viewDidLoad {
@@ -69,6 +83,10 @@ static NSString* const kScheme = @"fmgame";
     WKWebViewConfiguration* cfg = [WKWebViewConfiguration new];
     [cfg setURLSchemeHandler:self.handler forURLScheme:kScheme];
     [cfg.userContentController addScriptMessageHandler:self name:@"fmPlayer"];
+    [cfg.userContentController addScriptMessageHandler:self name:@"fmLog"];
+    [cfg.userContentController addUserScript:[[WKUserScript alloc] initWithSource:kConsoleBridge
+                                                                     injectionTime:WKUserScriptInjectionTimeAtDocumentStart
+                                                                  forMainFrameOnly:YES]];
     cfg.allowsInlineMediaPlayback = YES;
     cfg.mediaTypesRequiringUserActionForPlayback = WKAudiovisualMediaTypeNone;
     self.web = [[WKWebView alloc] initWithFrame:self.view.bounds configuration:cfg];
@@ -89,7 +107,21 @@ static NSString* const kScheme = @"fmgame";
         NSString* probe = [args[i + 1] stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLQueryAllowedCharacterSet];
         address = [address stringByAppendingFormat:@"?fmprobe=%@", probe];
     }
+    NSLog(@"FM_PLAYER_LOG loading %@", address);
     [self.web loadRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:address]]];
+    if ([args containsObject:@"--fmprobe"]) {
+        // Smoke-test watchdog: describe what the page shows when no report arrived.
+        __weak FMGameViewController* weak = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(90 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+          FMGameViewController* me = weak;
+          if (!me || me.reported) return;
+          [me.web evaluateJavaScript:@"location.href+' | status: '+((document.getElementById('fm-status')||{}).textContent||'')+' | error: '+"
+                                      "((document.querySelector('#fm-error pre')||{}).textContent||'')+' | webgl2: '+!!document.createElement('canvas').getContext('webgl2')"
+                   completionHandler:^(id value, NSError* error) {
+                     NSLog(@"FM_PLAYER_LOG watchdog (no report after 90 s): %@ %@", value ? value : @"", error ? error.localizedDescription : @"");
+                   }];
+        });
+    }
 }
 
 - (void)report:(NSString*)line {
@@ -100,8 +132,21 @@ static NSString* const kScheme = @"fmgame";
 
 - (void)userContentController:(WKUserContentController*)ucc didReceiveScriptMessage:(WKScriptMessage*)message {
     NSString* json = [message.body isKindOfClass:NSString.class] ? message.body : [message.body description];
+    if ([message.name isEqualToString:@"fmLog"]) {
+        NSLog(@"FM_PLAYER_LOG console %@", json);
+        return;
+    }
+    self.reported = YES;
     BOOL ready = [json rangeOfString:@"\"event\":\"ready\""].location != NSNotFound;
     [self report:[NSString stringWithFormat:@"%@ %@", ready ? @"FM_PLAYER_READY" : @"FM_PLAYER_ERROR", json]];
+}
+
+- (void)webView:(WKWebView*)webView didFinishNavigation:(WKNavigation*)nav {
+    NSLog(@"FM_PLAYER_LOG page loaded %@", webView.URL.absoluteString);
+}
+
+- (void)webView:(WKWebView*)webView didFailNavigation:(WKNavigation*)nav withError:(NSError*)error {
+    [self report:[NSString stringWithFormat:@"FM_PLAYER_ERROR {\"event\":\"error\",\"message\":\"page failed: %@\"}", error.localizedDescription]];
 }
 
 - (void)webView:(WKWebView*)webView didFailProvisionalNavigation:(WKNavigation*)nav withError:(NSError*)error {

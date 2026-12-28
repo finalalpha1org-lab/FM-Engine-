@@ -25,10 +25,10 @@ if ! xcrun simctl install "$dev" "$app" > install.log 2>&1; then
   echo "::error title=ios export smoke::simctl install failed: $(tr '\n' ' ' < install.log | cut -c1-1500)"
   exit 1
 fi
-xcrun simctl launch --console --terminate-running-process "$dev" "$bid" --fmprobe Ball > "$log" 2>&1 &
+xcrun simctl launch --console-pty --terminate-running-process "$dev" "$bid" --fmprobe Ball > "$log" 2>&1 &
 launcher=$!
 line=""
-for _ in $(seq 1 240); do
+for _ in $(seq 1 150); do
   line=$(grep -m1 -E "FM_PLAYER_(READY|ERROR)" "$log" || true)
   [ -n "$line" ] && break
   sleep 1
@@ -36,10 +36,17 @@ done
 xcrun simctl io "$dev" screenshot ios-screen.png >/dev/null 2>&1 || true
 xcrun simctl terminate "$dev" "$bid" >/dev/null 2>&1 || true
 kill "$launcher" 2>/dev/null || true
+# The app's NSLog copy (report + FM_PLAYER_LOG page console / errors / watchdog) from the unified log.
+xcrun simctl spawn "$dev" log show --last 10m --style compact --predicate 'eventMessage CONTAINS "FM_PLAYER_"' > ios-unified.log 2>&1 || true
 if [ -z "$line" ]; then
-  # NSLog copy in the unified log (when the console was not attached).
-  xcrun simctl spawn "$dev" log show --last 5m --style compact --predicate 'eventMessage CONTAINS "FM_PLAYER_"' >> "$log" 2>&1 || true
-  line=$(grep -m1 -E "FM_PLAYER_(READY|ERROR)" "$log" || true)
+  line=$(grep -m1 -E "FM_PLAYER_(READY|ERROR) \{" ios-unified.log || true)
+  {
+    echo "--- WebKit errors ---"
+    xcrun simctl spawn "$dev" log show --last 10m --style compact \
+      --predicate '(process CONTAINS "WebKit" OR process CONTAINS "WebContent" OR process CONTAINS "GPU") AND messageType == error' 2>&1 | tail -n 12
+    echo "--- unified log (FM_PLAYER_) ---"
+    grep -E "FM_PLAYER_" ios-unified.log | sed -E 's/^.*(FM_PLAYER_)/\1/' | cut -c1-300 | tail -n 30
+  } >> "$log"
 fi
 tail -n 80 "$log"
 python3 tools/ci/check_player_report.py --text "$line" --log "$log" --title "ios export smoke"
