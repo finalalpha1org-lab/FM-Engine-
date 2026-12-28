@@ -206,7 +206,7 @@ const treeNames = () => [...d.querySelectorAll('#tree .n')].map((n) => n.textCon
   })();
   ok(craftHostOk, 'craft bundle missing -> exact install instructions');
   click(d.querySelector('[data-mattab="texturepaint"]'));
-  await until(() => !$('craftws').hidden && $('craftappws').hidden && $('materialws').hidden && /Texture Paint/.test($('craftws').textContent), 'built-in Texture Paint studio tab');
+  await until(() => !$('craftws').hidden && $('craftappws').hidden && $('materialws').hidden && /TextureCraft/.test($('craftws').textContent), 'built-in Texture Paint studio tab');
   click(d.querySelector('[data-mattab="mcnodes"]'));
   await until(() => !$('mcnodews').hidden && $('craftws').hidden && $('craftappws').hidden && $('materialws').hidden, 'node graph tab');
   const mcMissing = await (async () => {
