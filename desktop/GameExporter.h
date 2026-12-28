@@ -196,7 +196,9 @@ public:
         if (o.outDir.empty()) return fail("no output folder");
 
         std::error_code ec;
-        r.output = o.outDir / pathFromUtf8(slug + "-" + o.platform);
+        std::error_code aec;
+        const fs::path outAbs = fs::absolute(o.outDir, aec);  // tools run with their own cwd
+        r.output = (aec ? o.outDir : outAbs) / pathFromUtf8(slug + "-" + o.platform);
         fs::remove_all(r.output, ec);
         fs::create_directories(r.output, ec);
         if (ec) return fail("cannot create " + toUtf8(r.output) + ": " + ec.message());

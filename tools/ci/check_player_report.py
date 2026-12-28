@@ -49,14 +49,17 @@ def fail(msg):
 
 
 report = None
+decoder = json.JSONDecoder()
 for line in raw.splitlines():
     line = line.strip()
-    m = re.search(r"FM_PLAYER_(READY|ERROR)\s+(\{.*\})\s*$", line)
-    cand = m.group(2) if m else (line if line.startswith("{") and line.endswith("}") else None)
-    if not cand:
+    # "FM_PLAYER_READY {...}" may carry a prefix (logcat tag, NSLog header) and a suffix
+    # (Android WebView console source "(https://.../player.js:29)"): decode exactly one object.
+    m = re.search(r"FM_PLAYER_(READY|ERROR)\s+\{", line)
+    start = m.end() - 1 if m else (0 if line.startswith("{") else -1)
+    if start < 0:
         continue
     try:
-        v = json.loads(cand)
+        v, _ = decoder.raw_decode(line, start)
     except ValueError:
         continue
     if isinstance(v, dict) and v.get("event") in ("ready", "error"):

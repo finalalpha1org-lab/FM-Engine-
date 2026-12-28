@@ -30,6 +30,22 @@
 #ifndef FM_EDITOR_NO_WEBVIEW
 #include <webview/webview.h>
 #endif
+// X11 (pulled in by GTK/WebKitGTK) defines Bool/True/False/None/Status as macros.
+#ifdef Bool
+#undef Bool
+#endif
+#ifdef True
+#undef True
+#endif
+#ifdef False
+#undef False
+#endif
+#ifdef None
+#undef None
+#endif
+#ifdef Status
+#undef Status
+#endif
 
 namespace {
 
