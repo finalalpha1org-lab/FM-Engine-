@@ -1,0 +1,432 @@
+name: FM Engine Suite (desktop .exe)
+
+# The whole FM Engine software suite as one download per OS:
+#
+#   FM-Engine/
+#     fm_editor(.exe)          desktop editor window (C++20, webview) - start here
+#     fm_engine(.exe)          engine runtime/demo
+#     templates/               game export templates: windows/ linux/ macos/ fm_player (all three
+#                              OSes in every suite), android/ (Gradle), ios/ (CMake -> Xcode)
+#     editor/                  editor UI + the C++ engine compiled to Wasm (served on 127.0.0.1)
+#     MaterialCraft/           MaterialCraft v0.5.0 PC app + CLI, built from third_party/materialcraft
+#     TextureCraft/            TextureCraft v0.7.4 PC app + CLI, built from third_party/texturecraft
+#     LICENSE, THIRD_PARTY_NOTICES.md
+#
+# Everything is compiled from this repository (git submodules pinned to the stable releases);
+# nothing is downloaded at run time.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    paths:
+      - 'desktop/**'
+      - 'tests/desktop/**'
+      - 'tests/desktop_editor_test.cpp'
+      - 'tests/web/desktop_e2e.cjs'
+      - 'tools/build-craft-apps.sh'
+      - 'tools/ci/**'
+      - 'export/**'
+      - 'third_party/**'
+      - '.gitmodules'
+      - 'web-preview/**'
+      - 'CMakeLists.txt'
+      - '.github/workflows/fm-suite.yml'
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: fm-suite-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Editor UI + C++ engine (Wasm) - identical for every OS.
+  # ---------------------------------------------------------------------------
+  editor-web:
+    name: Editor UI + engine (Wasm)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install zig 0.14.1
+        run: python -m pip install ziglang==0.14.1
+      - name: Build wasm/fm_engine.js (C++20 -> Wasm)
+        run: FM_WASM_TOOLCHAIN=zig web-preview/build-wasm.sh
+      - name: Verify the artifact
+        run: node tools/ci/verify_web_artifact.mjs web-preview
+      # Built-in node graph / layer stack engines of the editor (Rust -> Wasm, same sources).
+      - name: Rust stable + wasm32
+        run: |
+          rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown --no-self-update
+          rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/wasm-bindgen
+            build/materialcraft-src/target
+            build/texturecraft-src/target
+          key: fm-suite-bridges-${{ hashFiles('tools/materialcraft-bridge/**', 'tools/texturecraft-bridge/**', 'tools/build-craft-bridge.sh') }}
+          restore-keys: fm-suite-bridges-
+      - name: MaterialCraft / TextureCraft editor bridges (wasm)
+        env:
+          CARGO_TERM_COLOR: never
+        run: |
+          set -o pipefail
+          for app in materialcraft texturecraft; do
+            v=$(python3 -c "import re;print(re.search(r'name = \"wasm-bindgen\"\nversion = \"([^\"]+)\"', open('third_party/$app/Cargo.lock').read()).group(1))")
+            have=$( (wasm-bindgen --version 2>/dev/null || true) | awk '{print $2}')
+            [ "$have" = "$v" ] || cargo install wasm-bindgen-cli --version "$v" --locked --force
+            tools/build-craft-bridge.sh $app web 2>&1 | tee /tmp/$app-web.log \
+              || { python3 tools/ci/annotate_log.py /tmp/$app-web.log "$app wasm bridge"; exit 1; }
+          done
+      - name: Stage editor/
+        run: |
+          mkdir -p editor/wasm
+          cp web-preview/index.html web-preview/player.html web-preview/player-files.json editor/
+          cp -R web-preview/js web-preview/vendor editor/
+          cp web-preview/wasm/fm_engine.js editor/wasm/
+          for app in materialcraft texturecraft; do cp -R web-preview/wasm/$app editor/wasm/$app; done
+          node tools/ci/verify_web_artifact.mjs editor
+          du -sh editor
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fm-editor-web
+          path: editor/
+          if-no-files-found: error
+          retention-days: 7
+
+  # ---------------------------------------------------------------------------
+  # Per OS: craft apps (Rust) + fm_editor/fm_engine (C++20) -> one package.
+  # ---------------------------------------------------------------------------
+  suite:
+    name: Suite ${{ matrix.name }}
+    needs: editor-web
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: windows-x64, os: windows-latest, exe: .exe, archive: zip }
+          - { name: linux-x64, os: ubuntu-22.04, exe: '', archive: tar.gz }
+          - { name: macos-arm64, os: macos-latest, exe: '', archive: tar.gz }
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: 0
+      SUITE: dist/FM-Engine
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true   # third_party/{materialcraft,texturecraft,craft-fonts,webview} at their pins
+
+      # A real `python` on every runner (Windows' python3 can be the Store alias stub).
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libxkbcommon-dev libwayland-dev libx11-dev libxrandr-dev libxi-dev libgl1-mesa-dev \
+            libasound2-dev libdbus-1-dev pkg-config \
+            libwebkit2gtk-4.1-dev libgtk-3-dev \
+            xvfb mesa-vulkan-drivers libvulkan1 vulkan-tools libgl1-mesa-dri \
+            libxkbcommon-x11-0 libxkbcommon-x11-dev libxcursor1 libx11-xcb1
+
+      - name: Rust stable
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustc --version && cargo --version
+
+      - name: Restore cargo + craft app builds
+        id: craft-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            build/materialcraft-target
+            build/texturecraft-target
+          key: fm-suite-${{ matrix.name }}-mc-c913d46-tc-a9bcffc-${{ hashFiles('tools/build-craft-apps.sh') }}
+          restore-keys: fm-suite-${{ matrix.name }}-mc-c913d46-tc-a9bcffc-
+
+      - name: Build MaterialCraft + TextureCraft (PC apps, from third_party/)
+        run: |
+          set -o pipefail
+          tools/build-craft-apps.sh "$SUITE" all 2>&1 | tee craft.log \
+            || { python tools/ci/annotate_log.py craft.log "craft apps ${{ matrix.name }}"; exit 1; }
+
+      # Saved right after a successful Rust build, so a failure in a later step does not lose the ~1 h compile.
+      - name: Save cargo + craft app builds
+        if: steps.craft-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            build/materialcraft-target
+            build/texturecraft-target
+          key: ${{ steps.craft-cache.outputs.cache-primary-key }}
+
+      - name: Configure + build fm_editor and fm_engine (C++20)
+        run: |
+          set -o pipefail
+          cmake -B build/cmake -DCMAKE_BUILD_TYPE=Release -DFM_TEST_SANITIZERS=OFF 2>&1 | tee cmake.log
+          cmake --build build/cmake --config Release --parallel \
+            --target fm_editor fm_player fm_engine_demo desktop_editor_test fake_craft_app 2>&1 | tee -a cmake.log \
+            || { python tools/ci/annotate_log.py cmake.log "fm_editor ${{ matrix.name }}"; exit 1; }
+          grep -E "fm_editor: |fm_editor / fm_player: " cmake.log || true
+
+      # The macOS game template runs on Apple silicon and Intel Macs.
+      - name: fm_player universal (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          set -o pipefail
+          cmake -B build/player -DCMAKE_BUILD_TYPE=Release -DFM_TEST_SANITIZERS=OFF '-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64' > player.log 2>&1
+          cmake --build build/player --config Release --target fm_player --parallel 2>&1 | tee -a player.log \
+            || { python tools/ci/annotate_log.py player.log "fm_player universal"; exit 1; }
+          lipo -info build/player/fm_player
+
+      - name: Desktop host tests
+        run: ctest --test-dir build/cmake -C Release -R desktop_editor_test --output-on-failure
+
+      - name: Stage the suite
+        run: |
+          set -euo pipefail
+          bin=build/cmake; [ -d build/cmake/Release ] && bin=build/cmake/Release
+          cp "$bin/fm_editor${{ matrix.exe }}" "$SUITE/"
+          cp "$bin/fm_engine_demo${{ matrix.exe }}" "$SUITE/fm_engine${{ matrix.exe }}"
+          cp LICENSE THIRD_PARTY_NOTICES.md "$SUITE/"
+          mkdir -p "$SUITE/third_party_licenses"
+          cp third_party/webview/LICENSE "$SUITE/third_party_licenses/webview-LICENSE.txt"
+          # Game export templates (desktop/GameExporter.h): this OS's player now, the other two OSes'
+          # players are added by the bundle job; Android + iOS project templates from export/.
+          host=windows; [ "${{ runner.os }}" = Linux ] && host=linux; [ "${{ runner.os }}" = macOS ] && host=macos
+          mkdir -p "$SUITE/templates/$host" "$SUITE/templates/licenses" player-template/$host
+          player="$bin/fm_player${{ matrix.exe }}"
+          [ "${{ runner.os }}" = macOS ] && player=build/player/fm_player
+          cp "$player" "$SUITE/templates/$host/"
+          cp "$player" player-template/$host/
+          cp -R export/android export/ios "$SUITE/templates/"
+          cp LICENSE "$SUITE/templates/licenses/FM-Engine-LICENSE.txt"
+          cp third_party/webview/LICENSE "$SUITE/templates/licenses/webview-LICENSE.txt"
+          cat > "$SUITE/README.txt" <<'EOF'
+          FM Engine suite
+          ===============
+          Start fm_editor (fm_editor.exe on Windows). Project > Export Game exports your game for
+          Web, Windows, Linux, macOS, Android and iOS (templates/ holds the players and projects).
+          The Materials workspace opens the bundled
+          MaterialCraft and TextureCraft PC apps (folders beside this file) in one click; files you
+          save into the hand-off folder (Documents/FM Engine/Craft/<App>) come back into the project.
+          Windows needs the Microsoft Edge WebView2 Runtime (preinstalled on Windows 10/11).
+          Linux needs libwebkit2gtk-4.1 for the editor and libxkbcommon-x11 + a Vulkan driver for
+          MaterialCraft / TextureCraft (Ubuntu 22.04+:
+          sudo apt install libwebkit2gtk-4.1-0 libxkbcommon-x11-0 libvulkan1 mesa-vulkan-drivers).
+          EOF
+      - uses: actions/download-artifact@v4
+        with:
+          name: fm-editor-web
+          path: dist/FM-Engine/editor
+
+      - name: Self-test (packaged layout)
+        run: |
+          set +e -uo pipefail   # GitHub's bash runs with -e: keep going to report the failure
+          ls -la "$SUITE" "$SUITE/MaterialCraft" "$SUITE/TextureCraft" 2>&1 | tee selftest.log
+          "$SUITE/fm_editor${{ matrix.exe }}" --self-test > selftest.json 2>> selftest.log
+          rc=$?
+          cat selftest.json | tee -a selftest.log
+          python - "$rc" <<'EOF' 2>&1 | tee -a selftest.log
+          import json, sys
+          rc = int(sys.argv[1])
+          raw = open("selftest.json", encoding="utf-8", errors="replace").read()
+          assert rc == 0, f"fm_editor --self-test exited {rc}: {raw[:800]!r}"
+          info = json.loads(raw)
+          for a in info["apps"]:
+              print(a["id"], "found" if a["found"] else "MISSING", "->", a["path"], a.get("candidates"))
+          missing = [a["id"] for a in info["apps"] if not a["found"]]
+          assert not missing, f"craft apps not found by fm_editor: {missing}"
+          EOF
+          ok=$?
+          if [ "$ok" != 0 ]; then
+            python - <<'EOF'
+          lines = [l.rstrip() for l in open("selftest.log", encoding="utf-8", errors="replace") if l.strip()]
+          print("::error title=self-test ${{ matrix.name }}::" + " | ".join(lines[-40:])[:3800])
+          EOF
+            exit 1
+          fi
+
+      - name: Desktop UI end-to-end (real fm_editor server + craft-apps.js, jsdom)
+        if: runner.os == 'Linux'
+        run: |
+          npm install --no-save --no-package-lock jsdom@24 >/dev/null
+          set -o pipefail
+          # The packaged editor/ (with the C++ engine wasm from the editor-web job) is what fm_editor serves.
+          FM_WEB="$SUITE/editor" FM_EDITOR="$SUITE/fm_editor" FAKE_CRAFT=build/cmake/fake_craft_app \
+            node tests/web/desktop_e2e.cjs 2>&1 | tee e2e.log \
+            || { python tools/ci/annotate_log.py e2e.log "desktop e2e"; exit 1; }
+
+      # The packaged exporter + this OS's player template: export the sample game and run it.
+      - name: Export smoke - fm_editor --export + run the game (packaged layout)
+        env:
+          WEBKIT_DISABLE_DMABUF_RENDERER: '1'
+        run: |
+          set +e -o pipefail
+          host=windows; [ "${{ runner.os }}" = Linux ] && host=linux; [ "${{ runner.os }}" = macOS ] && host=macos
+          node tools/ci/make_sample_game.mjs sample/project.fm "$SUITE/editor" > sample.log 2>&1 \
+            || { cat sample.log; echo "::error title=sample game ${{ matrix.name }}::$(tr '\n' ' ' < sample.log | cut -c1-2000)"; exit 1; }
+          cat sample.log
+          "$SUITE/fm_editor${{ matrix.exe }}" --export $host --project sample/project.fm --out exports --name "FM Export Smoke" > export.json 2> export.log
+          rc=$?
+          cat export.json export.log
+          [ $rc = 0 ] || { echo "::error title=suite export ${{ matrix.name }}::$(tr '\n' ' ' < export.log | cut -c1-2000)"; exit 1; }
+          case $host in
+            windows) game=exports/FM-Export-Smoke-windows/FM-Export-Smoke.exe ;;
+            linux)   game=exports/FM-Export-Smoke-linux/FM-Export-Smoke ;;
+            macos)   game=exports/FM-Export-Smoke-macos/FM-Export-Smoke.app/Contents/MacOS/FM-Export-Smoke ;;
+          esac
+          if [ $host = linux ]; then
+            xvfb-run -a -s "-screen 0 1600x1000x24" "$game" --smoke 150 --probe Ball > report.txt 2> game.log
+          else
+            "$game" --smoke 150 --probe Ball > report.txt 2> game.log
+          fi
+          tail -n 40 game.log
+          python tools/ci/check_player_report.py --file report.txt --log game.log --title "suite export smoke ${{ matrix.name }}"
+
+      # Live test (blocking): the packaged fm_editor opens the REAL MaterialCraft / TextureCraft PC
+      # apps and drives them over their control channel (command.list + session.inspect).
+      # GPU as in upstream's gpu-parity CI: Linux = Xvfb + Mesa lavapipe (Vulkan, llvmpipe),
+      # Windows = WARP (DX12, Microsoft Basic Render Driver). Hosted macOS runners have no usable
+      # GPU session for a windowed wgpu app, so the macOS suite is covered by the self-test above.
+      - name: Live smoke - fm_editor drives the real MaterialCraft / TextureCraft
+        if: runner.os != 'macOS'
+        env:
+          FM_CRAFT_WAIT: '120'
+          RUST_BACKTRACE: '1'
+          RUST_LOG: 'warn,wgpu_core=warn,wgpu_hal=warn'
+        run: |
+          set +e -o pipefail
+          export FM_CRAFT_LOG_DIR="$PWD/craft-logs"
+          if [ "${{ runner.os }}" = Linux ]; then
+            export WGPU_BACKEND=vulkan WGPU_ADAPTER_NAME=llvmpipe LIBGL_ALWAYS_SOFTWARE=1
+            (vulkaninfo --summary 2>&1 || true) | head -n 30
+            xvfb-run -a -s "-screen 0 1600x1000x24" python tools/ci/craft_live_smoke.py "$SUITE"
+          else
+            export WGPU_BACKEND=dx12 WGPU_ADAPTER_NAME='Microsoft Basic Render Driver' WGPU_DX12_COMPILER=Fxc
+            python tools/ci/craft_live_smoke.py "$SUITE"
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: always() && runner.os != 'macOS'
+        with:
+          name: craft-live-logs-${{ matrix.name }}
+          path: craft-logs/
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Package
+        run: |
+          set -euo pipefail
+          cd dist
+          if [ "${{ matrix.archive }}" = zip ]; then
+            7z a -r "../fm-engine-suite-${{ matrix.name }}.zip" FM-Engine >/dev/null
+          else
+            tar -czf "../fm-engine-suite-${{ matrix.name }}.tar.gz" FM-Engine
+          fi
+          cd .. && ls -la fm-engine-suite-*
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fm-engine-suite-${{ matrix.name }}-host
+          path: fm-engine-suite-${{ matrix.name }}.${{ matrix.archive }}
+          if-no-files-found: error
+          retention-days: 3
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fm-player-template-${{ matrix.name }}
+          path: player-template/
+          if-no-files-found: error
+          retention-days: 3
+
+  # ---------------------------------------------------------------------------
+  # Every suite gets the game players of all three desktop OSes (export any desktop game from
+  # any OS), then the final archives are published.
+  # ---------------------------------------------------------------------------
+  bundle:
+    name: Suite downloads (all export templates)
+    needs: suite
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: fm-player-template-*
+          path: templates
+          merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: fm-engine-suite-*-host
+          path: host
+          merge-multiple: true
+      - name: Add every desktop player to every suite
+        run: |
+          set -euo pipefail
+          ls -R templates
+          for t in windows/fm_player.exe linux/fm_player macos/fm_player; do test -f "templates/$t" || { echo "::error::missing player template $t"; exit 1; }; done
+          chmod +x templates/linux/fm_player templates/macos/fm_player
+          mkdir -p out
+          for a in host/*; do
+            name=$(basename "$a"); rm -rf x; mkdir x
+            case "$name" in
+              *.zip) (cd x && unzip -q "../$a") ;;
+              *.tar.gz) tar -xzf "$a" -C x ;;
+            esac
+            cp -R templates/windows templates/linux templates/macos x/FM-Engine/templates/
+            case "$name" in
+              *.zip) (cd x && zip -qr -X "../out/$name" FM-Engine) ;;
+              *.tar.gz) tar -czf "out/$name" -C x FM-Engine ;;
+            esac
+            echo "$name: $(ls x/FM-Engine/templates | tr '\n' ' ')"
+          done
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fm-engine-suite-windows-x64
+          path: out/fm-engine-suite-windows-x64.zip
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fm-engine-suite-linux-x64
+          path: out/fm-engine-suite-linux-x64.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fm-engine-suite-macos-arm64
+          path: out/fm-engine-suite-macos-arm64.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+      - name: Attach to the release
+        if: github.event_name == 'release'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "${{ github.event.release.tag_name }}" out/* --repo "${{ github.repository }}" --clobber

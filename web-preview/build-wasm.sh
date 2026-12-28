@@ -106,7 +106,7 @@ if [ "$TOOLCHAIN" = zig ]; then
         obj="$OBJ_DIR/$(basename "${src%.cpp}").o"
         echo "  c++ $(basename "$src")"
         # shellcheck disable=SC2086
-        $ZIGCMD c++ -target wasm32-wasi -std=c++17 $OPT "${COMPAT[@]}" "${DEFINES[@]}" "${INCLUDES[@]}" \
+        $ZIGCMD c++ -target wasm32-wasi -std=c++20 $OPT "${COMPAT[@]}" "${DEFINES[@]}" "${INCLUDES[@]}" \
             -c "$src" -o "$obj" >>"$LOG" 2>&1 || fail "compiling $(basename "$src")"
         OBJS+=("$obj")
     done
@@ -116,7 +116,7 @@ if [ "$TOOLCHAIN" = zig ]; then
 elif [ "$TOOLCHAIN" = emcc ]; then
     command -v emcc >/dev/null 2>&1 || fail "emcc not found (eval \"\$(emsdk env)\")"
     EXP_LIST="$(printf '"_%s",' "${EXPORTS[@]}")"
-    emcc "${SOURCES[@]}" "${COMPAT[@]}" "${DEFINES[@]}" "${INCLUDES[@]}" -std=c++17 $OPT $STRIP \
+    emcc "${SOURCES[@]}" "${COMPAT[@]}" "${DEFINES[@]}" "${INCLUDES[@]}" -std=c++20 $OPT $STRIP \
         -sSTANDALONE_WASM=1 --no-entry -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=33554432 \
         -sEXPORTED_FUNCTIONS="[${EXP_LIST%,}]" -sERROR_ON_UNDEFINED_SYMBOLS=1 \
         -o "$OUT" >>"$LOG" 2>&1 || fail "emcc"

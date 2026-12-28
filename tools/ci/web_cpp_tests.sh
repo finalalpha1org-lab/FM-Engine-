@@ -19,7 +19,7 @@ INCS="-I . -I engine -I engine/core -I engine/ecs -I engine/physics -I engine/au
 WEB_SOURCES="engine/rendering/PrimitiveMeshes.cpp engine/rhi/null/NullBackend.cpp
       engine/rhi/BackendFactory.cpp engine/scripting/ClassDB.cpp engine/scripting/ScriptServer.cpp
       engine/animation/AnimationClip.cpp engine/audio/AudioMixer.cpp"
-FLAGS="-std=c++17 -O0 -g -fsanitize=address,undefined -fno-omit-frame-pointer -pthread -w"
+FLAGS="-std=c++20 -O0 -g -fsanitize=address,undefined -fno-omit-frame-pointer -pthread -w"
 OUT="${FM_TEST_OUT:-/tmp/fm-web-cpp-tests}"
 mkdir -p "$OUT/obj" "$OUT/bin" "$OUT/log"
 

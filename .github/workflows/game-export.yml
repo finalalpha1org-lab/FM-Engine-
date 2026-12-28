@@ -1,0 +1,342 @@
+name: Game Export (Web / Windows / Linux / macOS / Android / iOS)
+
+# The FM Engine game export system, end to end on every platform. One sample game (built with
+# the real C++ engine: a ball falling under physics, a script, camera, light) is exported with the
+# shipped exporter (fm_editor --export, desktop/GameExporter.h) and then STARTED on each platform:
+#
+#   web       the exported bundle served by fm_player, player page run in jsdom (engine = Wasm)
+#   windows   <Game>.exe on windows-latest (WebView2)          real window, real WebGL2
+#   linux     <Game> on ubuntu-22.04 under Xvfb (WebKitGTK)    real window, real WebGL2
+#   macos     <Game>.app on macos-latest (WKWebView)           real window, real WebGL2
+#   android   Gradle build -> APK, installed + run on an Android emulator (system WebView)
+#   ios       CMake -> Xcode build -> .app, installed + run on an iOS Simulator (WKWebView)
+#
+# Every run must report "ready" with the main scene playing, frames rendered through the engine's
+# RHI and the ball moved by physics (tools/ci/check_player_report.py). All jobs are blocking.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - 'desktop/**'
+      - 'export/**'
+      - 'web-preview/**'
+      - 'web_main.cpp'
+      - 'engine/**'
+      - 'shared/**'
+      - 'tools/ci/**'
+      - 'tests/desktop_editor_test.cpp'
+      - 'tests/web/player_e2e.cjs'
+      - 'CMakeLists.txt'
+      - '.github/workflows/game-export.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: game-export-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  GAME_NAME: FM Export Smoke
+  GAME_SLUG: FM-Export-Smoke
+  GAME_ID: com.fmengine.fmexportsmoke
+  PYTHONUTF8: '1'
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # The engine (C++ -> Wasm), the player files and the sample game.
+  # ---------------------------------------------------------------------------
+  engine:
+    name: Engine (Wasm) + player + sample game
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install zig 0.14.1
+        run: python -m pip install ziglang==0.14.1
+      - name: Build wasm/fm_engine.js (C++20 -> Wasm)
+        run: FM_WASM_TOOLCHAIN=zig web-preview/build-wasm.sh
+      - name: Verify the engine artifact
+        run: node tools/ci/verify_web_artifact.mjs web-preview
+      - name: Stage the player files
+        run: |
+          set -euo pipefail
+          mkdir -p web/wasm web/js
+          cp web-preview/index.html web-preview/player.html web-preview/player-files.json web/
+          cp web-preview/js/*.js web/js/
+          cp web-preview/wasm/fm_engine.js web/wasm/
+          python - <<'EOF'
+          import json, os
+          l = json.load(open("web/player-files.json"))
+          missing = [f for f in [l["entry"], *l["files"]] if not os.path.isfile(os.path.join("web", f))]
+          assert not missing, f"player files missing: {missing}"
+          print("player files:", l["files"])
+          EOF
+      - name: Sample game (built with the C++ engine)
+        run: node tools/ci/make_sample_game.mjs sample/project.fm web
+      - name: Export logic tests (zip writer, bundle, platforms)
+        run: node --test tests/pm_logic.test.mjs
+      - name: Web export end to end (fm_player serves the bundle, player runs in jsdom)
+        run: |
+          set -o pipefail
+          g++ -std=c++20 -O1 -DFM_EDITOR_NO_WEBVIEW -I. -Idesktop desktop/fm_editor_main.cpp -o fm_editor -pthread
+          g++ -std=c++20 -O1 -DFM_EDITOR_NO_WEBVIEW -I. -Idesktop desktop/fm_player_main.cpp -o fm_player -pthread
+          ./fm_editor --web web --export web --project sample/project.fm --out exports --name "$GAME_NAME" | tee export-web.json
+          ./fm_editor --web web --export linux --project sample/project.fm --out exports --name "$GAME_NAME" | tee export-linux.json
+          npm install --no-save --no-package-lock jsdom@24 >/dev/null
+          FM_GAME_NAME="$GAME_NAME" FM_GAME_EXE="exports/$GAME_SLUG-linux/$GAME_SLUG" node tests/web/player_e2e.cjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: export-engine
+          path: |
+            web/
+            sample/
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fm-game-web
+          path: exports/${{ env.GAME_SLUG }}-web/
+          if-no-files-found: error
+          retention-days: 14
+
+  # ---------------------------------------------------------------------------
+  # Desktop: fm_player template (webview), export, run the exported game in a real window.
+  # ---------------------------------------------------------------------------
+  desktop:
+    name: Desktop ${{ matrix.name }}
+    needs: engine
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: windows, os: windows-latest, exe: .exe }
+          - { name: linux, os: ubuntu-22.04, exe: '' }
+          - { name: macos, os: macos-latest, exe: '' }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@v4
+        with:
+          name: export-engine
+          path: .
+      - name: Linux dependencies (WebKitGTK, Xvfb, Mesa)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev libgtk-3-dev pkg-config \
+            xvfb libgl1-mesa-dri libegl1 libgles2 mesa-utils
+      - name: Build fm_editor + fm_player (C++20, webview)
+        run: |
+          set -o pipefail
+          extra=""
+          [ "${{ runner.os }}" = macOS ] && extra='-DCMAKE_OSX_ARCHITECTURES=arm64;x86_64'
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DFM_TEST_SANITIZERS=OFF $extra 2>&1 | tee cmake.log
+          cmake --build build --config Release --parallel --target fm_editor fm_player desktop_editor_test 2>&1 | tee -a cmake.log \
+            || { python tools/ci/annotate_log.py cmake.log "fm_player ${{ matrix.name }}"; exit 1; }
+          grep -E "webview" cmake.log || true
+          bin=build; [ -d build/Release ] && bin=build/Release
+          echo "BIN=$bin" >> "$GITHUB_ENV"
+          [ "${{ runner.os }}" = macOS ] && lipo -info "$bin/fm_player" || true
+      - name: Desktop host + exporter unit tests
+        run: |
+          set -o pipefail
+          "$BIN/desktop_editor_test${{ matrix.exe }}" 2>&1 | tail -n 20
+      - name: Export the sample game (fm_editor --export ${{ matrix.name }})
+        run: |
+          set +e -o pipefail
+          "$BIN/fm_editor${{ matrix.exe }}" --web web --export ${{ matrix.name }} --project sample/project.fm --out exports \
+            --name "$GAME_NAME" > export.json 2> export.log
+          rc=$?
+          cat export.json export.log
+          if [ $rc != 0 ]; then echo "::error title=export ${{ matrix.name }}::$(tr '\n' ' ' < export.log | cut -c1-2000) $(cat export.json)"; exit 1; fi
+          find "exports" -maxdepth 4 | head -40
+      - name: Run the exported game (real window + WebGL2)
+        env:
+          WEBKIT_DISABLE_DMABUF_RENDERER: '1'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: |
+          set +e -o pipefail
+          dir="exports/$GAME_SLUG-${{ matrix.name }}"
+          case "${{ matrix.name }}" in
+            windows) game="$dir/$GAME_SLUG.exe" ;;
+            linux)   game="$dir/$GAME_SLUG" ;;
+            macos)   game="$dir/$GAME_SLUG.app/Contents/MacOS/$GAME_SLUG" ;;
+          esac
+          if [ "${{ runner.os }}" = Linux ]; then
+            xvfb-run -a -s "-screen 0 1600x1000x24" "$game" --smoke 150 --probe Ball > report.txt 2> game.log
+          else
+            "$game" --smoke 150 --probe Ball > report.txt 2> game.log
+          fi
+          echo "exit $?"
+          cat report.txt
+          tail -n 60 game.log
+          python tools/ci/check_player_report.py --file report.txt --log game.log --title "${{ matrix.name }} export smoke"
+      - name: Package the exported game + the player template
+        if: success()
+        run: |
+          mkdir -p template/${{ matrix.name }}
+          cp "$BIN/fm_player${{ matrix.exe }}" template/${{ matrix.name }}/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fm-game-${{ matrix.name }}
+          path: exports/${{ env.GAME_SLUG }}-${{ matrix.name }}/
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fm-player-${{ matrix.name }}
+          path: template/
+          if-no-files-found: error
+          retention-days: 14
+
+  # ---------------------------------------------------------------------------
+  # Android: Gradle project -> APK -> emulator.
+  # ---------------------------------------------------------------------------
+  android:
+    name: Android (APK on an emulator)
+    needs: engine
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: export-engine
+          path: .
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Build fm_editor (exporter)
+        run: g++ -std=c++20 -O1 -DFM_EDITOR_NO_WEBVIEW -I. -Idesktop desktop/fm_editor_main.cpp -o fm_editor -pthread
+      - name: Export + build the APK (fm_editor --export android)
+        run: |
+          set +e -o pipefail
+          echo "ANDROID_HOME=$ANDROID_HOME"
+          FM_EXPORT_TEMPLATES="$PWD/export" ./fm_editor --web web --export android --project sample/project.fm --out exports \
+            --name "$GAME_NAME" > export.json 2> export.log
+          rc=$?
+          cat export.json; tail -n 80 export.log
+          log="exports/$GAME_SLUG-android/export.log"
+          [ -f "$log" ] && tail -n 60 "$log"
+          if [ $rc != 0 ]; then
+            python - "$log" <<'EOF'
+          import json, sys
+          r = json.load(open("export.json"))
+          print("::error title=android export::" + r.get("error", "")[:3800].replace("\n", " | "))
+          EOF
+            exit 1
+          fi
+          apk="exports/$GAME_SLUG-android/$GAME_SLUG.apk"
+          ls -la "$apk"
+          aapt=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -n1)aapt
+          "$aapt" dump badging "$apk" | head -n 8
+          "$aapt" dump badging "$apk" | grep -q "package: name='$GAME_ID'" || { echo "::error title=android export::APK package id is not $GAME_ID"; exit 1; }
+          "$aapt" list "$apk" | grep -E "^assets/data/(index.html|wasm/fm_engine.js|game/project.fm|game/fmgame.json)$"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fm-game-android
+          path: exports/${{ env.GAME_SLUG }}-android/${{ env.GAME_SLUG }}.apk
+          if-no-files-found: error
+          retention-days: 14
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run the APK on an Android emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash tools/ci/android_smoke.sh "exports/${{ env.GAME_SLUG }}-android/${{ env.GAME_SLUG }}.apk" "${{ env.GAME_ID }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-smoke-logs
+          path: |
+            android-player.log
+            android-screen.png
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # ---------------------------------------------------------------------------
+  # iOS: CMake -> Xcode -> .app -> iOS Simulator.
+  # ---------------------------------------------------------------------------
+  ios:
+    name: iOS (.app on the Simulator)
+    needs: engine
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: export-engine
+          path: .
+      - name: Build fm_editor (exporter)
+        run: clang++ -std=c++20 -O1 -DFM_EDITOR_NO_WEBVIEW -I. -Idesktop desktop/fm_editor_main.cpp -o fm_editor
+      - name: Export + build the iOS app (fm_editor --export ios)
+        run: |
+          set +e -o pipefail
+          xcodebuild -version; cmake --version | head -n1
+          FM_EXPORT_TEMPLATES="$PWD/export" ./fm_editor --web web --export ios --project sample/project.fm --out exports \
+            --name "$GAME_NAME" > export.json 2> export.log
+          rc=$?
+          cat export.json; tail -n 40 export.log
+          log="exports/$GAME_SLUG-ios/export.log"
+          if [ $rc != 0 ]; then
+            [ -f "$log" ] && grep -E "error|Error|BUILD FAILED" "$log" | head -n 30
+            python - <<'EOF'
+          import json
+          r = json.load(open("export.json"))
+          print("::error title=ios export::" + r.get("error", "")[:3800].replace("\n", " | "))
+          EOF
+            exit 1
+          fi
+          app="exports/$GAME_SLUG-ios/$GAME_SLUG.app"
+          ls -la "$app" "$app/data" "$app/data/game"
+          for f in index.html js/player.js wasm/fm_engine.js game/project.fm game/fmgame.json; do
+            test -s "$app/data/$f" || { echo "::error title=ios export::$app/data/$f is missing from the app bundle: $(ls -R "$app" | head -n 40 | tr '\n' ' ')"; exit 1; }
+          done
+          plutil -p "$app/Info.plist" | head -n 30
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$app/Info.plist" | grep -qx "$GAME_ID" || { echo "::error title=ios export::bundle id is not $GAME_ID"; exit 1; }
+          (cd "exports/$GAME_SLUG-ios" && ditto -c -k --keepParent "$GAME_SLUG.app" "$GAME_SLUG-simulator.zip")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fm-game-ios-simulator
+          path: exports/${{ env.GAME_SLUG }}-ios/${{ env.GAME_SLUG }}-simulator.zip
+          if-no-files-found: error
+          retention-days: 14
+      - name: Run the app on an iOS Simulator
+        run: bash tools/ci/ios_smoke.sh "exports/$GAME_SLUG-ios/$GAME_SLUG.app" "$GAME_ID"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-smoke-logs
+          path: |
+            ios-player.log
+            ios-screen.png
+          if-no-files-found: ignore
+          retention-days: 7

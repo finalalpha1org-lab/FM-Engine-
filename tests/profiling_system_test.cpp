@@ -35,7 +35,7 @@ int main() {
         prof.beginFrame();
         // Simulate some work.
         volatile double x = 0;
-        for (int j = 0; j < 1000; ++j) x += j * 0.5;
+        for (int j = 0; j < 1000; ++j) x = x + j * 0.5;
         prof.addDrawCalls(5);
         prof.addTriangles(1000);
         prof.endFrame();
@@ -62,17 +62,17 @@ int main() {
         {
             fm::ScopeProfiler s1("physics");
             volatile double x = 0;
-            for (int j = 0; j < 100; ++j) x += j;
+            for (int j = 0; j < 100; ++j) x = x + j;
         }
         {
             fm::ScopeProfiler s2("render");
             volatile double x = 0;
-            for (int j = 0; j < 500; ++j) x += j;
+            for (int j = 0; j < 500; ++j) x = x + j;
         }
         {
             fm::ScopeProfiler s3("physics");
             volatile double x = 0;
-            for (int j = 0; j < 50; ++j) x += j;
+            for (int j = 0; j < 50; ++j) x = x + j;
         }
 
         prof.endFrame();

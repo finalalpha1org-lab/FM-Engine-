@@ -147,6 +147,14 @@
       const pick = (i) => bytes.subarray(plane * i, plane * (i + 1));
       return { size: s, albedo: pick(0), normal: pick(1), roughness: pick(2), metallic: pick(3), ao: pick(4) };
     }
+    // ABI v4: raw RGBA8 plane (side*side*4) for a material source channel. Throws the C++ reason.
+    materialSetSource(id, channel, side, rgba) {
+      if (!ArrayBuffer.isView(rgba) || rgba.BYTES_PER_ELEMENT !== 1) throw new Error('materialSetSource: rgba must be a Uint8Array');
+      const ok = this._withStr(id || '', (ip, il) => this._withStr(channel || '', (cp, cl) =>
+        this._withBytes(rgba, (p, n) => this.x.fm_editor_material_set_source(ip, il, cp, cl, side | 0, p, n))));
+      if (!ok) throw new Error('material source upload failed: ' + this._outStr(this.x.fm_out_len()));
+      return true;
+    }
     sceneImport(bytes, path) {
       return this._withBytes(bytes, (p, n) => this._withStr(path || '', (pp, pn) => {
         const ok = this.x.fm_editor_scene_import(p, n, pp, pn) !== 0;

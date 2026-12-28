@@ -82,13 +82,18 @@
 
   /* ---------- editor shell ---------- */
   #editor { position: fixed; inset: 0; display: flex; flex-direction: column; overflow: hidden; overscroll-behavior: none; }
-  #topbar { height: 32px; display: flex; align-items: center; padding: 0 6px; gap: 6px; background: var(--bg2); border-bottom: 1px solid var(--line); flex-shrink: 0; overflow: hidden; }
+  /* The top bar is its own stacking context above the workspace: the rows below it (.modes,
+     #scenetabs: overflow-x scrollers; #center: container-type) form their own layers, and iOS
+     Safari composites scrollers above a dropdown that is not raised (Scene/Project menus hidden
+     behind the 2D/3D bar). */
+  #topbar { position: relative; z-index: 200; height: 32px; display: flex; align-items: center; padding: 0 6px; gap: 6px; background: var(--bg2); border-bottom: 1px solid var(--line); flex-shrink: 0; }
   .menus { display: flex; }
   .menu { position: relative; }
   .menu > .mbtn { padding: 4px 9px; border-radius: 3px; cursor: pointer; }
   .menu > .mbtn:hover, .menu.open > .mbtn { background: var(--panel2); }
-  .menu .drop { display: none; position: absolute; top: 100%; left: 0; z-index: 50; min-width: 230px; background: var(--panel);
-    border: 1px solid #3b4352; border-radius: 4px; padding: 4px 0; box-shadow: 0 6px 18px #0008; }
+  .menu .drop { display: none; position: absolute; top: 100%; left: 0; z-index: 210; min-width: 230px; background: var(--panel);
+    border: 1px solid #3b4352; border-radius: 4px; padding: 4px 0; box-shadow: 0 6px 18px #0008;
+    max-height: calc(100vh - 48px); max-height: calc(100dvh - 48px); overflow-y: auto; transform: translateZ(0); will-change: transform; }
   .menu.open .drop { display: block; }
   .drop .mi { display: flex; justify-content: space-between; gap: 16px; padding: 4px 14px; cursor: pointer; white-space: nowrap; }
   .drop .mi:hover { background: var(--sel); }
@@ -411,6 +416,83 @@
   .craft-lic-body { max-height: 56dvh; overflow: auto; overscroll-behavior: contain; background: #141820; border: 1px solid #2d3442; border-radius: 4px; padding: 10px; font-size: 11px; line-height: 1.45; white-space: pre-wrap; color: var(--text); }
   .mc-ch { width: 42px; flex: 0 0 42px; display: flex; flex-direction: column; align-items: center; gap: 1px; background: #1a1f28; border: 1px solid #2d3545; border-radius: 4px; padding: 2px; font-size: 9px; color: var(--dim); }
   .mc-ch canvas { width: 36px; height: 36px; border-radius: 2px; display: block; }
+  /* Real TextureCraft / MaterialCraft apps (craft-apps.js) */
+  #craftappws { flex: 1; display: flex; flex-direction: column; min-height: 0; background: var(--bg); }
+  #craftappws[hidden] { display: none !important; }
+  /* MaterialCraft node graph (built in) */
+  #mcnodews { flex: 1; display: flex; flex-direction: column; min-height: 0; background: var(--bg); }
+  #mcnodews[hidden], .mcn-msg[hidden] { display: none; }
+  .mcn-bar { display: flex; align-items: center; gap: 6px; padding: 4px 8px; border-bottom: 1px solid var(--line); font-size: 12px; flex-wrap: wrap; }
+  .mcn-bar .grow { flex: 1; }
+  .mcn-title { font-weight: 600; color: var(--accent2); }
+  .mcn-body { flex: 1; display: flex; min-height: 0; }
+  .mcn-lib { width: 190px; flex: 0 0 auto; display: flex; flex-direction: column; border-right: 1px solid var(--line); min-height: 0; }
+  .mcn-lib input { margin: 6px; }
+  .mcn-liblist { flex: 1; overflow: auto; font-size: 12px; padding: 0 4px 8px; }
+  .mcn-liblist summary { cursor: pointer; padding: 3px 2px; color: var(--dim); }
+  .mcn-libitem { padding: 2px 10px; cursor: pointer; border-radius: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mcn-libitem:hover { background: var(--bg2, #262b35); color: var(--accent2); }
+  .mcn-stage { flex: 1; position: relative; overflow: hidden; min-width: 0; outline: none; cursor: grab;
+    background-color: #15181e; background-image: radial-gradient(#2a2f3a 1px, transparent 1px); background-size: 20px 20px; }
+  .mcn-wires, .mcn-layer { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+  .mcn-wires { width: 1px; height: 1px; overflow: visible; pointer-events: none; }
+  .mcn-wire { fill: none; stroke: #8fa3c0; stroke-width: 2; }
+  .mcn-wire.tmp { stroke: var(--accent2, #6cf); stroke-dasharray: 5 4; }
+  .mcn-node { position: absolute; background: #232833; border: 1px solid #3a4150; border-radius: 6px; box-shadow: 0 2px 8px #0008; font-size: 11px; cursor: default; }
+  .mcn-node.sel { border-color: var(--accent2, #6cf); box-shadow: 0 0 0 1px var(--accent2, #6cf), 0 2px 10px #000a; }
+  .mcn-node.off { opacity: .55; }
+  .mcn-node.err { border-color: #d05a5a; }
+  .mcn-head { height: 20px; line-height: 20px; padding: 0 8px; background: #2e3543; border-radius: 6px 6px 0 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: move; }
+  .mcn-thumb { width: 64px; height: 64px; margin: 4px auto 0; background: #111; display: flex; align-items: center; justify-content: center; }
+  .mcn-thumb img { width: 64px; height: 64px; image-rendering: pixelated; display: block; }
+  .mcn-port { position: absolute; height: 15px; display: flex; align-items: center; font-size: 10px; color: var(--dim); }
+  .mcn-port::before { content: ''; width: 9px; height: 9px; border-radius: 50%; background: #9ab; border: 1px solid #0006; flex: 0 0 auto; }
+  .mcn-port.in { left: -5px; }
+  .mcn-port.in span { margin-left: 4px; }
+  .mcn-port.out { right: -5px; flex-direction: row-reverse; cursor: crosshair; }
+  .mcn-port.out span { margin-right: 4px; }
+  .mcn-port:hover::before { background: var(--accent2, #6cf); }
+  .mcn-side { width: 260px; flex: 0 0 auto; border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+  .mcn-props { flex: 1 1 55%; overflow: auto; padding: 8px; font-size: 12px; min-height: 0; }
+  .mcn-tc { flex: 0 1 45%; overflow: auto; padding: 8px; font-size: 12px; border-top: 1px solid var(--line); min-height: 0; }
+  .mcn-tc h4 { margin: 0 0 4px; }
+  .mcn-tcrow { display: flex; gap: 4px; flex-wrap: wrap; margin: 4px 0; }
+  .mcn-tclayers { border: 1px solid var(--line); border-radius: 4px; margin: 4px 0; max-height: 160px; overflow: auto; }
+  .mcn-tclayer { display: flex; align-items: center; gap: 4px; padding: 2px 4px; }
+  .mcn-tclayer.sel { background: var(--bg2, #262b35); }
+  .mcn-tclayer .grow { flex: 1; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mcn-props h4 { margin: 0 0 4px; }
+  .mcn-param { display: block; margin: 6px 0; }
+  .mcn-param > span { display: block; color: var(--dim); margin-bottom: 2px; }
+  .mcn-param input[type=number] { width: 70px; }
+  .mcn-row2 { display: flex; gap: 4px; align-items: center; }
+  .mcn-row2 input[type=range] { flex: 1; min-width: 0; }
+  .mcn-vec { display: flex; gap: 3px; }
+  .mcn-vec input { width: 56px; }
+  .mcn-error { color: #e07070; white-space: pre-wrap; }
+  .mcn-msg { flex: 1; overflow: auto; }
+  #craftappws .craft-bar { display: flex; align-items: center; gap: 8px; padding: 4px 8px; border-bottom: 1px solid var(--line); font-size: 12px; flex-wrap: wrap; }
+  #craftappws .craft-title { font-weight: 600; color: var(--accent2); }
+  #craftappws .craft-bar .grow { flex: 1; min-width: 120px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #craftappws .craft-toggle { display: flex; align-items: center; gap: 4px; color: var(--dim); }
+  #craftappws .craft-stage { flex: 1; min-height: 0; position: relative; display: flex; }
+  #craftappws .craft-frame { flex: 1; width: 100%; height: 100%; border: 0; background: #111; display: block; }
+  #craftappws .craft-frame[hidden], #craftappws .craft-msgslot[hidden] { display: none; }
+  #craftappws .craft-msgslot { flex: 1; overflow: auto; }
+  #craftappws .craft-missing { padding: 16px; max-width: 720px; font-size: 13px; line-height: 1.5; }
+  #craftappws .craft-missing h3 { margin: 0 0 8px; font-size: 14px; color: var(--warn, #e0b25e); }
+  #craftappws .craft-missing a { color: var(--accent2); }
+  #craftappws .craft-missing pre { background: #10141a; border: 1px solid var(--line); padding: 6px 8px; border-radius: 4px; }
+  #craftappws .craft-desk { padding: 16px; max-width: 860px; font-size: 13px; line-height: 1.5; }
+  #craftappws .craft-desk h3 { margin: 0 0 6px; font-size: 15px; color: var(--accent2); }
+  #craftappws .craft-desk h4 { margin: 14px 0 4px; font-size: 13px; }
+  #craftappws .craft-desk pre { background: #10141a; border: 1px solid var(--line); padding: 6px 8px; border-radius: 4px; white-space: pre-wrap; word-break: break-all; }
+  #craftappws .craft-desk-actions { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
+  #craftappws .craft-desk-pick { display: inline-flex; gap: 6px; align-items: center; }
+  #craftappws .craft-desk-files td { padding: 2px 10px 2px 0; }
+  #craftappws .craft-status { display: flex; gap: 12px; padding: 3px 8px; border-top: 1px solid var(--line); font-size: 11px; color: var(--ok, #7fd18b); overflow-x: auto; white-space: nowrap; }
+  .mc-ch { display: flex; flex-direction: column; align-items: center; gap: 3px; background: #1a1f28; border: 1px solid #2d3545; border-radius: 4px; padding: 4px; font-size: 10px; color: var(--dim); }
+  .mc-ch canvas { width: 100%; aspect-ratio: 1; border-radius: 3px; display: block; }
   .mc-layers { display: flex; flex-direction: column; gap: 4px; max-height: 150px; overflow: auto; }
   .mc-layer { display: flex; align-items: center; gap: 5px; padding: 4px 6px; background: #1a1e26; border: 1px solid #2e3542; border-radius: 4px; cursor: pointer; font-size: 12px; }
   .mc-layer.sel { background: #283f5c; border-color: #5d95db; }
@@ -606,7 +688,7 @@
       <button type="button" id="pm-rename" disabled>Rename</button>
       <button type="button" class="primary" id="pm-export-dialog" disabled>Export Game…</button>
       <button type="button" id="pm-export" disabled>Export .fm</button>
-      <button type="button" id="pm-export-zip" disabled>Export HTML5 (.zip)</button>
+      <button type="button" id="pm-export-zip" disabled>Export Web Game (.zip)</button>
       <button type="button" id="pm-remove" class="danger" disabled>Remove</button>
     </div>
   </div>
@@ -718,9 +800,14 @@
         <button data-mattab="layered" class="on" role="tab">FM Layered</button>
         <button data-mattab="texturepaint" role="tab">Texture Paint</button>
         <button data-mattab="materialnodes" role="tab">Material Nodes</button>
+        <button data-mattab="mcnodes" role="tab" title="MaterialCraft's node engine, built in (Rust → wasm)">Node Graph (MaterialCraft)</button>
+        <button data-mattab="texturecraft" role="tab" title="The TextureCraft PC app bundled with FM Engine">TextureCraft app</button>
+        <button data-mattab="materialcraft" role="tab" title="The MaterialCraft PC app bundled with FM Engine">MaterialCraft app</button>
       </div>
       <div id="materialws" hidden></div>
       <div id="craftws" hidden></div>
+      <div id="mcnodews" hidden></div>
+      <div id="craftappws" hidden></div>
       <div class="splitter h" data-zone="bottom" title="Drag to resize · double-click to collapse"></div>
       <div class="zone bottom" data-zone="bottom"><div class="ztabs"></div><div class="zbody"></div></div>
     </div>
@@ -845,29 +932,47 @@
 </dialog>
 
 <dialog id="dlg-export-game">
-  <div class="dh">Export Game — Multi-Platform Package</div>
-  <div class="db" style="width:min(600px, 92vw);max-width:92vw;display:flex;flex-direction:column;gap:10px">
-    <div class="dim" style="font-size:12px">Select Target Platform:</div>
+  <div class="dh">Export Game</div>
+  <div class="db" style="width:min(680px, 94vw);max-width:94vw;display:flex;flex-direction:column;gap:10px">
+    <div class="dim" style="font-size:12px">Every export runs your project on the FM Engine C++ runtime (WebAssembly) inside the platform's player.</div>
     <div class="tpl-grid" id="export-platforms-grid"></div>
     <div class="prop"><label for="export-game-name">Game Title</label><input id="export-game-name" type="text" value="FM Game"></div>
-    <div class="prop"><label for="export-app-id">Package ID</label><input id="export-app-id" type="text" value="com.fmengine.game"></div>
-    <div class="row" style="gap:12px">
-      <label class="row" style="gap:5px"><input id="export-fullscreen" type="checkbox" checked> Fullscreen</label>
-      <div class="prop grow" style="margin:0"><label for="export-resolution" style="min-width:65px">Resolution</label>
-        <select id="export-resolution">
-          <option value="1920x1080">1080p (1920×1080)</option>
-          <option value="1280x720" selected>720p (1280×720)</option>
-          <option value="2560x1440">1440p 2K (2560×1440)</option>
-          <option value="3840x2160">4K UHD (3840×2160)</option>
+    <div class="prop"><label for="export-app-id">Package ID</label><input id="export-app-id" type="text" value="com.fmengine.game" spellcheck="false"></div>
+    <div class="prop"><label for="export-version">Version</label><input id="export-version" type="text" value="1.0.0" spellcheck="false"></div>
+    <div class="prop" id="export-desktop-row"><label for="export-resolution">Window</label>
+      <select id="export-resolution">
+        <option value="1920x1080">1920×1080</option>
+        <option value="1280x720" selected>1280×720</option>
+        <option value="2560x1440">2560×1440</option>
+        <option value="1024x768">1024×768</option>
+      </select>
+    </div>
+    <div class="row" id="export-mobile-row" style="gap:12px" hidden>
+      <div class="prop grow" style="margin:0"><label for="export-orientation">Orientation</label>
+        <select id="export-orientation">
+          <option value="landscape" selected>Landscape</option>
+          <option value="portrait">Portrait</option>
+          <option value="sensor">Any (sensor)</option>
         </select>
       </div>
+      <label class="row" style="gap:5px"><input id="export-build" type="checkbox" checked> Build (.apk / .app)</label>
+    </div>
+    <div class="row" id="export-ios-row" style="gap:12px" hidden>
+      <div class="prop grow" style="margin:0"><label for="export-ios-sdk">iOS target</label>
+        <select id="export-ios-sdk">
+          <option value="iphonesimulator" selected>Simulator (no signing)</option>
+          <option value="iphoneos">iPhone / iPad (signed)</option>
+        </select>
+      </div>
+      <div class="prop grow" style="margin:0"><label for="export-ios-team">Team ID</label><input id="export-ios-team" type="text" placeholder="Apple team id (device builds)" spellcheck="false"></div>
     </div>
     <div class="dim mono" id="export-platform-hint" style="font-size:11px;background:#15181f;padding:6px 10px;border-radius:4px;border:1px solid var(--line);line-height:1.4"></div>
+    <pre class="mono" id="export-log" hidden style="font-size:11px;max-height:180px;overflow:auto;background:#101318;padding:6px 10px;border-radius:4px;border:1px solid var(--line);white-space:pre-wrap;margin:0"></pre>
     <div class="derr" id="export-err"></div>
   </div>
   <div class="df">
-    <button type="button" id="export-cancel">Cancel</button>
-    <button type="button" class="primary" id="export-start-btn">Export Package (.zip)</button>
+    <button type="button" id="export-cancel">Close</button>
+    <button type="button" class="primary" id="export-start-btn">Export</button>
   </div>
 </dialog>
 
@@ -892,6 +997,11 @@
 <script src="js/texturecraft-studio.js?v=7.0"></script>
 <script src="js/materialcraft-studio.js?v=7.0"></script>
 <script src="js/craft-host.js?v=7.0"></script>
+<script src="js/desktop-bridge.js?v=1"></script>
+<script src="js/craft-apps.js?v=1"></script>
+<script src="js/materialcraft-bridge.js?v=2"></script>
+<script src="js/texturecraft-bridge.js?v=2"></script>
+<script src="js/mc-node-editor.js?v=2"></script>
 <script src="js/renderer.js?v=5.0"></script>
 <script type="module" src="vendor/vendor-entry.js?v=5.0"></script>
 <script src="js/main.js?v=5.1"></script>

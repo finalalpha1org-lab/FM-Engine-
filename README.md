@@ -1,6 +1,6 @@
 # FM Engine
 
-A high-performance game engine built in C++17, porting and extending
+A high-performance game engine built in C++20, porting and extending
 techniques from the [Godot Engine](https://godotengine.org) (MIT-licensed).
 
 ## Overview
@@ -47,10 +47,13 @@ tests/          Standalone test suite (ASan/UBSan verified)
 ## Building
 
 ```bash
+git submodule update --init --depth 1   # third_party: MaterialCraft, TextureCraft, craft-fonts, webview
 cmake -B build
 cmake --build build
 ctest --test-dir build
 ```
+
+C++20 (`CMAKE_CXX_STANDARD 20`) with GCC 11+, Clang 14+, MSVC 2022 or AppleClang 15+.
 
 The test suite is verified with AddressSanitizer and UndefinedBehaviorSanitizer.
 
@@ -70,6 +73,72 @@ Open `http://localhost:8000`. Scene editing, undo/redo, `.fm` save/load,
 physics and FM Script all run in C++. There is no JavaScript fallback: if the
 Wasm module is missing or fails validation the page shows the error. See
 [docs/WEB_EDITOR.md](docs/WEB_EDITOR.md).
+
+## Desktop Suite (fm_editor + MaterialCraft + TextureCraft)
+
+`fm_editor` is the desktop editor: a native window (webview/webview, MIT) showing the editor
+above, served from disk on 127.0.0.1 by a small C++20 host (`desktop/`). The Materials workspace
+opens the **MaterialCraft** and **TextureCraft** PC apps that ship in the same folder, built from
+their pinned stable sources in `third_party/` (git submodules, MIT OR Apache-2.0) — nothing is
+downloaded at run time:
+
+```
+FM-Engine/
+  fm_editor(.exe)      start here
+  fm_engine(.exe)      engine runtime
+  editor/              editor UI + C++ engine (Wasm)
+  templates/           game export: windows/ linux/ macos/ fm_player, android/, ios/
+  MaterialCraft/       materialcraft(.exe) + materialcraft-cli(.exe)   v0.5.0
+  TextureCraft/        texturecraft(.exe)  + texturecraft-cli(.exe)    v0.7.4
+```
+
+One click starts the real app with `--control <port>` and a per-launch token, so FM can drive
+it over its own JSON-lines control channel; project files are handed over through
+`Documents/FM Engine/Craft/<App>/`, and files saved there are imported back into the project.
+TextureCraft cooks MaterialCraft materials with the bundled `materialcraft-cli`.
+
+Build it locally (needs Rust stable and, on Linux, `libwebkit2gtk-4.1-dev`):
+
+```bash
+tools/build-craft-apps.sh dist/FM-Engine          # cargo build --release --locked, both apps
+cmake -B build && cmake --build build --target fm_editor
+```
+
+GitHub Actions → **FM Engine Suite (desktop .exe)** builds the whole folder for Windows (.zip
+with `fm_editor.exe`), Linux and macOS and attaches it to releases.
+
+## Game Export (Web, Windows, Linux, macOS, Android, iOS)
+
+**Project → Export Game** (Ctrl+E) exports the open project. Every export ships the same runtime:
+the FM game player (`web-preview/player.html` + `js/player.js`) running **the C++ engine compiled
+to WebAssembly** (`wasm/fm_engine.js`, the module the editor uses) on the exported project
+(`game/project.fm`, plus `game/fmgame.json`). Only the host differs:
+
+| Platform | Output | Host (open source / system) |
+|---|---|---|
+| Web / HTML5 | `<Game>_web.zip` (index.html at the root: itch.io, any static host) | the browser |
+| Windows | `<Game>.exe` + `data/` | `fm_player` template, webview/webview (MIT) → WebView2 |
+| Linux | `<Game>` + `data/` | `fm_player`, webview → WebKitGTK 4.1 |
+| macOS | `<Game>.app` (Apple silicon + Intel, ad-hoc signed on a Mac) | `fm_player`, webview → WKWebView |
+| Android | Gradle project + `<Game>.apk` | `export/android` (system WebView; Gradle + Android SDK + JDK 17 build it) |
+| iOS / iPadOS | CMake/Xcode project + `.app` (Simulator) or signed `.ipa` | `export/ios` (WKWebView; Xcode builds it on a Mac) |
+
+The web build is assembled in the editor itself (also on GitHub Pages). Native builds run through
+`fm_editor` (`desktop/GameExporter.h`), which ships the templates in `templates/` and drives the
+platform toolchains — from the Export dialog or the command line:
+
+```bash
+fm_editor --export windows --project MyGame.fm --name "My Game"           # -> Documents/FM Engine/Exports/My-Game-windows/
+fm_editor --export android --project MyGame.fm --app-id com.studio.mygame  # Gradle project + debug APK (or --keystore ...)
+fm_editor --export ios --project MyGame.fm --ios-sdk iphoneos --ios-team ABCDE12345   # on a Mac with Xcode
+```
+
+GitHub Actions → **Game Export** exports one sample game for all six platforms and *runs* each
+export — in a real window on Windows / Linux (Xvfb) / macOS, on an Android emulator and on an iOS
+Simulator — and requires the game to report that its main scene is playing, frames are rendered
+and physics moved the ball (`tools/ci/check_player_report.py`). iPhone device builds and Play
+Store releases need your own Apple team / Android keystore; consoles are not exported (their SDKs
+are under NDA).
 
 ## Licensing
 

@@ -47,6 +47,7 @@
 #include <cctype>
 #include <cctype>
 #include <cstdio>
+#include <cstring>
 #include <string>
 
 namespace fm {

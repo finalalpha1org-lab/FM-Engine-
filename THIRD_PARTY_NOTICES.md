@@ -36,11 +36,55 @@ FM Engine includes built-in **Texture Paint** and **Material Nodes** tools direc
   Ported algorithms: OpenGL/DirectX backward-difference `NormalFromHeight` (`crates/nodes/src/atomic/normal.rs`),
   4-neighbor Laplacian `Sharpen` (`crates/nodes/src/atomic/sharpen.rs`), directional relief `Emboss`
   (`crates/nodes/src/atomic/emboss.rs`), and content-addressed LRU DAG cook caching (25 node types).
+- **Built-in engines (source builds).** `tools/build-craft-bridge.sh` compiles FM's own bridge
+  crates (`tools/materialcraft-bridge`, `tools/texturecraft-bridge`, MIT OR Apache-2.0, written
+  for FM Engine) *inside* the MaterialCraft v0.5.0 (`c913d46dd0d0`) and TextureCraft v0.7.4
+  (`a9bcffc905db`) workspaces. This links their unmodified headless engine crates
+  (`materialcraft-engine`, `texturecraft-engine` and dependencies) into
+  `web-preview/wasm/<app>/fm_<app>_bg.wasm` (web editor Node Graph / TextureCraft stack) and
+  `build/<app>-bridge/libfm_<app>_bridge.a` (native, `-DFM_WITH_MATERIALCRAFT=ON`). The build
+  copies each project's `LICENSE*`, `NOTICE` and `ATTRIBUTION.md` next to the wasm. The
+  licences of their Rust dependencies are the ones recorded in each project's `Cargo.lock` /
+  `NOTICE` (the same set their own web releases ship).
+- The ArtCraft name, wordmark and logos are trademarks of the ArtCraft Team and are **not**
+  covered by the licences above; FM Engine uses the product names only to identify the
+  embedded tools and ships none of their logos.
 - **Material Maker** (`RodZill4/material-maker`, MIT License, https://github.com/RodZill4/material-maker) — design reference and node graph UX patterns for procedural material generation.
 - **Native Desktop & Web Engines**: `engine/material/TexturePaintEngine.h`, `engine/material/MaterialGraphEngine.h`, and `engine/material/LayeredMaterial.h` power the native C++ engine, while `web-preview/js/craft-host.js` and `web-preview/js/material-graph-engine.js` power the matching zero-download Web editor.
 
+## Vendored sources (git submodules in `third_party/`, compiled into the desktop suite)
+
+| Path | Project | Pin | Licence |
+|---|---|---|---|
+| `third_party/materialcraft` | MaterialCraft (ArtCraft Team) | v0.5.0 `c913d46dd0d0` | MIT OR Apache-2.0 (+ `NOTICE`, `ATTRIBUTION.md`) |
+| `third_party/texturecraft` | TextureCraft (ArtCraft Team) | v0.7.4 `a9bcffc905db` | MIT OR Apache-2.0 (+ `NOTICE`, `ATTRIBUTION.md`) |
+| `third_party/craft-fonts` | craft-fonts (fonts the two UIs embed) | `c1db6d1a8ed7` | SIL Open Font License 1.1 per family (`fonts/*/OFL.txt`) |
+| `third_party/webview` | webview/webview (fm_editor's window) | 0.12.0 `3ab4b5d72243` | MIT (Copyright (c) 2017 Serge Zaitsev, (c) 2022 Steffen André Langnes) |
+
+- `tools/build-craft-apps.sh` builds the unmodified MaterialCraft / TextureCraft desktop apps and
+  CLIs (`cargo build --release --locked`, their own `Cargo.lock`) into `MaterialCraft/` and
+  `TextureCraft/` beside `fm_editor`. Each folder's `docs/` carries the project's `README.md`,
+  `LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE`, `ATTRIBUTION.md`, the `OFL-<family>.txt` font notices
+  and `SOURCE.txt` (repository + commit). The Rust dependencies' licences are those recorded in
+  each project's `Cargo.lock` / `NOTICE` — the same set the official releases ship.
+- Browser (no fm_editor): the **TextureCraft app / MaterialCraft app** tabs (`web-preview/js/craft-apps.js`)
+  embed the projects' official web builds, fetched at deploy time by `tools/fetch-craft-web.sh`
+  (pinned version + published SHA-256) together with their `LICENSE-*`, `NOTICE`, `ATTRIBUTION.md`.
+- On Windows `fm_editor` uses the Microsoft Edge WebView2 Runtime installed with Windows; the
+  WebView2 SDK headers (`Microsoft.Web.WebView2` NuGet package 1.0.1150.38, under the licence shipped in that package) are used at build
+  time only, through webview's CMake.
+- **Game export** (`desktop/GameExporter.h`, `templates/`): exported desktop games are `fm_player`
+  (FM Engine code + webview/webview, MIT — its licence is copied into every export's `licenses/`)
+  plus the game bundle (FM Engine's player + engine). The Android template (`export/android`) uses
+  only the Android SDK / Android Gradle Plugin (Apache-2.0) at build time and the system WebView at
+  run time; the iOS template (`export/ios`) uses Apple's UIKit / WebKit frameworks. No third-party
+  code is compiled into exported mobile games. CI-only tools: reactivecircus/android-emulator-runner
+  (Apache-2.0), gradle/actions (MIT), actions/setup-java (MIT).
+- FM Engine starts the craft apps as separate programs and talks to them only through their
+  documented command line and `--control` JSON-lines interface; their code is not modified.
+
 ## License Summary
-All integrated and referenced open-source components adhere to their respective MIT, Apache 2.0, BSD 3-Clause, or Zlib licenses. Users and developers are free to use, modify, and distribute FM Engine and its compiled standalone `.exe` binaries in accordance with these open-source terms.
+All integrated and referenced open-source components adhere to their respective MIT, Apache 2.0, BSD 3-Clause, Zlib or (fonts) SIL Open Font License 1.1 licenses. Users and developers are free to use, modify, and distribute FM Engine and its compiled standalone `.exe` binaries in accordance with these open-source terms.
 
 All trademarks and copyrights remain the property of their respective owners.
 

@@ -43,6 +43,8 @@ function fakeCtx() {
   }, set(_, k, v) { cache[k] = v; return true; } });
 }
 w.HTMLCanvasElement.prototype.getContext = function (t) { return (this._ctx = this._ctx || fakeCtx()); };
+// jsdom has no canvas backend: data URLs are a fixed 1x1 PNG.
+w.HTMLCanvasElement.prototype.toDataURL = function () { return 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='; };
 ok(pageScripts.includes('abi.js') && pageScripts.includes('wasm.js') && pageScripts[pageScripts.length - 1] === 'main.js', 'page scripts: ' + pageScripts.join(' '));
 for (const f of pageScripts) w.eval(fs.readFileSync(ROOT + 'js/' + f, 'utf8'));
 const $ = (id) => d.getElementById(id);
@@ -59,7 +61,7 @@ const fire = (el, type) => el.dispatchEvent(new w.Event(type, { bubbles: true })
 const treeNames = () => [...d.querySelectorAll('#tree .n')].map((n) => n.textContent);
 
 (async () => {
-  await until(() => !$('pm').hidden || !$('boot-error').hidden, 'boot');
+  await until(() => !$('pm').hidden || !$('boot-error').hidden, 'boot', 30000);
   ok($('boot-error').hidden, 'no boot error: ' + $('boot-error').textContent.slice(0, 300));
   // First boot seeds one starter project (main.js); then create an empty 3D project
   // through the template dialog.
@@ -76,6 +78,16 @@ const treeNames = () => [...d.querySelectorAll('#tree .n')].map((n) => n.textCon
   // main.js opens straight into the workspace (no blocking root card); the
   // root buttons stay available inside it.
   ok(treeNames().length === 0 && !!d.querySelector('[data-root="Node3D"]'), 'empty scene, root buttons present');
+  { // Scene/Project menus must draw above the 2D/3D bar and scene tabs (iOS Safari overlap fix)
+    const cs = (el) => w.getComputedStyle(el);
+    const top = $('topbar'), drop = d.querySelector('#menus .menu .drop');
+    ok(cs(top).position === 'relative' && Number(cs(top).zIndex) >= 200, 'top bar is a raised stacking context: ' + cs(top).position + ' z=' + cs(top).zIndex);
+    ok(!!drop && Number(cs(drop).zIndex) > Number(cs(top).zIndex) && /translateZ/.test(cs(drop).transform), 'menu dropdown has its own raised layer: z=' + (drop && cs(drop).zIndex));
+    const m0 = d.querySelector('#menus .menu');
+    m0.firstChild.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+    ok(m0.classList.contains('open') && cs(drop).display === 'block', 'Scene menu opens');
+    d.body.dispatchEvent(new w.MouseEvent('click', { bubbles: true }));
+  }
   click(d.querySelector('[data-root="Node3D"]')); await sleep(30);
   ok(treeNames().length === 1 && $('vpempty').hidden, 'root created: ' + treeNames());
   // Add a RigidBody3D through the Create dialog
@@ -178,23 +190,33 @@ const treeNames = () => [...d.querySelectorAll('#tree .n')].map((n) => n.textCon
   ok(zoneOf('profiler') === 'bottom' && zoneTabs('left').join() === 'hierarchy,assets', 'reset layout');
   // Materials workspace: C++ material maker + built-in TextureCraft / MaterialCraft tabs
   click(d.querySelector('[data-mode="materials"]')); await sleep(60);
-  ok(!$('matbar').hidden && !$('materialws').hidden && $('craftws').hidden, 'materials: layered editor shown');
+  ok(!$('matbar').hidden && !$('materialws').hidden && $('craftws').hidden && $('craftappws').hidden, 'materials: layered editor shown');
   await until(() => d.querySelectorAll('#materialws .mc-presets button').length > 0, 'material editor rendered');
-  ok([...d.querySelectorAll('.mc-presets button')].map((b) => b.textContent).includes('Mossy Brick'), 'preset buttons labelled');
+  ok([...d.querySelectorAll('.mc-presets button')].map((b) => b.textContent).includes('Brick'), 'preset buttons labelled');
   const layersBefore = d.querySelectorAll('.mc-layer').length;
-  click([...d.querySelectorAll('#materialws button')].find((b) => /Add Layer/.test(b.textContent))); await sleep(40);
+  click([...d.querySelectorAll('#materialws button')].find((b) => /^\+ (Add )?Layer$/.test(b.textContent))); await sleep(40);
   ok(d.querySelectorAll('.mc-layer').length === layersBefore + 1, 'add layer via C++ mat.layer.add');
   click(d.querySelector('[data-mattab="texturecraft"]'));
-  await until(() => !$('craftws').hidden && $('materialws').hidden && /TextureCraft/.test($('craftws').textContent), 'texturecraft tab');
+  await until(() => !$('craftappws').hidden && $('craftws').hidden && $('materialws').hidden && /TextureCraft/.test($('craftappws').textContent), 'texturecraft tab');
   const craftHostOk = await (async () => {
     // jsdom has no bundle: the panel must state exactly what is missing (no mock app).
-    for (let i = 0; i < 40 && !d.querySelector('#craftws .craft-missing h3'); i++) await sleep(25);
-    const h3 = d.querySelector('#craftws .craft-missing h3');
-    return !!h3 && /not installed/.test(h3.textContent) && /fetch-craft-web\.sh texturecraft/.test($('craftws').textContent);
+    for (let i = 0; i < 40 && !d.querySelector('#craftappws .craft-missing h3'); i++) await sleep(25);
+    const h3 = d.querySelector('#craftappws .craft-missing h3');
+    return !!h3 && /not installed/.test(h3.textContent) && /fetch-craft-web\.sh texturecraft/.test($('craftappws').textContent);
   })();
   ok(craftHostOk, 'craft bundle missing -> exact install instructions');
+  click(d.querySelector('[data-mattab="texturepaint"]'));
+  await until(() => !$('craftws').hidden && $('craftappws').hidden && $('materialws').hidden && /Texture Paint/.test($('craftws').textContent), 'built-in Texture Paint studio tab');
+  click(d.querySelector('[data-mattab="mcnodes"]'));
+  await until(() => !$('mcnodews').hidden && $('craftws').hidden && $('craftappws').hidden && $('materialws').hidden, 'node graph tab');
+  const mcMissing = await (async () => {
+    for (let i = 0; i < 80 && !d.querySelector('#mcnodews .craft-missing h3'); i++) await sleep(25);
+    const t = $('mcnodews').textContent;
+    return /not available/.test(t) && /manifest\.json/.test(t) && /build-craft-bridge\.sh/.test(t);
+  })();
+  ok(mcMissing, 'MaterialCraft engine missing -> exact error + build command (no mock graph)');
   click(d.querySelector('[data-mattab="layered"]')); await sleep(30);
-  ok(!$('materialws').hidden && $('craftws').hidden, 'back to layered editor');
+  ok(!$('materialws').hidden && $('craftws').hidden && $('craftappws').hidden, 'back to layered editor');
   click(d.querySelector('[data-mode="3d"]')); await sleep(30);
   // Palette
   key('P', { ctrlKey: true, shiftKey: true }); await until(() => $('dlg-palette').open, 'palette');
@@ -206,6 +228,39 @@ const treeNames = () => [...d.querySelectorAll('#tree .n')].map((n) => n.textCon
   click([...d.querySelectorAll('.mi')].find((m) => /Project Settings/.test(m.textContent))); await sleep(20);
   ok($('dlg-settings').open && /default_gravity/.test($('settings-body').textContent), 'settings dialog');
   click($('settings-close'));
+  // Export Game dialog: six platforms; Web builds a playable zip (player + C++ engine + project).
+  {
+    let zipBytes = null;
+    const realZip = w.FMPMHelpers.createStoredZip;
+    w.FMPMHelpers.createStoredZip = (files, date) => (zipBytes = realZip(files, date));
+    click([...d.querySelectorAll('.mi')].find((m) => /Export Game \(/.test(m.textContent))); await sleep(20);
+    ok($('dlg-export-game').open, 'export dialog opens from the Project menu');
+    const tiles = [...d.querySelectorAll('#export-platforms-grid .tpl-card')].map((b) => b.getAttribute('data-platform'));
+    ok(tiles.join() === 'web,windows,linux,macos,android,ios', 'export platforms: ' + tiles);
+    ok($('export-game-name').value === 'Test Game' && $('export-app-id').value === 'com.fmengine.testgame', 'title + package id prefilled: ' + $('export-app-id').value);
+    click(d.querySelector('#export-platforms-grid [data-platform=windows]')); await sleep(10);
+    ok($('export-start-btn').disabled && /desktop app/.test($('export-platform-hint').textContent), 'native export in the browser: disabled with the reason');
+    click(d.querySelector('#export-platforms-grid [data-platform=android]')); await sleep(10);
+    ok(!$('export-mobile-row').hidden && $('export-desktop-row').hidden, 'mobile options for Android');
+    click(d.querySelector('#export-platforms-grid [data-platform=web]')); await sleep(10);
+    ok(!$('export-start-btn').disabled, 'web export enabled');
+    $('export-app-id').value = 'bad id'; click($('export-start-btn')); await sleep(10);
+    ok(/reverse-DNS/.test($('export-err').textContent), 'invalid package id refused');
+    $('export-app-id').value = 'com.studio.testgame';
+    click($('export-start-btn'));
+    await until(() => /Done:/.test($('export-log').textContent) || $('export-err').textContent, 'web export finished');
+    ok(!$('export-err').textContent, 'web export error: ' + $('export-err').textContent);
+    const files = zipBytes ? w.FMPMHelpers.readStoredZip(zipBytes) : {};
+    const names = Object.keys(files).sort();
+    ok(['game/fmgame.json', 'game/project.fm', 'index.html', 'js/player.js', 'js/renderer.js', 'js/wasm.js', 'wasm/fm_engine.js'].every((n) => names.includes(n)), 'web zip contents: ' + names);
+    const cfg = files['game/fmgame.json'] ? JSON.parse(new TextDecoder().decode(files['game/fmgame.json'])) : {};
+    ok(cfg.format === 'fm-game-1' && cfg.name === 'Test Game' && cfg.appId === 'com.studio.testgame', 'fmgame.json: ' + JSON.stringify(cfg));
+    ok(files['game/project.fm'] && String.fromCharCode(...files['game/project.fm'].subarray(0, 6)) === 'FMPROJ', 'project.fm is the C++ project archive');
+    ok(files['index.html'] && /js\/player\.js/.test(new TextDecoder().decode(files['index.html'])), 'index.html is the game player');
+    w.FMPMHelpers.createStoredZip = realZip;
+    click($('export-cancel')); await sleep(10);
+    ok(!$('dlg-export-game').open, 'export dialog closes');
+  }
   // Quit to PM, project listed, then Run from PM
   click([...d.querySelectorAll('.mi')].find((m) => /Quit to Project List/.test(m.textContent)));
   // The material edit above made the project dirty: Quit asks, "Save & Exit".

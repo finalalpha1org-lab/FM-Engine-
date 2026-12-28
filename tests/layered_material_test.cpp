@@ -132,6 +132,76 @@ int main() {
         check(same == 1, "new layer id does not collide after load");
     }
 
+    // ---- MaterialSource: MaterialCraft / TextureCraft maps under the layer stack ----
+    {
+        LayeredMaterial m;
+        m.applyPreset("clean_pbr");
+        check(!m.removeLayer(m.layers().front().id), "no source: the last layer stays");
+        m.source.kind = "materialcraft";
+        m.source.document = "res://materials/materialcraft/Brick.mcraft";
+        m.source.graph = 0;
+        m.clearLayers();
+        check(m.layerCount() == 0, "source-backed material may have no layers");
+
+        const int S = 8;
+        std::vector<std::uint8_t> red(S * S * 4), rough(S * S * 4), flatN(S * S * 4), tilted(S * S * 4);
+        for (int i = 0; i < S * S; ++i) {
+            red[i * 4 + 0] = 200; red[i * 4 + 1] = 40; red[i * 4 + 2] = 20; red[i * 4 + 3] = 255;
+            const std::uint8_t r = std::uint8_t((i % S) < S / 2 ? 50 : 230);
+            rough[i * 4 + 0] = rough[i * 4 + 1] = rough[i * 4 + 2] = r; rough[i * 4 + 3] = 255;
+            flatN[i * 4 + 0] = 128; flatN[i * 4 + 1] = 128; flatN[i * 4 + 2] = 255; flatN[i * 4 + 3] = 255;
+            tilted[i * 4 + 0] = 220; tilted[i * 4 + 1] = 128; tilted[i * 4 + 2] = 200; tilted[i * 4 + 3] = 255;
+        }
+        check(!m.source.setPlane("baseColor", S, red.data(), red.size() - 1), "plane size is validated");
+        check(!m.source.setPlane("albedo", S, red.data(), red.size()), "unknown channel rejected");
+        check(m.source.setPlane("baseColor", S, red.data(), red.size()) &&
+              m.source.setPlane("roughness", S, rough.data(), rough.size()), "planes accepted");
+
+        BakedMaterialMaps b = m.bakeChannels(S, S);
+        const std::uint8_t* px = b.albedo.data();
+        check(px[0] == 200 && px[1] == 40 && px[2] == 20, "albedo comes from the source baseColor");
+        check(b.roughness.data()[0] == 50 && b.roughness.data()[S - 1] == 230, "roughness texels follow the source plane");
+        check(b.metallic.data()[0] == 0, "missing channel keeps the default");
+
+        m.source.setPlane("normal", S, tilted.data(), tilted.size());
+        b = m.bakeChannels(S, S);
+        check(b.normal.data()[0] > 200 && b.normal.data()[1] >= 126 && b.normal.data()[1] <= 130,
+              "source normal is used when no layer adds relief");
+
+        // A layer on top blends over the source instead of replacing it.
+        MaterialLayer coat; coat.id.clear(); coat.pattern = "solid"; coat.opacity = 0.5f;
+        coat.baseColor = coat.accentColor = Vec4(0.0f, 0.0f, 1.0f, 1.0f);
+        m.addLayer(coat);
+        b = m.bakeChannels(S, S);
+        check(b.albedo.data()[0] > 80 && b.albedo.data()[0] < 120 && b.albedo.data()[2] > 120, "layer composites over the source");
+
+        // A different plane size drops the stale planes.
+        std::vector<std::uint8_t> big(16 * 16 * 4, 255);
+        m.source.setPlane("height", 16, big.data(), big.size());
+        check(m.source.size == 16 && m.source.planes.size() == 1, "resized source keeps one consistent size");
+
+        m.source.files["baseColor"] = "res://textures/materialcraft/Brick_baseColor.png";
+        m.source.revision = "rev-1";
+        LayeredMaterial r;
+        check(LayeredMaterial::fromValue(m.toJsonValue(), r), "source round-trip parse");
+        check(r.source.kind == "materialcraft" && r.source.document == m.source.document && r.source.graph == 0 &&
+              r.source.revision == "rev-1" && r.source.files.at("baseColor") == m.source.files.at("baseColor"),
+              "source reference restored");
+        check(r.source.planes.empty() && r.source.size == 0, "planes are runtime data (not serialized)");
+        check(r.layerCount() == 1, "layers over the source restored");
+
+        LayeredMaterial only;
+        only.source.kind = "materialcraft"; only.source.document = "res://a.mcraft"; only.clearLayers();
+        LayeredMaterial only2;
+        check(LayeredMaterial::fromValue(only.toJsonValue(), only2) && only2.layerCount() == 0 && only2.source.active(),
+              "empty stack round-trips for a source-backed material");
+
+        JsonValue bad = JsonValue::makeObject({{"source", JsonValue::makeObject({{"kind", JsonValue::makeString("bogus")}})}});
+        LayeredMaterial b2;
+        check(LayeredMaterial::fromValue(bad, b2) && !b2.source.active(), "unknown source kind ignored");
+        (void)flatN;
+    }
+
     // ---- MaterialCraft C++ DAG + cache + 32 TextureCraft blend modes ----
     {
         check(MaterialGraphEngine::supportedKinds().size() == 25, "25 MaterialCraft-parity node kinds registered");

@@ -42,12 +42,13 @@ jobs:
         run: |
           for f in web-preview/js/*.js tests/web/*.cjs; do node --check "$f"; done
           node --check tests/web/e2e_wasm.mjs
+          node --check tests/web/craft_bridge_wasm.mjs
           node --check tools/ci/verify_web_artifact.mjs
 
       - name: Native build of the Wasm bridge (web_main.cpp)
         run: |
           # Same translation units and defines as web-preview/build-wasm.sh.
-          g++ -std=c++17 -O1 -DFM_WEBAUDIO $FM_INCS web_main.cpp engine/rendering/PrimitiveMeshes.cpp \
+          g++ -std=c++20 -O1 -DFM_WEBAUDIO $FM_INCS web_main.cpp engine/rendering/PrimitiveMeshes.cpp \
               engine/rhi/null/NullBackend.cpp engine/rhi/BackendFactory.cpp \
               engine/scripting/ClassDB.cpp engine/scripting/ScriptServer.cpp \
               engine/animation/AnimationClip.cpp engine/audio/AudioMixer.cpp -o /tmp/web_main_native
@@ -74,11 +75,93 @@ jobs:
           if-no-files-found: ignore
 
   # ---------------------------------------------------------------------------
+  # 1c. Built-in MaterialCraft node engine + TextureCraft layer engine (pure
+  #     Rust, MIT OR Apache-2.0): the FM bridge crates compiled inside each
+  #     app's workspace at the pinned tag (tools/build-craft-bridge.sh).
+  #     cargo test -> wasm (web editor) -> for MaterialCraft also the native
+  #     static library + the C++ integration test against the real engine.
+  # ---------------------------------------------------------------------------
+  craft-bridges:
+    needs: validate
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [materialcraft, texturecraft]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true   # the apps' source: third_party/<app> (pinned stable tag)
+
+      - name: Rust stable + wasm32 target
+        run: |
+          rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
+          rustup default stable
+          rustc --version && cargo --version
+
+      - name: Cache cargo + app build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/wasm-bindgen
+            build/${{ matrix.app }}-src/target
+          key: craft-bridge-${{ matrix.app }}-${{ hashFiles(format('tools/{0}-bridge/**', matrix.app), 'tools/build-craft-bridge.sh') }}
+          restore-keys: craft-bridge-${{ matrix.app }}-
+
+      - name: cargo test (bridge against the real ${{ matrix.app }} engine)
+        env:
+          CARGO_TERM_COLOR: never
+        run: |
+          set -o pipefail
+          tools/build-craft-bridge.sh ${{ matrix.app }} test 2>&1 | tee /tmp/craft-test.log \
+            || { python3 tools/ci/annotate_log.py /tmp/craft-test.log "${{ matrix.app }} cargo test"; exit 1; }
+
+      - name: wasm-bindgen-cli (version from the app's Cargo.lock)
+        run: |
+          v=$(python3 -c "import re;print(re.search(r'name = \"wasm-bindgen\"\nversion = \"([^\"]+)\"', open('build/${{ matrix.app }}-src/Cargo.lock').read()).group(1))")
+          have=$( (wasm-bindgen --version 2>/dev/null || true) | awk '{print $2}')
+          [ "$have" = "$v" ] || cargo install wasm-bindgen-cli --version "$v" --locked --force
+          wasm-bindgen --version
+
+      - name: Build the web bridge (wasm)
+        env:
+          CARGO_TERM_COLOR: never
+        run: |
+          set -o pipefail
+          tools/build-craft-bridge.sh ${{ matrix.app }} web 2>&1 | tee /tmp/craft-web.log \
+            || { python3 tools/ci/annotate_log.py /tmp/craft-web.log "${{ matrix.app }} wasm"; exit 1; }
+
+      - name: Upload the web bridge
+        uses: actions/upload-artifact@v4
+        with:
+          name: craft-bridge-${{ matrix.app }}
+          path: web-preview/wasm/${{ matrix.app }}/
+          if-no-files-found: error
+
+      - name: Native static library + C++ integration test
+        if: matrix.app == 'materialcraft'
+        run: |
+          set -o pipefail
+          tools/build-craft-bridge.sh materialcraft native 2>&1 | tee /tmp/craft-native.log \
+            || { python3 tools/ci/annotate_log.py /tmp/craft-native.log "materialcraft native"; exit 1; }
+          g++ -std=c++20 -O1 $FM_INCS -I tools/materialcraft-bridge/include tests/materialcraft_bridge_test.cpp \
+              build/materialcraft-bridge/libfm_materialcraft_bridge.a $(cat build/materialcraft-bridge/link-flags.txt) \
+              -o /tmp/materialcraft_bridge_test 2>&1 | tee /tmp/mcb-build.log \
+            || { python3 tools/ci/annotate_log.py /tmp/mcb-build.log "materialcraft_bridge_test link"; exit 1; }
+          /tmp/materialcraft_bridge_test 2>&1 | tee /tmp/mcb-test.log \
+            || { python3 tools/ci/annotate_log.py /tmp/mcb-test.log "materialcraft_bridge_test"; exit 1; }
+
+  # ---------------------------------------------------------------------------
   # 2. Build: C++ editor -> fm_editor.wasm (zig, WASI reactor), test it in
   #    Node through the real loader + a jsdom UI run, assemble the site.
   # ---------------------------------------------------------------------------
   build:
-    needs: [validate, cpp-tests]
+    # The craft bridges are built in parallel; a failed bridge build fails its own job (red) but
+    # does not block the site: the Node Graph tab then shows the exact missing-file error.
+    needs: [validate, cpp-tests, craft-bridges]
+    if: ${{ always() && needs.validate.result == 'success' && needs.cpp-tests.result == 'success' }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -108,6 +191,30 @@ jobs:
           npm install --no-save --no-package-lock jsdom@24 fake-indexeddb@6
           node tests/web/ui_smoke.cjs
 
+      - name: Node graph + TextureCraft stack UI test (jsdom, real Wasm)
+        run: node tests/web/mc_node_editor_test.cjs
+
+      - name: Download the MaterialCraft / TextureCraft web bridges
+        uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: craft-bridge-*
+          path: craft-bridges
+
+      - name: Built-in MaterialCraft / TextureCraft engines (real bridge wasm + C++ editor wasm)
+        run: |
+          apps=""
+          for app in materialcraft texturecraft; do
+            if [ -s "craft-bridges/craft-bridge-$app/manifest.json" ]; then
+              rm -rf "web-preview/wasm/$app" && cp -R "craft-bridges/craft-bridge-$app" "web-preview/wasm/$app"
+              apps="$apps $app"
+            else
+              echo "::warning::$app bridge was not built in this run (see the craft-bridges job)"
+            fi
+          done
+          [ -n "$apps" ] || { echo "no bridge built; skipping"; exit 0; }
+          node tests/web/craft_bridge_wasm.mjs $apps
+
       - name: Upload build log on failure
         if: failure()
         uses: actions/upload-artifact@v4
@@ -127,11 +234,21 @@ jobs:
           mkdir -p _site/js _site/wasm
           cp -R web-preview/craft _site/craft
           test -s _site/craft/manifest.json || { echo "::error::craft manifest missing"; exit 1; }
-          cp web-preview/index.html _site/
+          cp web-preview/index.html web-preview/player.html web-preview/player-files.json _site/
           cp web-preview/js/*.js _site/js/
+          # js/main.js imports vendor/vendor-entry.js (zip/glTF/image codecs) at start-up.
+          cp -R web-preview/vendor _site/vendor
           # The page loads only the single-file module (no separate .wasm fetch).
           cp web-preview/wasm/fm_engine.js _site/wasm/
-          for f in index.html js/abi.js js/wasm.js js/main.js js/renderer.js wasm/fm_engine.js; do
+          for app in materialcraft texturecraft; do
+            if [ -s "craft-bridges/craft-bridge-$app/manifest.json" ]; then
+              cp -R "craft-bridges/craft-bridge-$app" "_site/wasm/$app"
+              echo "bridge $app: $(cat _site/wasm/$app/manifest.json)"
+            else
+              echo "::warning::$app bridge not built in this run; the editor will show the exact missing-file error"
+            fi
+          done
+          for f in index.html player.html player-files.json js/abi.js js/wasm.js js/main.js js/renderer.js js/player.js wasm/fm_engine.js; do
             test -s "_site/$f" || { echo "::error::_site/$f missing"; exit 1; }
           done
           node tools/ci/verify_web_artifact.mjs _site

@@ -7,7 +7,7 @@ project(FMEngine LANGUAGES CXX)
 enable_testing()
 
 # ---- Global compiler settings --------------------------------------------
-set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
@@ -1542,4 +1542,100 @@ target_link_libraries(layered_material_test PRIVATE FMEngineCore)
 fm_test_flags(layered_material_test -fsanitize=address,undefined -fno-omit-frame-pointer -g)
 fm_test_link_sanitizers(layered_material_test)
 
+# MaterialCraft node engine (pure Rust, MIT OR Apache-2.0) linked natively through the FM bridge.
+# Build the library first:  tools/build-craft-bridge.sh materialcraft native
+option(FM_WITH_MATERIALCRAFT "Link the MaterialCraft node engine (build/materialcraft-bridge)" OFF)
+if(FM_WITH_MATERIALCRAFT)
+    set(FM_MC_BRIDGE_DIR "${CMAKE_SOURCE_DIR}/build/materialcraft-bridge")
+    if(NOT EXISTS "${FM_MC_BRIDGE_DIR}/libfm_materialcraft_bridge.a" OR NOT EXISTS "${FM_MC_BRIDGE_DIR}/link-flags.txt")
+        message(FATAL_ERROR "FM_WITH_MATERIALCRAFT: ${FM_MC_BRIDGE_DIR}/libfm_materialcraft_bridge.a not found - run tools/build-craft-bridge.sh materialcraft native")
+    endif()
+    file(READ "${FM_MC_BRIDGE_DIR}/link-flags.txt" _fm_mc_flags)
+    string(STRIP "${_fm_mc_flags}" _fm_mc_flags)
+    separate_arguments(_fm_mc_flags UNIX_COMMAND "${_fm_mc_flags}")
+    add_library(fm_materialcraft STATIC IMPORTED GLOBAL)
+    set_target_properties(fm_materialcraft PROPERTIES
+        IMPORTED_LOCATION "${FM_MC_BRIDGE_DIR}/libfm_materialcraft_bridge.a"
+        INTERFACE_INCLUDE_DIRECTORIES "${CMAKE_SOURCE_DIR}/tools/materialcraft-bridge/include"
+        INTERFACE_COMPILE_DEFINITIONS "FM_WITH_MATERIALCRAFT=1"
+        INTERFACE_LINK_LIBRARIES "${_fm_mc_flags}")
+    add_executable(materialcraft_bridge_test tests/materialcraft_bridge_test.cpp)
+    target_link_libraries(materialcraft_bridge_test PRIVATE FMEngineCore fm_materialcraft)
+    add_test(NAME materialcraft_bridge_test COMMAND materialcraft_bridge_test)
+endif()
 
+
+
+# ---- Desktop editor: fm_editor(.exe) ----------------------------------------
+# A native window (webview/webview 0.12.0, MIT, third_party/webview: WebView2 on Windows,
+# WKWebView on macOS, WebKitGTK on Linux) showing the FM editor, served from <exe>/editor by a
+# loopback-only C++20 host (desktop/*.h) that also launches the bundled MaterialCraft /
+# TextureCraft PC apps. Without a webview (FM_DESKTOP_WEBVIEW=OFF, or Linux without
+# webkit2gtk-4.1) fm_editor opens the same editor in the system browser instead.
+option(FM_BUILD_DESKTOP_EDITOR "Build fm_editor, the native desktop editor" ON)
+option(FM_DESKTOP_WEBVIEW "Give fm_editor its own window through the system webview" ON)
+if(FM_BUILD_DESKTOP_EDITOR)
+    find_package(Threads REQUIRED)
+    add_executable(fm_editor WIN32 desktop/fm_editor_main.cpp)
+    target_include_directories(fm_editor PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/desktop)
+    target_link_libraries(fm_editor PRIVATE Threads::Threads)
+    target_compile_definitions(fm_editor PRIVATE "FM_SOURCE_DIR=\"${CMAKE_SOURCE_DIR}\"")
+    if(WIN32)
+        target_link_libraries(fm_editor PRIVATE ws2_32 shell32 ole32 user32)
+    endif()
+
+    set(_fm_webview OFF)
+    if(FM_DESKTOP_WEBVIEW AND EXISTS "${CMAKE_SOURCE_DIR}/third_party/webview/CMakeLists.txt")
+        set(_fm_webview ON)
+        if(UNIX AND NOT APPLE)
+            find_package(PkgConfig QUIET)
+            if(NOT PKG_CONFIG_FOUND)
+                set(_fm_webview OFF)
+            else()
+                pkg_check_modules(_FM_WEBKIT QUIET webkit2gtk-4.1)
+                if(NOT _FM_WEBKIT_FOUND)
+                    set(_fm_webview OFF)
+                endif()
+            endif()
+            if(NOT _fm_webview)
+                message(STATUS "fm_editor: webkit2gtk-4.1 not found (apt install libwebkit2gtk-4.1-dev) - the editor opens in the system browser")
+            endif()
+        endif()
+    endif()
+    # fm_player(.exe): the desktop game player = the export template for Windows / Linux / macOS games
+    # (an exported game is fm_player renamed + data/; see desktop/GameExporter.h).
+    add_executable(fm_player WIN32 desktop/fm_player_main.cpp)
+    target_include_directories(fm_player PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/desktop)
+    target_link_libraries(fm_player PRIVATE Threads::Threads)
+    if(WIN32)
+        target_link_libraries(fm_player PRIVATE ws2_32 shell32 ole32 user32)
+    endif()
+
+    if(_fm_webview)
+        foreach(_o WEBVIEW_BUILD_TESTS WEBVIEW_BUILD_EXAMPLES WEBVIEW_BUILD_DOCS WEBVIEW_INSTALL_DOCS WEBVIEW_INSTALL_TARGETS
+                   WEBVIEW_ENABLE_CHECKS WEBVIEW_ENABLE_PACKAGING WEBVIEW_BUILD_SHARED_LIBRARY WEBVIEW_BUILD_STATIC_LIBRARY)
+            set(${_o} OFF CACHE BOOL "" FORCE)
+        endforeach()
+        add_subdirectory(third_party/webview EXCLUDE_FROM_ALL)
+        target_link_libraries(fm_editor PRIVATE webview::core)
+        target_link_libraries(fm_player PRIVATE webview::core)
+        message(STATUS "fm_editor / fm_player: native window via webview/webview")
+    else()
+        target_compile_definitions(fm_editor PRIVATE FM_EDITOR_NO_WEBVIEW=1)
+        target_compile_definitions(fm_player PRIVATE FM_EDITOR_NO_WEBVIEW=1)
+    endif()
+
+    # Tests: the desktop host + launcher against a stand-in that speaks the craft apps' --control protocol.
+    add_executable(fake_craft_app tests/desktop/fake_craft_app.cpp)
+    target_include_directories(fake_craft_app PRIVATE ${CMAKE_SOURCE_DIR})
+    add_executable(desktop_editor_test tests/desktop_editor_test.cpp)
+    target_include_directories(desktop_editor_test PRIVATE ${CMAKE_SOURCE_DIR})
+    target_link_libraries(desktop_editor_test PRIVATE Threads::Threads)
+    fm_test_flags(desktop_editor_test -Wall -Wextra -fsanitize=address,undefined -fno-omit-frame-pointer)
+    fm_test_link_sanitizers(desktop_editor_test)
+    if(WIN32)
+        target_link_libraries(fake_craft_app PRIVATE ws2_32)
+        target_link_libraries(desktop_editor_test PRIVATE ws2_32 shell32 ole32)
+    endif()
+    add_test(NAME desktop_editor_test COMMAND desktop_editor_test $<TARGET_FILE:fake_craft_app>)
+endif()

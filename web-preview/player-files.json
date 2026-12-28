@@ -1,0 +1,14 @@
+{
+  "format": "fm-player-files-1",
+  "comment": "Files of the FM Engine game player (player.html is written as index.html). Used by every exporter: the editor (web zip), fm_editor --export and the native templates.",
+  "entry": "player.html",
+  "files": [
+    "js/abi.js",
+    "js/wasm.js",
+    "js/material-graph-engine.js",
+    "js/env-mat-helpers.js",
+    "js/renderer.js",
+    "js/player.js",
+    "wasm/fm_engine.js"
+  ]
+}

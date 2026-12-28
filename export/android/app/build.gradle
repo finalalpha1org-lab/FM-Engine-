@@ -1,0 +1,49 @@
+// The exported game's identity comes from ../fm-export.properties (written by the exporter).
+plugins {
+    id 'com.android.application'
+}
+
+def fm = new Properties()
+def fmFile = rootProject.file('fm-export.properties')
+if (fmFile.exists()) fmFile.withReader('UTF-8') { fm.load(it) }
+def hasKeystore = fm.getProperty('keystore', '').trim()
+
+android {
+    namespace 'com.fmengine.player'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId fm.getProperty('applicationId', 'com.fmengine.game')
+        minSdk 24
+        targetSdk 34
+        versionCode fm.getProperty('versionCode', '1').toInteger()
+        versionName fm.getProperty('versionName', '1.0.0')
+        manifestPlaceholders = [
+            appName          : fm.getProperty('appName', 'FM Game'),
+            screenOrientation: fm.getProperty('screenOrientation', 'sensorLandscape'),
+        ]
+    }
+
+    signingConfigs {
+        if (hasKeystore) {
+            release {
+                storeFile file(fm.getProperty('keystore'))
+                storePassword fm.getProperty('keystorePassword', '')
+                keyAlias fm.getProperty('keyAlias', '')
+                keyPassword fm.getProperty('keyPassword', '')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (hasKeystore) signingConfig signingConfigs.release
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}

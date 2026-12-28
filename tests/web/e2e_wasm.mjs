@@ -295,6 +295,24 @@ globalThis.fetch = realFetch;
   const nm = ed.command('mat.new', { name: 'Tmp', preset: 'brushed_steel' });
   ok(nm.ok && nm.id && ed.snapshot().materials.find((m) => m.id === nm.id).preset === 'brushed_steel', 'mat.new returns id + preset');
   ok(ed.command('mat.delete', { id: nm.id }).ok && !ed.snapshot().materials.some((m) => m.id === nm.id), 'mat.delete');
+  // ABI v4: MaterialCraft / TextureCraft maps as the material source (C++ LayeredMaterial)
+  ok(ed.abiManifest().abi === 4 && typeof x.fm_editor_material_set_source === 'function', 'ABI v4 export');
+  const srcMat = ed.command('mat.new', { name: 'MC Source' });
+  const srcPx = new Uint8Array(16 * 16 * 4);
+  for (let i = 0; i < 256; i++) srcPx.set([30, 160, 90, 255], i * 4);
+  let srcErr = ''; try { ed.materialSetSource(srcMat.id, 'baseColor', 16, srcPx); } catch (e) { srcErr = e.message; }
+  ok(/mat\.source\.set/.test(srcErr), 'plane before mat.source.set -> exact C++ error: ' + srcErr);
+  ok(ed.command('mat.source.set', { id: srcMat.id, kind: 'materialcraft', document: 'res://materials/materialcraft/E2E.mcraft', graph: 0 }).ok, 'mat.source.set');
+  ok(ed.materialSetSource(srcMat.id, 'baseColor', 16, srcPx) === true, 'plane upload');
+  srcErr = ''; try { ed.materialSetSource(srcMat.id, 'baseColor', 16, srcPx.subarray(0, 100)); } catch (e) { srcErr = e.message; }
+  ok(/16x16 RGBA8|bytes/.test(srcErr), 'short plane rejected with the exact reason: ' + srcErr);
+  const srcBake = ed.materialBake(srcMat.id, 16);
+  ok(srcBake.albedo[0] === 30 && srcBake.albedo[1] === 160 && srcBake.albedo[2] === 90, 'C++ bake uses the uploaded MaterialCraft plane');
+  const srcSnap = ed.snapshot().materials.find((m) => m.id === srcMat.id);
+  ok(srcSnap.source && srcSnap.source.kind === 'materialcraft' && srcSnap.layers.length === 0 && srcSnap.source.loaded.includes('baseColor'), 'snapshot shows the source + loaded planes');
+  ok(ed.command('mat.source.clear', { id: srcMat.id }).ok && !ed.snapshot().materials.find((m) => m.id === srcMat.id).source, 'mat.source.clear');
+  const fsw = ed.command('fs.write', { path: 'res://materials/materialcraft/e2e.mcraft', base64: 'UEsDBA==' });
+  ok(fsw.ok && ed.command('fs.read', { path: 'res://materials/materialcraft/e2e.mcraft', base64: true }).base64 === 'UEsDBA==', 'fs.read base64');
 }
 // strict errors
 ok(!ed.command('node.create', { type: 'Nope' }).ok, 'strict type');
