@@ -7,14 +7,21 @@
 // open in one click from the editor and their output comes back into the project.
 //
 //   fm_editor [--web <dir>] [--port N] [--debug] [--serve-only] [--print-url] [--self-test]
+//   fm_editor --export <web|windows|linux|macos|android|ios> --project <game.fm> [--out <dir>]
+//             [--name <title>] [--app-id <id>] [--version <v>] [--version-code <n>] [--no-build]
+//             [--orientation landscape|portrait|sensor] [--ios-sdk iphonesimulator|iphoneos] [--ios-team <id>]
+//             [--keystore <file> --keystore-pass <p> --key-alias <a> --key-pass <p>]
 //
 //   --serve-only   no window: serve the editor (CI smoke tests, or use any browser)
 //   --self-test    start the server, fetch index.html + /__fm/info over loopback, print the
 //                  craft app status as JSON and exit 0/1 (used by the packaging workflow)
+//   --export       export a game (GameExporter.h) without opening a window; prints the result as
+//                  JSON and exits 0/1 (the editor's Export dialog uses the same code via /__fm/export)
 
 #include "DesktopApi.h"
 #include "DesktopPlatform.h"
 #include "DesktopServer.h"
+#include "GameExporter.h"
 
 #include <csignal>
 #include <cstdio>
@@ -45,6 +52,59 @@ fs::path findWebRoot(const fs::path& exeDir, const std::string& override_) {
         if (fs::is_regular_file(p / "index.html", ec)) return p;
     }
     return {};
+}
+
+fs::path findTemplates(const fs::path& exeDir) {
+    std::vector<fs::path> c;
+    if (const char* env = std::getenv("FM_EXPORT_TEMPLATES"); env && *env) c.push_back(pathFromUtf8(env));
+    c.push_back(exeDir / "templates");
+    c.push_back(exeDir.parent_path() / "Resources" / "templates");
+#ifdef FM_SOURCE_DIR
+    c.push_back(fs::path(FM_SOURCE_DIR) / "export");  // source tree: export/android, export/ios
+#endif
+    for (const auto& p : c) {
+        std::error_code ec;
+        if (fs::is_directory(p, ec)) return p;
+    }
+    return exeDir / "templates";
+}
+
+fs::path hostPlayer(const fs::path& exeDir) {
+#ifdef _WIN32
+    return exeDir / "fm_player.exe";
+#else
+    return exeDir / "fm_player";
+#endif
+}
+
+int exportCli(const fs::path& web, const fs::path& exeDir, const std::map<std::string, std::string>& a, bool build) {
+    const auto get = [&a](const char* k, const std::string& def = {}) { const auto it = a.find(k); return it == a.end() ? def : it->second; };
+    GameExportOptions o;
+    o.platform = get("export");
+    o.build = build;
+    if (const auto v = get("name"); !v.empty()) o.name = v;
+    o.appId = get("app-id");
+    if (const auto v = get("version"); !v.empty()) o.version = v;
+    if (const auto v = get("version-code"); !v.empty()) o.versionCode = std::atoi(v.c_str());
+    if (const auto v = get("orientation"); !v.empty()) o.orientation = v;
+    if (const auto v = get("ios-sdk"); !v.empty()) o.iosSdk = v;
+    o.iosTeam = get("ios-team");
+    o.keystore = get("keystore");
+    o.keystorePassword = get("keystore-pass");
+    o.keyAlias = get("key-alias");
+    o.keyPassword = get("key-pass");
+    const std::string project = get("project");
+    if (project.empty() || !readWholeFile(pathFromUtf8(project), o.project)) {
+        std::cerr << "fm_editor --export: cannot read the project `" << project << "` (--project <game.fm>)\n";
+        return 2;
+    }
+    o.outDir = get("out").empty() ? documentsDir() / "FM Engine" / "Exports" : pathFromUtf8(get("out"));
+    GameExporter ex(web, findTemplates(exeDir), hostPlayer(exeDir));
+    ex.onProgress([](const std::string& s) { std::cerr << "export: " << s << std::endl; });
+    const GameExportResult r = ex.run(std::move(o));
+    std::cout << serializeJson(DesktopApi::exportResultJson(r)) << std::endl;
+    if (!r.ok) std::cerr << "fm_editor --export: " << r.error << "\n";
+    return r.ok ? 0 : 1;
 }
 
 // Loopback GET used by --self-test (exercises the real socket path, Host check and token).
@@ -89,38 +149,34 @@ int selfTest(DesktopServer& server) {
 
 int main(int argc, char** argv) {
 #ifdef _WIN32
-    // GUI-subsystem exe: print --help / --self-test / errors into the console that started us.
-    // Streams the parent redirected (a pipe or file: `fm_editor --self-test > out.json`) are
-    // inherited by a GUI exe too and must stay where they are; only unattached ones go to the console.
-    {
-        const auto redirected = [](DWORD which) {
-            const HANDLE h = GetStdHandle(which);
-            if (h == nullptr || h == INVALID_HANDLE_VALUE) return false;
-            const DWORD type = GetFileType(h);
-            return type == FILE_TYPE_DISK || type == FILE_TYPE_PIPE;
-        };
-        const bool outRedirected = redirected(STD_OUTPUT_HANDLE), errRedirected = redirected(STD_ERROR_HANDLE);
-        if ((!outRedirected || !errRedirected) && AttachConsole(ATTACH_PARENT_PROCESS)) {
-            FILE* f = nullptr;
-            if (!outRedirected) freopen_s(&f, "CONOUT$", "w", stdout);
-            if (!errRedirected) freopen_s(&f, "CONOUT$", "w", stderr);
-            std::ios::sync_with_stdio(true);
-        }
-    }
+    attachParentConsole();
+    std::ios::sync_with_stdio(true);
 #endif
     std::string webOverride;
     uint16_t port = 0;
-    bool debug = false, serveOnly = false, printUrl = false, test = false;
+    bool debug = false, serveOnly = false, printUrl = false, test = false, build = true;
+    std::map<std::string, std::string> exportArgs;
+    static const char* kExportKeys[] = {"export", "project", "out", "name", "app-id", "version", "version-code", "orientation",
+                                        "ios-sdk", "ios-team", "keystore", "keystore-pass", "key-alias", "key-pass"};
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
-        if (a == "--web" && i + 1 < argc) webOverride = argv[++i];
+        bool isExportKey = false;
+        for (const char* k : kExportKeys)
+            if (a == std::string("--") + k && i + 1 < argc) { exportArgs[k] = argv[++i]; isExportKey = true; break; }
+        if (isExportKey) continue;
+        if (a == "--no-build") build = false;
+        else if (a == "--web" && i + 1 < argc) webOverride = argv[++i];
         else if (a == "--port" && i + 1 < argc) port = static_cast<uint16_t>(std::atoi(argv[++i]));
         else if (a == "--debug") debug = true;
         else if (a == "--serve-only") serveOnly = true;
         else if (a == "--print-url") printUrl = true;
         else if (a == "--self-test") test = true;
         else if (a == "--help" || a == "-h") {
-            std::cout << "fm_editor [--web <dir>] [--port N] [--debug] [--serve-only] [--print-url] [--self-test]\n";
+            std::cout << "fm_editor [--web <dir>] [--port N] [--debug] [--serve-only] [--print-url] [--self-test]\n"
+                         "fm_editor --export <web|windows|linux|macos|android|ios> --project <game.fm> [--out <dir>] [--name <title>]\n"
+                         "          [--app-id <id>] [--version <v>] [--version-code <n>] [--no-build] [--orientation <o>]\n"
+                         "          [--ios-sdk iphonesimulator|iphoneos] [--ios-team <id>]\n"
+                         "          [--keystore <file> --keystore-pass <p> --key-alias <a> --key-pass <p>]\n";
             return 0;
         } else {
             std::cerr << "fm_editor: unknown argument `" << a << "` (try --help)\n";
@@ -135,11 +191,13 @@ int main(int argc, char** argv) {
                   << "); pass --web <dir> or set FM_EDITOR_WEB\n";
         return 1;
     }
+    if (exportArgs.count("export")) return exportCli(web, exeDir, exportArgs, build);
     const fs::path workDir = documentsDir() / "FM Engine" / "Craft";
 
     CraftLauncher launcher(exeDir);
     DesktopApi api(launcher, workDir);
     DesktopServer server;
+    api.setExporter(web, findTemplates(exeDir), hostPlayer(exeDir), documentsDir() / "FM Engine" / "Exports");
     server.setApi([&api](const HttpRequest& r) { return api(r); });
     std::string error;
     if (!server.start(web, port, error)) {

@@ -1602,6 +1602,15 @@ if(FM_BUILD_DESKTOP_EDITOR)
             endif()
         endif()
     endif()
+    # fm_player(.exe): the desktop game player = the export template for Windows / Linux / macOS games
+    # (an exported game is fm_player renamed + data/; see desktop/GameExporter.h).
+    add_executable(fm_player WIN32 desktop/fm_player_main.cpp)
+    target_include_directories(fm_player PRIVATE ${CMAKE_SOURCE_DIR} ${CMAKE_SOURCE_DIR}/desktop)
+    target_link_libraries(fm_player PRIVATE Threads::Threads)
+    if(WIN32)
+        target_link_libraries(fm_player PRIVATE ws2_32 shell32 ole32 user32)
+    endif()
+
     if(_fm_webview)
         foreach(_o WEBVIEW_BUILD_TESTS WEBVIEW_BUILD_EXAMPLES WEBVIEW_BUILD_DOCS WEBVIEW_INSTALL_DOCS WEBVIEW_INSTALL_TARGETS
                    WEBVIEW_ENABLE_CHECKS WEBVIEW_ENABLE_PACKAGING WEBVIEW_BUILD_SHARED_LIBRARY WEBVIEW_BUILD_STATIC_LIBRARY)
@@ -1609,9 +1618,11 @@ if(FM_BUILD_DESKTOP_EDITOR)
         endforeach()
         add_subdirectory(third_party/webview EXCLUDE_FROM_ALL)
         target_link_libraries(fm_editor PRIVATE webview::core)
-        message(STATUS "fm_editor: native window via webview/webview")
+        target_link_libraries(fm_player PRIVATE webview::core)
+        message(STATUS "fm_editor / fm_player: native window via webview/webview")
     else()
         target_compile_definitions(fm_editor PRIVATE FM_EDITOR_NO_WEBVIEW=1)
+        target_compile_definitions(fm_player PRIVATE FM_EDITOR_NO_WEBVIEW=1)
     endif()
 
     # Tests: the desktop host + launcher against a stand-in that speaks the craft apps' --control protocol.

@@ -140,6 +140,7 @@ public:
         std::string token;
         long long pid = 0;
         std::string file;
+        fs::path log;  // stdout/stderr capture (FM_CRAFT_LOG_DIR), empty otherwise
     };
 
     explicit CraftLauncher(fs::path exeDir) : exeDir_(std::move(exeDir)) {}
@@ -190,7 +191,13 @@ public:
         {
             std::lock_guard lock(mutex_);  // environment changes are process-wide
             ScopedEnv env(app->envToken, s.token);
-            if (!spawnDetached(*exe, args, error, &s.pid)) return false;
+            // FM_CRAFT_LOG_DIR: the app's stdout/stderr go to <dir>/<app>.log (CI diagnostics).
+            if (const char* dir = std::getenv("FM_CRAFT_LOG_DIR"); dir && *dir) {
+                std::error_code ec;
+                fs::create_directories(pathFromUtf8(dir), ec);
+                s.log = pathFromUtf8(dir) / (std::string(app->id) + ".log");
+            }
+            if (!spawnDetached(*exe, args, error, &s.pid, s.log)) return false;
             sessions_[app->id] = s;
         }
         out = s;
@@ -209,7 +216,12 @@ public:
     // One request on the running app's control channel: auth, then `method` with `params`.
     // Waits up to `waitSeconds` for the app to start listening (a fresh launch takes a moment).
     bool rpc(std::string_view id, const std::string& method, const JsonValue& params, JsonValue& reply, std::string& error,
-             int waitSeconds = 20) const {
+             int waitSeconds = 0) const {
+        if (waitSeconds <= 0) {
+            // FM_CRAFT_WAIT overrides the default (slow software rendering on CI runners).
+            const char* w = std::getenv("FM_CRAFT_WAIT");
+            waitSeconds = w && std::atoi(w) > 0 ? std::atoi(w) : 20;
+        }
         const auto s = session(id);
         if (!s) { error = std::string(id) + " was not started by FM Engine in this session (open it first)"; return false; }
         net::Socket sock = net::kInvalid;
@@ -218,8 +230,14 @@ public:
             std::string e;
             sock = net::connectLoopback(s->port, 30, e);
             if (sock != net::kInvalid) break;
+            if (!processAlive(s->pid)) {
+                error = std::string(id) + " exited before opening its control channel on 127.0.0.1:" + std::to_string(s->port) +
+                        (s->log.empty() ? std::string() : " (output: " + toUtf8(s->log) + ")");
+                return false;
+            }
             if (std::chrono::steady_clock::now() > deadline) {
-                error = std::string(id) + " control channel on 127.0.0.1:" + std::to_string(s->port) + " is not reachable: " + e;
+                error = std::string(id) + " control channel on 127.0.0.1:" + std::to_string(s->port) + " is not reachable after " +
+                        std::to_string(waitSeconds) + " s: " + e;
                 return false;
             }
             std::this_thread::sleep_for(std::chrono::milliseconds(250));

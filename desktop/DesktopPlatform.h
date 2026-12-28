@@ -4,7 +4,10 @@
 //   executableDir()          folder of the running program
 //   documentsDir()           the user's Documents folder (fallback: home)
 //   pathFromUtf8 / toUtf8    UTF-8 <-> std::filesystem::path on every platform
-//   spawnDetached(exe, args) start a GUI program without waiting for it
+//   spawnDetached(exe, args) start a GUI program without waiting for it (optional log file)
+//   processAlive(pid)        whether a spawned program is still running
+//   runProcess(exe, args)    run a tool to completion (exit code, output appended to a log)
+//   findOnPath(name)         locate a program on PATH
 //   openInSystemBrowser(url)
 //   base64Encode / base64Decode
 
@@ -27,9 +30,13 @@
 #include <shellapi.h>
 #include <shlobj.h>
 #else
+#include <cerrno>
 #include <csignal>
+#include <fcntl.h>
 #include <spawn.h>
 #include <sys/types.h>
+#include <sys/wait.h>
+#include <thread>
 #include <unistd.h>
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
@@ -128,18 +135,46 @@ inline std::wstring quoteArg(const std::wstring& arg) {
 }
 #endif
 
-// Starts `exe args...` and returns immediately (the child outlives the editor).
-inline bool spawnDetached(const fs::path& exe, const std::vector<std::string>& args, std::string& error, long long* pid = nullptr) {
 #ifdef _WIN32
+inline std::wstring commandLine(const fs::path& exe, const std::vector<std::string>& args) {
     std::wstring cmd = quoteArg(exe.wstring());
     for (const auto& a : args) cmd += L" " + quoteArg(widen(a));
+    return cmd;
+}
+
+// An inheritable handle on `log` (created/truncated) for a child's stdout/stderr.
+inline HANDLE openInheritableLog(const fs::path& log) {
+    SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+    return CreateFileW(log.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+}
+#endif
+
+// Starts `exe args...` and returns immediately (the child outlives the editor).
+// With `log` set, the child's stdout + stderr go to that file (diagnostics for apps that fail to start).
+inline bool spawnDetached(const fs::path& exe, const std::vector<std::string>& args, std::string& error, long long* pid = nullptr,
+                          const fs::path& log = {}) {
+#ifdef _WIN32
+    std::wstring cmd = commandLine(exe, args);
     STARTUPINFOW si{};
     si.cb = sizeof(si);
+    HANDLE logHandle = INVALID_HANDLE_VALUE;
+    if (!log.empty()) {
+        logHandle = openInheritableLog(log);
+        if (logHandle != INVALID_HANDLE_VALUE) {
+            si.dwFlags |= STARTF_USESTDHANDLES;
+            si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+            si.hStdOutput = logHandle;
+            si.hStdError = logHandle;
+        }
+    }
     PROCESS_INFORMATION pi{};
     const std::wstring cwd = exe.parent_path().wstring();
-    if (!CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_NEW_PROCESS_GROUP, nullptr,
-                        cwd.empty() ? nullptr : cwd.c_str(), &si, &pi)) {
-        error = "CreateProcess " + toUtf8(exe) + ": " + lastErrorText();
+    const BOOL created = CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, logHandle != INVALID_HANDLE_VALUE, CREATE_NEW_PROCESS_GROUP,
+                                        nullptr, cwd.empty() ? nullptr : cwd.c_str(), &si, &pi);
+    const DWORD createError = GetLastError();
+    if (logHandle != INVALID_HANDLE_VALUE) CloseHandle(logHandle);
+    if (!created) {
+        error = "CreateProcess " + toUtf8(exe) + ": " + lastErrorText(createError);
         return false;
     }
     if (pid) *pid = static_cast<long long>(pi.dwProcessId);
@@ -147,9 +182,6 @@ inline bool spawnDetached(const fs::path& exe, const std::vector<std::string>& a
     CloseHandle(pi.hProcess);
     return true;
 #else
-    // Children are reaped automatically: the editor never waits for a launched app.
-    static const bool reaper = [] { std::signal(SIGCHLD, SIG_IGN); return true; }();
-    (void)reaper;
     const std::string path = toUtf8(exe);
     std::vector<std::string> owned;
     owned.reserve(args.size() + 1);
@@ -158,16 +190,175 @@ inline bool spawnDetached(const fs::path& exe, const std::vector<std::string>& a
     std::vector<char*> argv;
     for (auto& s : owned) argv.push_back(s.data());
     argv.push_back(nullptr);
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    const std::string logPath = log.empty() ? std::string() : toUtf8(log);
+    if (!logPath.empty()) {
+        posix_spawn_file_actions_addopen(&fa, 1, logPath.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        posix_spawn_file_actions_adddup2(&fa, 1, 2);
+    }
     pid_t child = 0;
-    const int rc = posix_spawn(&child, path.c_str(), nullptr, nullptr, argv.data(), environ);
+    const int rc = posix_spawn(&child, path.c_str(), &fa, nullptr, argv.data(), environ);
+    posix_spawn_file_actions_destroy(&fa);
     if (rc != 0) {
         error = "posix_spawn " + path + ": " + std::string(std::strerror(rc));
         return false;
     }
+    // The editor never waits for a launched app; a detached thread reaps it when it exits
+    // (no zombie, and processAlive() sees the exit). SIGCHLD keeps its default so runProcess()
+    // can still collect exit codes.
+    std::thread([child] { int st = 0; while (waitpid(child, &st, 0) < 0 && errno == EINTR) {} }).detach();
     if (pid) *pid = static_cast<long long>(child);
     return true;
 #endif
 }
+
+// True while the process `pid` (started by spawnDetached) has not exited.
+inline bool processAlive(long long pid) {
+    if (pid <= 0) return false;
+#ifdef _WIN32
+    HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, static_cast<DWORD>(pid));
+    if (!h) return false;
+    DWORD code = 0;
+    const bool alive = GetExitCodeProcess(h, &code) && code == STILL_ACTIVE;
+    CloseHandle(h);
+    return alive;
+#else
+    return ::kill(static_cast<pid_t>(pid), 0) == 0;
+#endif
+}
+
+// Runs `exe args...` in `cwd`, waits for it and returns its exit code (-1 when it could not be
+// started; `error` says why). stdout + stderr go to `log` (appended) when set. Used by the game
+// exporter for the platform toolchains (Gradle, xcodebuild, codesign, ...).
+inline int runProcess(const fs::path& exe, const std::vector<std::string>& args, const fs::path& cwd, const fs::path& log, std::string& error) {
+#ifdef _WIN32
+    std::wstring cmd = commandLine(exe, args);
+    std::wstring ext = exe.extension().wstring();
+    for (auto& c : ext) c = static_cast<wchar_t>(towlower(c));
+    fs::path app = exe;
+    if (ext == L".bat" || ext == L".cmd") {
+        // Batch files run through cmd.exe; /s /c strips exactly the outer quotes.
+        wchar_t sys[MAX_PATH] = {};
+        GetSystemDirectoryW(sys, MAX_PATH);
+        app = fs::path(sys) / L"cmd.exe";
+        cmd = L"cmd.exe /d /s /c \"" + cmd + L"\"";
+    }
+    STARTUPINFOW si{};
+    si.cb = sizeof(si);
+    HANDLE logHandle = INVALID_HANDLE_VALUE;
+    if (!log.empty()) {
+        SECURITY_ATTRIBUTES sa{sizeof(sa), nullptr, TRUE};
+        logHandle = CreateFileW(log.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (logHandle != INVALID_HANDLE_VALUE) {
+            si.dwFlags |= STARTF_USESTDHANDLES;
+            si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+            si.hStdOutput = logHandle;
+            si.hStdError = logHandle;
+        }
+    }
+    PROCESS_INFORMATION pi{};
+    const std::wstring wcwd = cwd.wstring();
+    const BOOL created = CreateProcessW(app.c_str(), cmd.data(), nullptr, nullptr, logHandle != INVALID_HANDLE_VALUE, CREATE_NO_WINDOW, nullptr,
+                                        wcwd.empty() ? nullptr : wcwd.c_str(), &si, &pi);
+    const DWORD createError = GetLastError();
+    if (logHandle != INVALID_HANDLE_VALUE) CloseHandle(logHandle);
+    if (!created) {
+        error = "CreateProcess " + toUtf8(exe) + ": " + lastErrorText(createError);
+        return -1;
+    }
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return static_cast<int>(code);
+#else
+    const std::string path = toUtf8(exe);
+    std::vector<std::string> owned{path};
+    owned.insert(owned.end(), args.begin(), args.end());
+    std::vector<char*> argv;
+    for (auto& s : owned) argv.push_back(s.data());
+    argv.push_back(nullptr);
+    const std::string logPath = log.empty() ? std::string() : toUtf8(log);
+    const std::string dir = cwd.empty() ? std::string() : toUtf8(cwd);
+    const pid_t child = fork();
+    if (child < 0) { error = std::string("fork: ") + std::strerror(errno); return -1; }
+    if (child == 0) {
+        if (!dir.empty() && chdir(dir.c_str()) != 0) _exit(126);
+        if (!logPath.empty()) {
+            const int fd = ::open(logPath.c_str(), O_WRONLY | O_CREAT | O_APPEND, 0644);
+            if (fd >= 0) { dup2(fd, 1); dup2(fd, 2); if (fd > 2) ::close(fd); }
+        }
+        if (path.find('/') == std::string::npos) execvp(path.c_str(), argv.data());
+        else execv(path.c_str(), argv.data());
+        // Only async-signal-safe calls after fork(): a fixed message, then exit.
+        static const char msg[] = "runProcess: exec failed (program not found or not executable)\n";
+        (void)!::write(2, msg, sizeof(msg) - 1);
+        _exit(127);
+    }
+    int st = 0;
+    while (waitpid(child, &st, 0) < 0) {
+        if (errno != EINTR) { error = std::string("waitpid: ") + std::strerror(errno); return -1; }
+    }
+    if (WIFEXITED(st)) {
+        const int code = WEXITSTATUS(st);
+        if (code == 127) error = "could not start " + path + " (see the log)";
+        return code;
+    }
+    error = path + " was killed by signal " + std::to_string(WIFSIGNALED(st) ? WTERMSIG(st) : 0);
+    return 128 + (WIFSIGNALED(st) ? WTERMSIG(st) : 0);
+#endif
+}
+
+// Finds a program on PATH (Windows: also tries .exe/.bat/.cmd). Empty when not found.
+inline fs::path findOnPath(const std::string& name) {
+    const char* raw = std::getenv("PATH");
+    if (!raw) return {};
+#ifdef _WIN32
+    const char sep = ';';
+    const std::vector<std::string> exts{"", ".exe", ".bat", ".cmd"};
+#else
+    const char sep = ':';
+    const std::vector<std::string> exts{""};
+#endif
+    std::string all = raw;
+    size_t pos = 0;
+    while (pos <= all.size()) {
+        const size_t next = all.find(sep, pos);
+        const std::string dir = all.substr(pos, next == std::string::npos ? std::string::npos : next - pos);
+        if (!dir.empty()) {
+            for (const auto& e : exts) {
+                std::error_code ec;
+                const fs::path c = pathFromUtf8(dir) / pathFromUtf8(name + e);
+                if (fs::is_regular_file(c, ec)) return c;
+            }
+        }
+        if (next == std::string::npos) break;
+        pos = next + 1;
+    }
+    return {};
+}
+
+#ifdef _WIN32
+// GUI-subsystem exe: print --help / --self-test / errors into the console that started us.
+// Streams the parent redirected (a pipe or file: `fm_editor --self-test > out.json`) are
+// inherited by a GUI exe too and must stay where they are; only unattached ones go to the console.
+inline void attachParentConsole() {
+    const auto redirected = [](DWORD which) {
+        const HANDLE h = GetStdHandle(which);
+        if (h == nullptr || h == INVALID_HANDLE_VALUE) return false;
+        const DWORD type = GetFileType(h);
+        return type == FILE_TYPE_DISK || type == FILE_TYPE_PIPE;
+    };
+    const bool outRedirected = redirected(STD_OUTPUT_HANDLE), errRedirected = redirected(STD_ERROR_HANDLE);
+    if ((!outRedirected || !errRedirected) && AttachConsole(ATTACH_PARENT_PROCESS)) {
+        FILE* f = nullptr;
+        if (!outRedirected) freopen_s(&f, "CONOUT$", "w", stdout);
+        if (!errRedirected) freopen_s(&f, "CONOUT$", "w", stderr);
+    }
+}
+#endif
 
 inline bool openInSystemBrowser(const std::string& url, std::string& error) {
 #ifdef _WIN32

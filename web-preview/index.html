@@ -688,7 +688,7 @@
       <button type="button" id="pm-rename" disabled>Rename</button>
       <button type="button" class="primary" id="pm-export-dialog" disabled>Export Game…</button>
       <button type="button" id="pm-export" disabled>Export .fm</button>
-      <button type="button" id="pm-export-zip" disabled>Export HTML5 (.zip)</button>
+      <button type="button" id="pm-export-zip" disabled>Export Web Game (.zip)</button>
       <button type="button" id="pm-remove" class="danger" disabled>Remove</button>
     </div>
   </div>
@@ -932,29 +932,47 @@
 </dialog>
 
 <dialog id="dlg-export-game">
-  <div class="dh">Export Game — Multi-Platform Package</div>
-  <div class="db" style="width:min(600px, 92vw);max-width:92vw;display:flex;flex-direction:column;gap:10px">
-    <div class="dim" style="font-size:12px">Select Target Platform:</div>
+  <div class="dh">Export Game</div>
+  <div class="db" style="width:min(680px, 94vw);max-width:94vw;display:flex;flex-direction:column;gap:10px">
+    <div class="dim" style="font-size:12px">Every export runs your project on the FM Engine C++ runtime (WebAssembly) inside the platform's player.</div>
     <div class="tpl-grid" id="export-platforms-grid"></div>
     <div class="prop"><label for="export-game-name">Game Title</label><input id="export-game-name" type="text" value="FM Game"></div>
-    <div class="prop"><label for="export-app-id">Package ID</label><input id="export-app-id" type="text" value="com.fmengine.game"></div>
-    <div class="row" style="gap:12px">
-      <label class="row" style="gap:5px"><input id="export-fullscreen" type="checkbox" checked> Fullscreen</label>
-      <div class="prop grow" style="margin:0"><label for="export-resolution" style="min-width:65px">Resolution</label>
-        <select id="export-resolution">
-          <option value="1920x1080">1080p (1920×1080)</option>
-          <option value="1280x720" selected>720p (1280×720)</option>
-          <option value="2560x1440">1440p 2K (2560×1440)</option>
-          <option value="3840x2160">4K UHD (3840×2160)</option>
+    <div class="prop"><label for="export-app-id">Package ID</label><input id="export-app-id" type="text" value="com.fmengine.game" spellcheck="false"></div>
+    <div class="prop"><label for="export-version">Version</label><input id="export-version" type="text" value="1.0.0" spellcheck="false"></div>
+    <div class="prop" id="export-desktop-row"><label for="export-resolution">Window</label>
+      <select id="export-resolution">
+        <option value="1920x1080">1920×1080</option>
+        <option value="1280x720" selected>1280×720</option>
+        <option value="2560x1440">2560×1440</option>
+        <option value="1024x768">1024×768</option>
+      </select>
+    </div>
+    <div class="row" id="export-mobile-row" style="gap:12px" hidden>
+      <div class="prop grow" style="margin:0"><label for="export-orientation">Orientation</label>
+        <select id="export-orientation">
+          <option value="landscape" selected>Landscape</option>
+          <option value="portrait">Portrait</option>
+          <option value="sensor">Any (sensor)</option>
         </select>
       </div>
+      <label class="row" style="gap:5px"><input id="export-build" type="checkbox" checked> Build (.apk / .app)</label>
+    </div>
+    <div class="row" id="export-ios-row" style="gap:12px" hidden>
+      <div class="prop grow" style="margin:0"><label for="export-ios-sdk">iOS target</label>
+        <select id="export-ios-sdk">
+          <option value="iphonesimulator" selected>Simulator (no signing)</option>
+          <option value="iphoneos">iPhone / iPad (signed)</option>
+        </select>
+      </div>
+      <div class="prop grow" style="margin:0"><label for="export-ios-team">Team ID</label><input id="export-ios-team" type="text" placeholder="Apple team id (device builds)" spellcheck="false"></div>
     </div>
     <div class="dim mono" id="export-platform-hint" style="font-size:11px;background:#15181f;padding:6px 10px;border-radius:4px;border:1px solid var(--line);line-height:1.4"></div>
+    <pre class="mono" id="export-log" hidden style="font-size:11px;max-height:180px;overflow:auto;background:#101318;padding:6px 10px;border-radius:4px;border:1px solid var(--line);white-space:pre-wrap;margin:0"></pre>
     <div class="derr" id="export-err"></div>
   </div>
   <div class="df">
-    <button type="button" id="export-cancel">Cancel</button>
-    <button type="button" class="primary" id="export-start-btn">Export Package (.zip)</button>
+    <button type="button" id="export-cancel">Close</button>
+    <button type="button" class="primary" id="export-start-btn">Export</button>
   </div>
 </dialog>
 

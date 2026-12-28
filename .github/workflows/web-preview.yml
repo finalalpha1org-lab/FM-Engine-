@@ -234,7 +234,7 @@ jobs:
           mkdir -p _site/js _site/wasm
           cp -R web-preview/craft _site/craft
           test -s _site/craft/manifest.json || { echo "::error::craft manifest missing"; exit 1; }
-          cp web-preview/index.html _site/
+          cp web-preview/index.html web-preview/player.html web-preview/player-files.json _site/
           cp web-preview/js/*.js _site/js/
           # js/main.js imports vendor/vendor-entry.js (zip/glTF/image codecs) at start-up.
           cp -R web-preview/vendor _site/vendor
@@ -248,7 +248,7 @@ jobs:
               echo "::warning::$app bridge not built in this run; the editor will show the exact missing-file error"
             fi
           done
-          for f in index.html js/abi.js js/wasm.js js/main.js js/renderer.js wasm/fm_engine.js; do
+          for f in index.html player.html player-files.json js/abi.js js/wasm.js js/main.js js/renderer.js js/player.js wasm/fm_engine.js; do
             test -s "_site/$f" || { echo "::error::_site/$f missing"; exit 1; }
           done
           node tools/ci/verify_web_artifact.mjs _site

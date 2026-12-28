@@ -73,6 +73,13 @@ FM Engine includes built-in **Texture Paint** and **Material Nodes** tools direc
 - On Windows `fm_editor` uses the Microsoft Edge WebView2 Runtime installed with Windows; the
   WebView2 SDK headers (`Microsoft.Web.WebView2` NuGet package 1.0.1150.38, under the licence shipped in that package) are used at build
   time only, through webview's CMake.
+- **Game export** (`desktop/GameExporter.h`, `templates/`): exported desktop games are `fm_player`
+  (FM Engine code + webview/webview, MIT — its licence is copied into every export's `licenses/`)
+  plus the game bundle (FM Engine's player + engine). The Android template (`export/android`) uses
+  only the Android SDK / Android Gradle Plugin (Apache-2.0) at build time and the system WebView at
+  run time; the iOS template (`export/ios`) uses Apple's UIKit / WebKit frameworks. No third-party
+  code is compiled into exported mobile games. CI-only tools: reactivecircus/android-emulator-runner
+  (Apache-2.0), gradle/actions (MIT), actions/setup-java (MIT).
 - FM Engine starts the craft apps as separate programs and talks to them only through their
   documented command line and `--control` JSON-lines interface; their code is not modified.
 

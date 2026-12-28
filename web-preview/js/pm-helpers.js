@@ -100,158 +100,149 @@
       .replace(/"/g, '&quot;');
   }
 
-  function buildExportPackageFiles(opts = {}) {
-    const name = String(opts.projectName || 'FM Game').trim() || 'FM Game';
-    const slug = sanitizeFilename(name);
-    const templateId = opts.templateId || 'empty_3d';
-    const renderer = opts.renderer || 'three';
-    const physics = opts.physics || 'jolt';
-    const fmBytes = opts.fmBytes instanceof Uint8Array ? opts.fmBytes : new Uint8Array(opts.fmBytes || 0);
-    const nodeCount = Number(opts.nodeCount) || 0;
-    const runtimeUrl = String(opts.runtimeUrl || './').replace(/\/?$/, '/');
+  // ---------------------------------------------------------------- game export
+  // Every exported game is the FM game player (player.html + js/player.js) running the C++ engine
+  // (wasm/fm_engine.js) on the project (game/project.fm). The web build is assembled here; native
+  // platforms go through fm_editor's exporter (desktop/GameExporter.h, POST /__fm/export), which
+  // writes the same bundle into the platform template.
+  const EXPORT_PLATFORMS = [
+    { id: 'web', name: 'Web / HTML5', ext: '.zip', icon: '🌐', native: false,
+      desc: 'Playable HTML5 build: the C++ engine (WebAssembly) + your project. Upload the zip to itch.io or any static web host.' },
+    { id: 'windows', name: 'Windows (.exe)', ext: '', icon: '🪟', native: true,
+      desc: '<Game>.exe + data/ folder. Windows 10/11 (Microsoft Edge WebView2 runtime, preinstalled).' },
+    { id: 'linux', name: 'Linux / Ubuntu', ext: '', icon: '🐧', native: true,
+      desc: '<Game> + data/ folder. Ubuntu 22.04+ and other distributions with WebKitGTK 4.1.' },
+    { id: 'macos', name: 'macOS (.app)', ext: '.app', icon: '🍎', native: true,
+      desc: '<Game>.app bundle, Apple silicon + Intel. Ad-hoc signed when exported on a Mac.' },
+    { id: 'android', name: 'Android (.apk)', ext: '.apk', icon: '🤖', native: true,
+      desc: 'Gradle project + APK. Building the APK needs JDK 17, Gradle 8.7+ and the Android SDK (ANDROID_HOME).' },
+    { id: 'ios', name: 'iPhone / iPad', ext: '.app', icon: '📱', native: true,
+      desc: 'Xcode (CMake) project; builds the .app (Simulator) or a signed .ipa (device, Apple team id) on a Mac with Xcode.' },
+  ];
 
-    const manifest = JSON.stringify({
+  function defaultAppId(name) {
+    let id = String(name || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (!id || !/^[a-z]/.test(id)) id = 'game' + id;
+    return 'com.fmengine.' + id;
+  }
+
+  function validAppId(id) {
+    return typeof id === 'string' && id.length <= 150 && /^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$/.test(id);
+  }
+
+  // game/fmgame.json (same fields as GameExporter::fmgameJson).
+  function buildGameConfig(opts = {}) {
+    const name = String(opts.name || 'FM Game').trim() || 'FM Game';
+    return {
+      format: 'fm-game-1',
       name,
-      slug,
-      engine: 'FM Engine 4.8',
-      templateId,
-      renderer,
-      physics,
-      nodeCount,
-      exportedAt: new Date().toISOString(),
-      entry: 'index.html',
-      projectArchive: slug + '.fm',
-    }, null, 2);
+      appId: opts.appId || defaultAppId(name),
+      version: String(opts.version || '1.0.0'),
+      versionCode: Number(opts.versionCode) || 1,
+      platform: opts.platform || 'web',
+      project: 'project.fm',
+      engine: 'FM Engine',
+      exportedAt: opts.exportedAt || new Date().toISOString().replace(/\.\d+Z$/, 'Z'),
+      window: { width: Number(opts.width) || 1280, height: Number(opts.height) || 720, resizable: opts.resizable !== false },
+      orientation: opts.orientation || 'landscape',
+    };
+  }
 
-    const html = `<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>${escapeHtml(name)} — FM Engine Web Player</title>
-<style>
-  * { box-sizing: border-box; margin: 0; padding: 0; }
-  html, body { width: 100%; height: 100%; background: #141820; color: #e2e8f0; font-family: system-ui, -apple-system, sans-serif; display: flex; flex-direction: column; }
-  header { display: flex; align-items: center; justify-content: space-between; padding: 12px 20px; background: #1c222d; border-bottom: 1px solid #2b3342; }
-  main { flex: 1; display: flex; align-items: center; justify-content: center; padding: 24px; }
-  .card { max-width: 560px; width: 100%; background: #1c222d; border: 1px solid #2f3849; border-radius: 8px; padding: 24px; display: flex; flex-direction: column; gap: 12px; }
-  h1 { font-size: 20px; color: #f8fafc; }
-  p { color: #94a3b8; line-height: 1.5; font-size: 14px; }
-  .meta { font-family: ui-monospace, monospace; font-size: 12px; color: #cbd5e1; background: #141820; padding: 10px 12px; border-radius: 6px; border: 1px solid #262e3d; }
-  .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
-  a.btn { display: inline-block; padding: 10px 16px; border-radius: 6px; text-decoration: none; font-weight: 600; font-size: 13px; background: #478cbf; color: #fff; }
-  a.btn.sec { background: #2d3646; color: #e2e8f0; }
-</style>
-</head>
-<body>
-  <header>
-    <strong>${escapeHtml(name)}</strong>
-    <span>FM Engine 4.8 HTML5 Package</span>
-  </header>
-  <main>
-    <div class="card">
-      <h1>${escapeHtml(name)}</h1>
-      <p>Packaged FM Engine project bundle. Serve this directory with any static web server or open the companion <code>${escapeHtml(slug)}.fm</code> project file directly inside FM Engine.</p>
-      <div class="meta">Template: ${escapeHtml(templateId)}<br>Renderer: ${escapeHtml(renderer)}<br>Physics: ${escapeHtml(physics)}<br>Scene Nodes: ${nodeCount}</div>
-      <div class="actions">
-        <a class="btn" href="${escapeHtml(slug)}.fm" download>Download ${escapeHtml(slug)}.fm</a>
-        <a class="btn sec" href="${escapeHtml(runtimeUrl)}">Open FM Engine Editor</a>
-      </div>
-    </div>
-  </main>
-</body>
-</html>`;
-
+  // The web game: {path: bytes|string} with index.html at the root (itch.io / static hosting).
+  // opts.player = {entry: <player.html bytes>, files: {'js/player.js': bytes, ...}} (player-files.json).
+  function buildGameBundleFiles(opts = {}) {
+    const fmBytes = opts.fmBytes instanceof Uint8Array ? opts.fmBytes : (ArrayBuffer.isView(opts.fmBytes) ? new Uint8Array(opts.fmBytes.buffer) : null);
+    if (!fmBytes || fmBytes.length < 6 || String.fromCharCode(...fmBytes.subarray(0, 6)) !== 'FMPROJ') {
+      throw new Error('the project is not an FM project archive (missing FMPROJ header)');
+    }
+    const player = opts.player;
+    if (!player || !player.entry || !player.files) throw new Error('the game player files are missing (player-files.json)');
+    if (!player.files['wasm/fm_engine.js']) throw new Error('the engine (wasm/fm_engine.js) is missing from the player files');
     const files = {};
-    files['index.html'] = html;
-    files[slug + '.fm'] = fmBytes;
-    files['manifest.json'] = manifest;
+    files['index.html'] = player.entry;
+    for (const [path, bytes] of Object.entries(player.files)) {
+      if (!path || path.includes('..') || path.startsWith('/')) throw new Error('bad player file path ' + path);
+      files[path] = bytes;
+    }
+    files['game/project.fm'] = fmBytes;
+    files['game/fmgame.json'] = JSON.stringify(buildGameConfig(Object.assign({}, opts, { platform: 'web' })), null, 2) + '\n';
     return files;
   }
 
-  const EXPORT_PLATFORMS = [
-    { id: 'windows', name: 'Windows Desktop (.exe)', ext: '.zip', icon: '🪟', desc: 'Standalone 64-bit Windows PC executable bundle with DirectX/Vulkan/OpenGL runner.' },
-    { id: 'macos', name: 'macOS (.app / Universal)', ext: '.zip', icon: '🍎', desc: 'macOS Application bundle configured for Apple Silicon (M1/M2/M3/M4) & Intel.' },
-    { id: 'linux', name: 'Linux Desktop (.x86_64)', ext: '.tar.gz', icon: '🐧', desc: 'Native Linux standalone executable bundle with Vulkan/OpenGL runner.' },
-    { id: 'android', name: 'Android (.apk / AAB)', ext: '.zip', icon: '🤖', desc: 'Android Gradle & NDK package project ready to build APK or Google Play AAB bundle.' },
-    { id: 'ios', name: 'iOS / iPhone (.ipa / Xcode)', ext: '.zip', icon: '📱', desc: 'iOS application bundle with Info.plist, Metal graphics, and Xcode CMake project.' },
-    { id: 'console', name: 'Console / Steam Deck', ext: '.zip', icon: '🎮', desc: 'Gamepad-first export spec and CMake build profile for Steam Deck and consoles.' },
-    { id: 'web', name: 'Web / HTML5 (PWA)', ext: '.zip', icon: '🌐', desc: 'Self-contained offline HTML5 player package for web hosting or itch.io.' },
-  ];
-
-  function buildPlatformExportPackageFiles(opts = {}) {
-    const platform = String(opts.platform || 'windows').toLowerCase();
-    const name = String(opts.projectName || 'FM Game').trim() || 'FM Game';
-    const slug = sanitizeFilename(name);
-    const templateId = opts.templateId || 'empty_3d';
-    const renderer = opts.renderer || 'three';
-    const physics = opts.physics || 'jolt';
-    const fmBytes = opts.fmBytes instanceof Uint8Array ? opts.fmBytes : new Uint8Array(opts.fmBytes || 0);
-    const nodeCount = Number(opts.nodeCount) || 0;
-    const fullscreen = opts.fullscreen !== false;
-    const width = Number(opts.width) || 1280;
-    const height = Number(opts.height) || 720;
-    const appId = String(opts.appId || ('com.fmengine.' + slug)).toLowerCase();
-
-    const baseManifest = {
-      name,
-      slug,
-      engine: 'FM Engine 4.8',
-      platform,
-      appId,
-      templateId,
-      renderer,
-      physics,
-      nodeCount,
-      window: { width, height, fullscreen },
-      exportedAt: new Date().toISOString(),
-    };
-
-    const files = {};
-
-    if (platform === 'windows') {
-      files[slug + '.fm'] = fmBytes;
-      files['manifest.json'] = JSON.stringify(Object.assign({}, baseManifest, { binary: slug + '.exe' }), null, 2);
-      files['run_game.bat'] = `@echo off\r\necho Starting ${name} (FM Engine 4.8)...\r\nif exist "${slug}.exe" (\r\n    "${slug}.exe" --project "${slug}.fm"\r\n) else (\r\n    echo Please compile ${slug}.exe first using build_windows_exe.bat or CMake.\r\n    pause\r\n)\r\n`;
-      files['build_windows_exe.bat'] = `@echo off\r\necho ========================================================\r\necho Building ${name} Windows 64-bit Standalone Executable\r\necho ========================================================\r\nwhere cmake >nul 2>nul\r\nif %errorlevel% neq 0 (\r\n    echo [ERROR] CMake is not found in PATH. Please install CMake from https://cmake.org\r\n    pause\r\n    exit /b 1\r\n)\r\ncmake -B build -G "Visual Studio 17 2022" -A x64 -DCMAKE_BUILD_TYPE=Release\r\ncmake --build build --config Release --parallel\r\nif exist "build\\Release\\${slug}.exe" copy "build\\Release\\${slug}.exe" .\\${slug}.exe\r\necho Build complete! Run run_game.bat to play.\r\npause\r\n`;
-      files['CMakeLists.txt'] = `cmake_minimum_required(VERSION 3.16)\r\nproject(${slug} LANGUAGES CXX)\r\nset(CMAKE_CXX_STANDARD 17)\r\nset(CMAKE_CXX_STANDARD_REQUIRED ON)\r\n\r\nadd_executable(${slug} WIN32 main_windows.cpp)\r\ntarget_include_directories(${slug} PRIVATE .)\r\ntarget_compile_definitions(${slug} PRIVATE FM_STANDALONE_GAME WIN32_LEAN_AND_MEAN)\r\n`;
-      files['main_windows.cpp'] = `// FM Engine 4.8 Standalone Windows Runner\r\n#include <windows.h>\r\n#include <iostream>\r\n#include <fstream>\r\n#include <string>\r\n\r\nint WINAPI WinMain(HINSTANCE, HINSTANCE, LPSTR, int) {\r\n    const char* title = "${name}";\r\n    std::ifstream f("${slug}.fm", std::ios::binary);\r\n    if (!f.is_open()) {\r\n        MessageBoxA(NULL, "Failed to load ${slug}.fm project container.", title, MB_ICONERROR | MB_OK);\r\n        return 1;\r\n    }\r\n    MessageBoxA(NULL, "${name} Standalone Game Container initialized successfully! Engine loop starting.", title, MB_ICONINFORMATION | MB_OK);\r\n    return 0;\r\n}\r\n`;
-      files['FMGame.exe.manifest'] = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\r\n<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">\r\n<trustInfo xmlns="urn:schemas-microsoft-com:asm.v3">\r\n  <security>\r\n    <requestedPrivileges>\r\n      <requestedExecutionLevel level="asInvoker" uiAccess="false"/>\r\n    </requestedPrivileges>\r\n  </security>\r\n</trustInfo>\r\n<application xmlns="urn:schemas-microsoft-com:asm.v3">\r\n  <windowsSettings>\r\n    <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>\r\n    <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>\r\n  </windowsSettings>\r\n</application>\r\n</assembly>\r\n`;
-      files['README_WINDOWS.txt'] = `========================================================\r\n${name} — Windows Desktop PC Standalone Package\r\nEngine: FM Engine 4.8\r\n========================================================\r\n\r\n1. Quick Start:\r\n   - Run 'build_windows_exe.bat' to compile the native 64-bit ${slug}.exe.\r\n   - Or open this directory in Visual Studio 2022 / CLion and build CMakeLists.txt.\r\n   - Launch the game with 'run_game.bat'.\r\n\r\n2. Project Data:\r\n   - All scenes, nodes, physics, and FM Scripts are packed into '${slug}.fm'.\r\n`;
-    } else if (platform === 'macos') {
-      files['Contents/Resources/' + slug + '.fm'] = fmBytes;
-      files['manifest.json'] = JSON.stringify(Object.assign({}, baseManifest, { bundle: slug + '.app' }), null, 2);
-      files['Contents/Info.plist'] = `<?xml version="1.0" encoding="UTF-8"?>\r\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\r\n<plist version="1.0">\r\n<dict>\r\n  <key>CFBundleName</key><string>${name}</string>\r\n  <key>CFBundleDisplayName</key><string>${name}</string>\r\n  <key>CFBundleIdentifier</key><string>${appId}</string>\r\n  <key>CFBundleVersion</key><string>1.0.0</string>\r\n  <key>CFBundlePackageType</key><string>APPL</string>\r\n  <key>CFBundleExecutable</key><string>${slug}</string>\r\n  <key>LSMinimumSystemVersion</key><string>11.0</string>\r\n  <key>NSHighResolutionCapable</key><true/>\r\n</dict>\r\n</plist>\r\n`;
-      files['build_macos.sh'] = `#!/usr/bin/env bash\r\nset -e\r\necho "Building ${name} for macOS (Universal: Apple Silicon + Intel)..."\r\ncmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"\r\ncmake --build build --config Release\r\nmkdir -p "${slug}.app/Contents/MacOS" "${slug}.app/Contents/Resources"\r\ncp build/${slug} "${slug}.app/Contents/MacOS/${slug}"\r\ncp Contents/Info.plist "${slug}.app/Contents/"\r\ncp "Contents/Resources/${slug}.fm" "${slug}.app/Contents/Resources/"\r\necho "Built ${slug}.app successfully!"\r\n`;
-      files['CMakeLists.txt'] = `cmake_minimum_required(VERSION 3.16)\r\nproject(${slug} LANGUAGES CXX)\r\nset(CMAKE_CXX_STANDARD 17)\r\nadd_executable(${slug} main_macos.cpp)\r\n`;
-      files['main_macos.cpp'] = `// FM Engine 4.8 macOS Universal Standalone Runner\r\n#include <iostream>\r\n#include <fstream>\r\nint main(int argc, char** argv) {\r\n    std::cout << "${name} (FM Engine macOS runner) initialized." << std::endl;\r\n    return 0;\r\n}\r\n`;
-      files['README_MACOS.txt'] = `Run './build_macos.sh' in terminal to compile the standalone ${slug}.app bundle.\r\n`;
-    } else if (platform === 'android') {
-      files['app/src/main/assets/' + slug + '.fm'] = fmBytes;
-      files['manifest.json'] = JSON.stringify(Object.assign({}, baseManifest, { package: appId }), null, 2);
-      files['app/src/main/AndroidManifest.xml'] = `<?xml version="1.0" encoding="utf-8"?>\r\n<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="${appId}">\r\n  <uses-feature android:glEsVersion="0x00030000" android:required="true"/>\r\n  <application android:label="${name}" android:hasCode="true" android:hardwareAccelerated="true">\r\n    <activity android:name="android.app.NativeActivity" android:exported="true" android:screenOrientation="sensorLandscape">\r\n      <meta-data android:name="android.app.lib_name" android:value="${slug}_native"/>\r\n      <intent-filter>\r\n        <action android:name="android.intent.action.MAIN"/>\r\n        <category android:name="android.intent.category.LAUNCHER"/>\r\n      </intent-filter>\r\n    </activity>\r\n  </application>\r\n</manifest>\r\n`;
-      files['build.gradle'] = `plugins {\r\n    id 'com.android.application' version '8.2.0'\r\n}\r\nandroid {\r\n    namespace '${appId}'\r\n    compileSdk 34\r\n    defaultConfig {\r\n        applicationId '${appId}'\r\n        minSdk 24\r\n        targetSdk 34\r\n        versionCode 1\r\n        versionName '1.0'\r\n    }\r\n}\r\n`;
-      files['settings.gradle'] = `rootProject.name = '${slug}'\r\n`;
-      files['README_ANDROID.txt'] = `Import this folder into Android Studio or run './gradlew assembleRelease' to build the APK / AAB package.\r\n`;
-    } else if (platform === 'ios') {
-      files['assets/' + slug + '.fm'] = fmBytes;
-      files['manifest.json'] = JSON.stringify(Object.assign({}, baseManifest, { bundleId: appId }), null, 2);
-      files['Info.plist'] = `<?xml version="1.0" encoding="UTF-8"?>\r\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\r\n<plist version="1.0">\r\n<dict>\r\n  <key>CFBundleName</key><string>${name}</string>\r\n  <key>CFBundleIdentifier</key><string>${appId}</string>\r\n  <key>CFBundleVersion</key><string>1.0.0</string>\r\n  <key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>\r\n  <key>UIRequiredDeviceCapabilities</key><array><string>metal</string><string>arm64</string></array>\r\n  <key>UIRequiresFullScreen</key><true/>\r\n</dict>\r\n</plist>\r\n`;
-      files['CMakeLists.txt'] = `cmake_minimum_required(VERSION 3.16)\r\nproject(${slug} LANGUAGES CXX)\r\nset(CMAKE_CXX_STANDARD 17)\r\nset(CMAKE_SYSTEM_NAME iOS)\r\nadd_executable(${slug} MACOSX_BUNDLE main_ios.cpp)\r\n`;
-      files['main_ios.cpp'] = `// FM Engine 4.8 iOS Native Runner\r\n#include <iostream>\r\nint main(int argc, char** argv) {\r\n    std::cout << "${name} iOS Runner" << std::endl;\r\n    return 0;\r\n}\r\n`;
-      files['README_IOS.txt'] = `Generate the Xcode project using: cmake -B build -G Xcode -DCMAKE_SYSTEM_NAME=iOS\r\nThen open build/${slug}.xcodeproj in Xcode and archive for iPhone / iPad.\r\n`;
-    } else if (platform === 'console') {
-      files[slug + '.fm'] = fmBytes;
-      files['manifest.json'] = JSON.stringify(Object.assign({}, baseManifest, { consoleTarget: 'universal_gamepad' }), null, 2);
-      files['CMakeLists.txt'] = `cmake_minimum_required(VERSION 3.16)\r\nproject(${slug}_console LANGUAGES CXX)\r\nset(CMAKE_CXX_STANDARD 17)\r\nadd_executable(${slug}_console main_console.cpp)\r\n`;
-      files['main_console.cpp'] = `// FM Engine 4.8 Console / Steam Deck Gamepad Runner\r\n#include <iostream>\r\nint main(int argc, char** argv) {\r\n    std::cout << "${name} Console / Steam Deck Native Launcher initialized." << std::endl;\r\n    return 0;\r\n}\r\n`;
-      files['README_CONSOLE.txt'] = `Configured for Steam Deck, Linux handhelds, and embedded consoles with gamepad-first input.\r\n`;
-    } else {
-      // web
-      return buildExportPackageFiles(opts);
+  // Minimal ZIP writer (stored entries, CRC-32, UTF-8 names): no dependency, deterministic.
+  const CRC_TABLE = (() => {
+    const t = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      t[n] = c >>> 0;
     }
+    return t;
+  })();
+  function crc32(bytes) {
+    let c = 0xffffffff;
+    for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  }
+  function createStoredZip(files, date) {
+    const enc = new TextEncoder();
+    const d = date || new Date();
+    const dosTime = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1);
+    const dosDate = ((Math.max(1980, d.getFullYear()) - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+    const locals = [], centrals = [];
+    let offset = 0;
+    for (const [name, value] of Object.entries(files)) {
+      const data = typeof value === 'string' ? enc.encode(value) : (value instanceof Uint8Array ? value : new Uint8Array(value));
+      const nameBytes = enc.encode(name);
+      const crc = crc32(data);
+      const lh = new DataView(new ArrayBuffer(30));
+      lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true); lh.setUint16(8, 0, true);
+      lh.setUint16(10, dosTime, true); lh.setUint16(12, dosDate, true); lh.setUint32(14, crc, true);
+      lh.setUint32(18, data.length, true); lh.setUint32(22, data.length, true); lh.setUint16(26, nameBytes.length, true); lh.setUint16(28, 0, true);
+      locals.push(new Uint8Array(lh.buffer), nameBytes, data);
+      const ch = new DataView(new ArrayBuffer(46));
+      ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 0x031e, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true);
+      ch.setUint16(10, 0, true); ch.setUint16(12, dosTime, true); ch.setUint16(14, dosDate, true); ch.setUint32(16, crc, true);
+      ch.setUint32(20, data.length, true); ch.setUint32(24, data.length, true); ch.setUint16(28, nameBytes.length, true);
+      ch.setUint32(38, (0o100644 << 16) >>> 0, true); ch.setUint32(42, offset, true);
+      centrals.push(new Uint8Array(ch.buffer), nameBytes);
+      offset += 30 + nameBytes.length + data.length;
+    }
+    const cdSize = centrals.reduce((n, a) => n + a.length, 0);
+    const end = new DataView(new ArrayBuffer(22));
+    const count = Object.keys(files).length;
+    end.setUint32(0, 0x06054b50, true); end.setUint16(8, count, true); end.setUint16(10, count, true);
+    end.setUint32(12, cdSize, true); end.setUint32(16, offset, true);
+    const parts = [...locals, ...centrals, new Uint8Array(end.buffer)];
+    const out = new Uint8Array(parts.reduce((n, a) => n + a.length, 0));
+    let p = 0;
+    for (const a of parts) { out.set(a, p); p += a.length; }
+    return out;
+  }
 
-    return files;
+  // Reads a stored/deflate-free ZIP back (tests and verification): {name: Uint8Array}.
+  function readStoredZip(zip) {
+    const dv = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+    const dec = new TextDecoder();
+    let e = zip.length - 22;
+    while (e >= 0 && dv.getUint32(e, true) !== 0x06054b50) e--;
+    if (e < 0) throw new Error('not a zip');
+    const count = dv.getUint16(e + 10, true);
+    let p = dv.getUint32(e + 16, true);
+    const out = {};
+    for (let i = 0; i < count; i++) {
+      if (dv.getUint32(p, true) !== 0x02014b50) throw new Error('bad central directory');
+      const method = dv.getUint16(p + 10, true), crc = dv.getUint32(p + 16, true), size = dv.getUint32(p + 20, true);
+      const nl = dv.getUint16(p + 28, true), xl = dv.getUint16(p + 30, true), cl = dv.getUint16(p + 32, true), lo = dv.getUint32(p + 42, true);
+      const name = dec.decode(zip.subarray(p + 46, p + 46 + nl));
+      if (method !== 0) throw new Error(name + ': compressed entries are not supported here');
+      const ln = dv.getUint16(lo + 26, true), lx = dv.getUint16(lo + 28, true);
+      const data = zip.subarray(lo + 30 + ln + lx, lo + 30 + ln + lx + size);
+      if (crc32(data) !== crc) throw new Error(name + ': CRC mismatch');
+      out[name] = data;
+      p += 46 + nl + xl + cl;
+    }
+    return out;
   }
 
   const exported = {
@@ -261,9 +252,14 @@
     formatSizeKB,
     formatProjectMeta,
     sanitizeFilename,
-    buildExportPackageFiles,
-    buildPlatformExportPackageFiles,
     EXPORT_PLATFORMS,
+    defaultAppId,
+    validAppId,
+    buildGameConfig,
+    buildGameBundleFiles,
+    crc32,
+    createStoredZip,
+    readStoredZip,
   };
 
   if (typeof module !== 'undefined' && module.exports) {

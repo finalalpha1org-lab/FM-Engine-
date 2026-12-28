@@ -1,0 +1,18 @@
+// FM Engine — Android game template (filled in by the FM Engine exporter: fm-export.properties
+// + app/src/main/assets/data). Build: gradle assembleDebug  (Gradle 8.7+, JDK 17, Android SDK 34).
+pluginManagement {
+    repositories {
+        google()
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+rootProject.name = 'FMGame'
+include ':app'

@@ -73,6 +73,23 @@
         return r;
       },
       openUrl: (url) => call('POST', '/__fm/open-url', { url }),
+      // Game export (desktop/GameExporter.h): info -> platforms + template availability;
+      // exportGame(opts, onStep) starts the job and resolves to its result {ok, error, output, artifact, notes}.
+      exportInfo: () => call('GET', '/__fm/export/info'),
+      exportGame: async (opts, onStep, pollMs) => {
+        const body = Object.assign({}, opts);
+        if (body.bytes) { body.base64 = toBase64(body.bytes); delete body.bytes; }
+        const start = await call('POST', '/__fm/export', body);
+        if (!start.ok) return start;
+        let seen = 0;
+        for (;;) {
+          const st = await call('GET', '/__fm/export/status?job=' + start.job);
+          if (!st.ok) return st;
+          if (onStep) for (; seen < st.steps.length; seen++) onStep(st.steps[seen]);
+          if (st.done) return st.result;
+          await new Promise((r) => setTimeout(r, pollMs || 400));
+        }
+      },
     };
   }
 

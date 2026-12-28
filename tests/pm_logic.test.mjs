@@ -48,56 +48,44 @@ test('formatProjectMeta formats unboxed middle-dot metadata without pill markup'
   assert.ok(!meta.includes('<span'));
 });
 
-test('buildExportPackageFiles produces index.html, manifest.json, and binary .fm file', () => {
-  const fmBytes = new Uint8Array([70, 77, 80, 82]);
-  const files = pm.buildExportPackageFiles({
-    projectName: 'Sky Stage 1',
-    templateId: 'starter_3d',
-    renderer: 'three',
-    physics: 'jolt',
-    nodeCount: 7,
-    fmBytes,
-  });
-  assert.ok(files['index.html'].includes('Sky Stage 1'));
-  assert.ok(files['Sky_Stage_1.fm'] instanceof Uint8Array);
-  const manifest = JSON.parse(files['manifest.json']);
-  assert.equal(manifest.name, 'Sky Stage 1');
-  assert.equal(manifest.nodeCount, 7);
-  assert.equal(manifest.projectArchive, 'Sky_Stage_1.fm');
+test('buildGameBundleFiles assembles the playable web game (player + engine + project)', () => {
+  const fmBytes = new Uint8Array([...'FMPROJ'].map((c) => c.charCodeAt(0)).concat([1, 2, 3]));
+  const player = { entry: '<html>player</html>', files: { 'js/player.js': '// p', 'wasm/fm_engine.js': new Uint8Array([9, 9]) } };
+  const files = pm.buildGameBundleFiles({ name: 'Sky Stage 1', fmBytes, player, width: 1920, height: 1080 });
+  assert.deepEqual(Object.keys(files).sort(), ['game/fmgame.json', 'game/project.fm', 'index.html', 'js/player.js', 'wasm/fm_engine.js']);
+  assert.equal(files['index.html'], '<html>player</html>');
+  assert.equal(files['game/project.fm'], fmBytes);
+  const cfg = JSON.parse(files['game/fmgame.json']);
+  assert.equal(cfg.format, 'fm-game-1');
+  assert.equal(cfg.name, 'Sky Stage 1');
+  assert.equal(cfg.appId, 'com.fmengine.skystage1');
+  assert.equal(cfg.project, 'project.fm');
+  assert.deepEqual(cfg.window, { width: 1920, height: 1080, resizable: true });
+  assert.throws(() => pm.buildGameBundleFiles({ fmBytes: new Uint8Array([1, 2, 3, 4, 5, 6]), player }), /FMPROJ/);
+  assert.throws(() => pm.buildGameBundleFiles({ fmBytes, player: { entry: 'x', files: {} } }), /fm_engine\.js/);
+  assert.throws(() => pm.buildGameBundleFiles({ fmBytes, player: { entry: 'x', files: { 'wasm/fm_engine.js': 'e', '../x': 'y' } } }), /bad player file/);
 });
 
-test('buildPlatformExportPackageFiles produces complete packaging sets for Windows, macOS, Android, iOS, Console', () => {
-  const fmBytes = new Uint8Array([70, 77, 80, 82]);
+test('createStoredZip writes a valid ZIP that reads back byte for byte (CRC-32 checked)', () => {
+  assert.equal(pm.crc32(new TextEncoder().encode('123456789')), 0xcbf43926);
+  const files = { 'index.html': '<html>é</html>', 'game/project.fm': new Uint8Array([70, 77, 0, 255]), 'js/a.js': '' };
+  const zip = pm.createStoredZip(files, new Date(2026, 11, 28, 10, 30, 0));
+  assert.equal(zip[0], 0x50); assert.equal(zip[1], 0x4b);
+  const back = pm.readStoredZip(zip);
+  assert.deepEqual(Object.keys(back), Object.keys(files));
+  assert.equal(new TextDecoder().decode(back['index.html']), '<html>é</html>');
+  assert.deepEqual([...back['game/project.fm']], [70, 77, 0, 255]);
+  assert.equal(back['js/a.js'].length, 0);
+  const bad = zip.slice(); bad[31 + 'index.html'.length] ^= 1;  // flip a data byte of the first entry
+  assert.throws(() => pm.readStoredZip(bad), /CRC/);
+});
 
-  // Windows Desktop .exe
-  const win = pm.buildPlatformExportPackageFiles({ platform: 'windows', projectName: 'My Super Game', fmBytes });
-  assert.ok(win['My_Super_Game.fm'] instanceof Uint8Array);
-  assert.ok(win['build_windows_exe.bat'].includes('Building My Super Game Windows 64-bit'));
-  assert.ok(win['run_game.bat'].includes('My_Super_Game.exe'));
-  assert.ok(win['main_windows.cpp'].includes('WinMain'));
-  assert.ok(win['FMGame.exe.manifest'].includes('PerMonitorV2'));
-
-  // macOS Desktop .app
-  const mac = pm.buildPlatformExportPackageFiles({ platform: 'macos', projectName: 'My Super Game', fmBytes });
-  assert.ok(mac['Contents/Resources/My_Super_Game.fm'] instanceof Uint8Array);
-  assert.ok(mac['Contents/Info.plist'].includes('CFBundleExecutable'));
-  assert.ok(mac['build_macos.sh'].includes('My_Super_Game.app'));
-
-  // Android Mobile .apk
-  const android = pm.buildPlatformExportPackageFiles({ platform: 'android', projectName: 'My Super Game', fmBytes });
-  assert.ok(android['app/src/main/assets/My_Super_Game.fm'] instanceof Uint8Array);
-  assert.ok(android['app/src/main/AndroidManifest.xml'].includes('android.app.NativeActivity'));
-  assert.ok(android['build.gradle'].includes('compileSdk 34'));
-
-  // iOS / iPhone .ipa
-  const ios = pm.buildPlatformExportPackageFiles({ platform: 'ios', projectName: 'My Super Game', fmBytes });
-  assert.ok(ios['assets/My_Super_Game.fm'] instanceof Uint8Array);
-  assert.ok(ios['Info.plist'].includes('UIRequiredDeviceCapabilities'));
-  assert.ok(ios['CMakeLists.txt'].includes('CMAKE_SYSTEM_NAME iOS'));
-
-  // Console / Steam Deck
-  const consolePkg = pm.buildPlatformExportPackageFiles({ platform: 'console', projectName: 'My Super Game', fmBytes });
-  assert.ok(consolePkg['My_Super_Game.fm'] instanceof Uint8Array);
-  assert.ok(consolePkg['CMakeLists.txt'].includes('My_Super_Game_console'));
+test('export platforms and application ids', () => {
+  assert.deepEqual(pm.EXPORT_PLATFORMS.map((p) => p.id), ['web', 'windows', 'linux', 'macos', 'android', 'ios']);
+  assert.equal(pm.EXPORT_PLATFORMS.find((p) => p.id === 'web').native, false);
+  assert.ok(pm.EXPORT_PLATFORMS.filter((p) => p.id !== 'web').every((p) => p.native));
+  assert.equal(pm.defaultAppId('My Super Game!'), 'com.fmengine.mysupergame');
+  assert.equal(pm.defaultAppId('123'), 'com.fmengine.game123');
+  assert.ok(pm.validAppId('com.studio.game') && !pm.validAppId('game') && !pm.validAppId('com.my-game') && !pm.validAppId('1x.y'));
 });
 

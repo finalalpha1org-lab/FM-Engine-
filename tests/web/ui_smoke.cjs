@@ -228,6 +228,39 @@ const treeNames = () => [...d.querySelectorAll('#tree .n')].map((n) => n.textCon
   click([...d.querySelectorAll('.mi')].find((m) => /Project Settings/.test(m.textContent))); await sleep(20);
   ok($('dlg-settings').open && /default_gravity/.test($('settings-body').textContent), 'settings dialog');
   click($('settings-close'));
+  // Export Game dialog: six platforms; Web builds a playable zip (player + C++ engine + project).
+  {
+    let zipBytes = null;
+    const realZip = w.FMPMHelpers.createStoredZip;
+    w.FMPMHelpers.createStoredZip = (files, date) => (zipBytes = realZip(files, date));
+    click([...d.querySelectorAll('.mi')].find((m) => /Export Game \(/.test(m.textContent))); await sleep(20);
+    ok($('dlg-export-game').open, 'export dialog opens from the Project menu');
+    const tiles = [...d.querySelectorAll('#export-platforms-grid .tpl-card')].map((b) => b.getAttribute('data-platform'));
+    ok(tiles.join() === 'web,windows,linux,macos,android,ios', 'export platforms: ' + tiles);
+    ok($('export-game-name').value === 'Test Game' && $('export-app-id').value === 'com.fmengine.testgame', 'title + package id prefilled: ' + $('export-app-id').value);
+    click(d.querySelector('#export-platforms-grid [data-platform=windows]')); await sleep(10);
+    ok($('export-start-btn').disabled && /desktop app/.test($('export-platform-hint').textContent), 'native export in the browser: disabled with the reason');
+    click(d.querySelector('#export-platforms-grid [data-platform=android]')); await sleep(10);
+    ok(!$('export-mobile-row').hidden && $('export-desktop-row').hidden, 'mobile options for Android');
+    click(d.querySelector('#export-platforms-grid [data-platform=web]')); await sleep(10);
+    ok(!$('export-start-btn').disabled, 'web export enabled');
+    $('export-app-id').value = 'bad id'; click($('export-start-btn')); await sleep(10);
+    ok(/reverse-DNS/.test($('export-err').textContent), 'invalid package id refused');
+    $('export-app-id').value = 'com.studio.testgame';
+    click($('export-start-btn'));
+    await until(() => /Done:/.test($('export-log').textContent) || $('export-err').textContent, 'web export finished');
+    ok(!$('export-err').textContent, 'web export error: ' + $('export-err').textContent);
+    const files = zipBytes ? w.FMPMHelpers.readStoredZip(zipBytes) : {};
+    const names = Object.keys(files).sort();
+    ok(['game/fmgame.json', 'game/project.fm', 'index.html', 'js/player.js', 'js/renderer.js', 'js/wasm.js', 'wasm/fm_engine.js'].every((n) => names.includes(n)), 'web zip contents: ' + names);
+    const cfg = files['game/fmgame.json'] ? JSON.parse(new TextDecoder().decode(files['game/fmgame.json'])) : {};
+    ok(cfg.format === 'fm-game-1' && cfg.name === 'Test Game' && cfg.appId === 'com.studio.testgame', 'fmgame.json: ' + JSON.stringify(cfg));
+    ok(files['game/project.fm'] && String.fromCharCode(...files['game/project.fm'].subarray(0, 6)) === 'FMPROJ', 'project.fm is the C++ project archive');
+    ok(files['index.html'] && /js\/player\.js/.test(new TextDecoder().decode(files['index.html'])), 'index.html is the game player');
+    w.FMPMHelpers.createStoredZip = realZip;
+    click($('export-cancel')); await sleep(10);
+    ok(!$('dlg-export-game').open, 'export dialog closes');
+  }
   // Quit to PM, project listed, then Run from PM
   click([...d.querySelectorAll('.mi')].find((m) => /Quit to Project List/.test(m.textContent)));
   // The material edit above made the project dirty: Quit asks, "Save & Exit".

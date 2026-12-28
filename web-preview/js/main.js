@@ -536,9 +536,9 @@
     ['Project', [
       ['Project Settings…', '', () => openSettings()],
       ['Rename Project…', '', () => renameProject()],
-      ['Export Game (Windows / Mac / Android / iOS / Console)…', 'Ctrl+E', () => openExportGameDialog()],
+      ['Export Game (Web / Windows / Linux / macOS / Android / iOS)…', 'Ctrl+E', () => openExportGameDialog()],
       ['Export Project (.fm)…', '', () => exportProject()],
-      ['Export HTML5 Game (.zip)…', '', () => exportProjectZip()],
+      ['Export Web Game (.zip)…', '', () => exportProjectZip()],
       null,
       ['Quit to Project List', 'Ctrl+Shift+Q', () => quitToPM()],
     ]],
@@ -2042,37 +2042,141 @@
     if (n) cmd('project.rename', { name: n });
   }
   const exportProject = guard(function () { download(ed.projectExport(), safeFile(snap.project.name) + '.fm'); });
-  const exportProjectZip = guard(async function (recOverride) {
-    const vendor = window.FMVendor || await waitForVendor(3500);
-    if (!vendor || !vendor.createZipArchive) { toast('HTML5 ZIP packager is still loading.'); return; }
-    let meta = recOverride;
-    let fmBytes;
-    let nodeCount = snap ? snap.nodes.length : 0;
-    if (meta) {
-      fmBytes = meta.bytes;
-    } else {
-      fmBytes = ed.projectExport();
-      const s = ed.snapshot();
-      meta = {
-        name: s.project.name || (project && project.name) || 'FM Game',
-        templateId: (project && project.templateId) || (s.project.settings && s.project.settings['application/config/template']) || 'empty_3d',
-        renderer: (s.project.settings && s.project.settings['rendering/backend']) || 'three',
-        physics: (s.project.settings && s.project.settings['physics/3d/backend']) || 'jolt',
-      };
-      nodeCount = s.nodes.length;
+  // ---------------------------------------------------------------- game export
+  // The game player (player.html, js/player.js) + the C++ engine (wasm/fm_engine.js), listed in
+  // player-files.json, fetched from this editor's own origin.
+  async function loadPlayerFiles() {
+    const get = async (path) => {
+      let r;
+      try { r = await fetch(path, { cache: 'no-cache' }); } catch (e) { throw new Error('cannot fetch ' + path + ': ' + (e && e.message ? e.message : e)); }
+      if (!r.ok) throw new Error(path + ' returned HTTP ' + r.status);
+      return new Uint8Array(await r.arrayBuffer());
+    };
+    const list = JSON.parse(new TextDecoder().decode(await get('player-files.json')));
+    if (list.format !== 'fm-player-files-1' || !Array.isArray(list.files)) throw new Error('player-files.json: unknown format');
+    const files = {};
+    for (const f of list.files) files[f] = await get(f);
+    return { entry: await get(list.entry), files };
+  }
+  function exportMeta() {
+    const s = ed.snapshot();
+    return { name: s.project.name || (project && project.name) || 'FM Game', bytes: ed.projectExport() };
+  }
+  // Web / HTML5: a zip with index.html at the root (itch.io, any static host).
+  async function buildWebGameZip(meta, opts) {
+    const player = await loadPlayerFiles();
+    const files = FMPMHelpers.buildGameBundleFiles(Object.assign({ name: meta.name, fmBytes: meta.bytes, player }, opts || {}));
+    return FMPMHelpers.createStoredZip(files);
+  }
+  const exportProjectZip = async function (recOverride) {
+    try {
+      const meta = recOverride && recOverride.bytes ? { name: recOverride.name || 'FM Game', bytes: recOverride.bytes } : guard(exportMeta)();
+      if (!meta) return;
+      const zip = await buildWebGameZip(meta);
+      download(zip, safeFile(meta.name) + '_web.zip');
+      toast('Exported ' + meta.name + ' (Web / HTML5, ' + (zip.length / 1048576).toFixed(1) + ' MB)');
+    } catch (e) {
+      toast('Web export failed: ' + (e && e.message ? e.message : e));
     }
-    const filesMap = FMPMHelpers.buildExportPackageFiles({
-      projectName: meta.name,
-      templateId: meta.templateId,
-      renderer: meta.renderer,
-      physics: meta.physics,
-      nodeCount,
-      fmBytes,
-      runtimeUrl: location.origin + '/',
-    });
-    const zipBytes = await vendor.createZipArchive(filesMap);
-    download(zipBytes, safeFile(meta.name) + '_html5.zip');
-  });
+  };
+
+  function openExportGameDialog() {
+    const dlg = $('dlg-export-game');
+    const grid = $('export-platforms-grid');
+    const nameIn = $('export-game-name'), idIn = $('export-app-id'), verIn = $('export-version');
+    const resSel = $('export-resolution'), oriSel = $('export-orientation'), buildChk = $('export-build');
+    const iosSel = $('export-ios-sdk'), teamIn = $('export-ios-team');
+    const hint = $('export-platform-hint'), err = $('export-err'), log = $('export-log'), startBtn = $('export-start-btn');
+    const s = ed.snapshot();
+    const desktop = window.FMDesktop;
+    let picked = 'web', busy = false, nativeInfo = null;
+    nameIn.value = s.project.name || 'FM Game';
+    idIn.value = FMPMHelpers.defaultAppId(nameIn.value);
+    err.textContent = '';
+    log.textContent = '';
+    log.hidden = true;
+
+    const availability = (p) => {
+      if (!p.native) return { ok: true };
+      if (!desktop) return { ok: false, reason: 'Native ' + p.name + ' export runs in the FM Engine desktop app (fm_editor from the FM Engine suite): it ships the player templates and drives the platform build tools. Here in the browser you can export Web / HTML5.' };
+      const n = nativeInfo && nativeInfo.platforms && nativeInfo.platforms.find((x) => x.id === p.id);
+      if (nativeInfo && n && !n.available) return { ok: false, reason: n.reason };
+      return { ok: true };
+    };
+    const draw = () => {
+      grid.replaceChildren();
+      for (const p of FMPMHelpers.EXPORT_PLATFORMS) {
+        const av = availability(p);
+        grid.append(h('button', {
+          type: 'button', 'data-platform': p.id,
+          class: 'tpl-card' + (p.id === picked ? ' on' : '') + (av.ok ? '' : ' dim'),
+          onclick: () => { if (!busy) { picked = p.id; draw(); } },
+        }, h('div', { class: 'tpl-cat' }, p.icon + ' ' + (p.native ? 'native' : 'browser')), h('div', { class: 'tpl-title' }, p.name), h('div', { class: 'tpl-desc' }, p.desc)));
+      }
+      const p = FMPMHelpers.EXPORT_PLATFORMS.find((x) => x.id === picked);
+      const av = availability(p);
+      const mobile = picked === 'android' || picked === 'ios';
+      $('export-mobile-row').hidden = !mobile;
+      $('export-ios-row').hidden = picked !== 'ios';
+      $('export-desktop-row').hidden = mobile;
+      hint.textContent = av.ok ? (p.native && nativeInfo ? 'Output: ' + nativeInfo.outDir : p.desc) : av.reason;
+      startBtn.disabled = busy || !av.ok;
+      startBtn.textContent = picked === 'web' ? 'Export Web Game (.zip)' : 'Export ' + p.name;
+    };
+    draw();
+    if (desktop) {
+      desktop.exportInfo().then((info) => { if (info && info.ok) { nativeInfo = info; draw(); } });
+    }
+
+    const close = () => { if (!busy) { cleanup(); dlg.close(); } };
+    const start = async () => {
+      err.textContent = '';
+      const appId = idIn.value.trim(), name = nameIn.value.trim();
+      if (!name) { err.textContent = 'The game title is required.'; return; }
+      if (!FMPMHelpers.validAppId(appId)) { err.textContent = 'Package ID must be reverse-DNS, e.g. com.studio.game (letters, digits, _).'; return; }
+      const [width, height] = resSel.value.split('x').map(Number);
+      const meta = guard(exportMeta)();
+      if (!meta) return;
+      const opts = { name, appId, version: verIn.value.trim() || '1.0.0', width, height, orientation: oriSel.value };
+      busy = true; draw();
+      log.hidden = false;
+      log.textContent = 'Exporting ' + name + ' for ' + picked + '…\n';
+      try {
+        if (picked === 'web') {
+          const zip = await buildWebGameZip(meta, opts);
+          download(zip, safeFile(name) + '_web.zip');
+          log.textContent += 'Done: ' + safeFile(name) + '_web.zip (' + (zip.length / 1048576).toFixed(1) + ' MB). Upload it to itch.io or any static web host.\n';
+        } else {
+          const res = await desktop.exportGame(Object.assign({ platform: picked, bytes: meta.bytes, build: buildChk.checked, iosSdk: iosSel.value, iosTeam: teamIn.value.trim() }, opts),
+            (step) => { log.textContent += step + '\n'; log.scrollTop = log.scrollHeight; });
+          if (!res || !res.ok) {
+            err.textContent = 'Export failed: ' + (res ? res.error : 'no result');
+            if (res && res.artifact) log.textContent += 'Project written to ' + res.artifact + '\n';
+          } else {
+            log.textContent += 'Done: ' + res.artifact + '\n' + (res.notes || []).map((n) => '• ' + n).join('\n') + '\n';
+            toast('Exported ' + name + ' → ' + res.artifact);
+          }
+        }
+      } catch (e) {
+        err.textContent = 'Export failed: ' + (e && e.message ? e.message : e);
+      } finally {
+        busy = false; draw();
+      }
+    };
+    const onName = () => { idIn.value = FMPMHelpers.defaultAppId(nameIn.value); };
+    const cleanup = () => {
+      startBtn.removeEventListener('click', start);
+      $('export-cancel').removeEventListener('click', close);
+      nameIn.removeEventListener('input', onName);
+      dlg.removeEventListener('cancel', onCancel);
+    };
+    const onCancel = (e) => { if (busy) e.preventDefault(); else cleanup(); };
+    startBtn.addEventListener('click', start);
+    $('export-cancel').addEventListener('click', close);
+    nameIn.addEventListener('input', onName);
+    dlg.addEventListener('cancel', onCancel);
+    dlg.showModal();
+  }
   async function quitToPM() {
     if (snap && snap.playState !== 'stopped') { ed.command('game.stop'); refresh(); }
     if (snap && snap.dirty) {
@@ -2355,6 +2459,7 @@
       if (k === 'F8') { e.preventDefault(); stop(); return; }
       if (gameKeys) { ed.key(e.keyCode, true); if (k.startsWith('Arrow') || k === ' ') e.preventDefault(); return; }
       if (ctrl && e.shiftKey && k.toLowerCase() === 'p') { e.preventDefault(); openPalette(); return; }
+      if (ctrl && !e.shiftKey && k.toLowerCase() === 'e') { e.preventDefault(); openExportGameDialog(); return; }
       if (ctrl && k.toLowerCase() === 's') {
         e.preventDefault();
         if (snap.mode === 'script' && ui.script) applyScript(); else if (e.shiftKey) saveSceneAs(); else saveProject();

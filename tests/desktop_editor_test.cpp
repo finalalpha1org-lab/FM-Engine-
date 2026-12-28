@@ -191,6 +191,126 @@ int main(int argc, char** argv) {
     }
     server.stop();
 
+    // --- game exporter (GameExporter.h): names, ids, bundle, desktop + mobile templates, API
+    {
+        CHECK(gameSlug("My Super Game!") == "My-Super-Game" && gameSlug("  ") == "Game" && gameSlug("a.b c") == "a-b-c", "game slug");
+        CHECK(validAppId("com.studio.game") && validAppId("org.a_b.C1") && !validAppId("game") && !validAppId("com..x") && !validAppId("1com.x") &&
+                  !validAppId("com.x.") && !validAppId("com.my-game"), "application id rules");
+        CHECK(propertiesEscape("a=b:c\\d") == "a\\=b\\:c\\\\d" && propertiesEscape("\xc3\xa9") == "\\u00E9", "properties escaping");
+        CHECK(xmlEscape("A&B<\"") == "A&amp;B&lt;&quot;", "xml escaping");
+        CHECK(cmakeQuote("a\"b$c") == "\"a\\\"b\\$c\"", "cmake quoting");
+
+        const fs::path player = tmp / "player", templates = tmp / "templates", out = tmp / "exports";
+        fs::create_directories(player / "js");
+        fs::create_directories(player / "wasm");
+        std::ofstream(player / "player.html") << "<!doctype html><html><body>player</body></html>";
+        std::ofstream(player / "js" / "player.js") << "// player";
+        std::ofstream(player / "wasm" / "fm_engine.js") << "// engine";
+        std::ofstream(player / "player-files.json") << R"({"format":"fm-player-files-1","entry":"player.html","files":["js/player.js","wasm/fm_engine.js"]})";
+        fs::create_directories(templates / hostDesktopPlatform());
+        const std::string runtimeName = hostDesktopPlatform() == "windows" ? "fm_player.exe" : "fm_player";
+        std::ofstream(templates / hostDesktopPlatform() / runtimeName) << "RUNTIME";
+        fs::create_directories(templates / "android" / "app" / "build");
+        std::ofstream(templates / "android" / "settings.gradle") << "rootProject.name = 'FMGame'";
+        std::ofstream(templates / "android" / "app" / "build" / "junk.txt") << "must not be copied";
+        fs::create_directories(templates / "ios");
+        std::ofstream(templates / "ios" / "CMakeLists.txt") << "project(FMGame)";
+
+        GameExporter ex(player, templates);
+        GameExportOptions o;
+        o.name = "Smoke Game";
+        o.project = std::string("FMPROJ") + std::string("\0\1\2", 3);
+        o.outDir = out;
+        o.build = false;
+
+        o.platform = "web";
+        GameExportResult r = ex.run(o);
+        CHECK(r.ok && fs::is_regular_file(out / "Smoke-Game-web" / "index.html") && fs::is_regular_file(out / "Smoke-Game-web" / "js" / "player.js") &&
+                  fs::is_regular_file(out / "Smoke-Game-web" / "wasm" / "fm_engine.js"), "web export bundle: " + r.error);
+        std::string text;
+        readWholeFile(out / "Smoke-Game-web" / "game" / "project.fm", text);
+        CHECK(text == o.project, "project bytes exported verbatim");
+        readWholeFile(out / "Smoke-Game-web" / "game" / "fmgame.json", text);
+        const JsonValue cfg = parse(text);
+        CHECK(cfg.find("format") && cfg.find("format")->asString() == "fm-game-1" && cfg.find("name")->asString() == "Smoke Game" &&
+                  cfg.find("appId")->asString() == "com.fmengine.smokegame" && cfg.find("project")->asString() == "project.fm", "fmgame.json: " + text);
+        readWholeFile(out / "Smoke-Game-web" / "index.html", text);
+        CHECK(text.find("player") != std::string::npos, "player.html becomes index.html");
+
+        o.platform = hostDesktopPlatform();
+        r = ex.run(o);
+        if (o.platform == "macos") {
+            CHECK(r.ok && fs::is_regular_file(out / "Smoke-Game-macos" / "Smoke-Game.app" / "Contents" / "MacOS" / "Smoke-Game") &&
+                      fs::is_regular_file(out / "Smoke-Game-macos" / "Smoke-Game.app" / "Contents" / "Resources" / "data" / "game" / "fmgame.json") &&
+                      fs::is_regular_file(out / "Smoke-Game-macos" / "Smoke-Game.app" / "Contents" / "Info.plist"), "macOS .app export: " + r.error);
+        } else {
+            const fs::path exe = out / ("Smoke-Game-" + o.platform) / (o.platform == "windows" ? "Smoke-Game.exe" : "Smoke-Game");
+            readWholeFile(exe, text);
+            CHECK(r.ok && text == "RUNTIME" && r.artifact == exe && fs::is_regular_file(out / ("Smoke-Game-" + o.platform) / "data" / "game" / "project.fm"),
+                  "desktop export = player template + data/: " + r.error);
+        }
+
+        o.platform = hostDesktopPlatform() == "windows" ? "linux" : "windows";
+        r = ex.run(o);
+        CHECK(!r.ok && r.error.find("player template is missing") != std::string::npos && !fs::exists(out / ("Smoke-Game-" + o.platform)),
+              "missing template: exact error, no half-written export: " + r.error);
+
+        o.platform = "android";
+        o.appId = "com.studio.smoke";
+        o.versionCode = 7;
+        r = ex.run(o);
+        const fs::path ap = out / "Smoke-Game-android" / "project";
+        readWholeFile(ap / "fm-export.properties", text);
+        CHECK(r.ok && text.find("applicationId=com.studio.smoke\n") != std::string::npos && text.find("versionCode=7\n") != std::string::npos &&
+                  text.find("appName=Smoke Game\n") != std::string::npos, "android fm-export.properties: " + text);
+        CHECK(fs::is_regular_file(ap / "settings.gradle") && fs::is_regular_file(ap / "app" / "src" / "main" / "assets" / "data" / "game" / "fmgame.json") &&
+                  !fs::exists(ap / "app" / "build"), "android project + assets/data, build outputs skipped");
+
+        o.platform = "ios";
+        r = ex.run(o);
+        readWholeFile(out / "Smoke-Game-ios" / "project" / "fm-export.cmake", text);
+        CHECK(r.ok && text.find("set(FM_BUNDLE_ID \"com.studio.smoke\")") != std::string::npos && text.find("set(FM_APP_SLUG \"Smoke-Game\")") != std::string::npos &&
+                  fs::is_regular_file(out / "Smoke-Game-ios" / "project" / "data" / "index.html"), "ios fm-export.cmake + data/: " + text);
+
+        o.platform = "switch";
+        CHECK(!ex.run(o).ok, "unknown platform refused");
+        o.platform = "web";
+        o.appId = "bad id";
+        CHECK(ex.run(o).error.find("invalid application id") != std::string::npos, "bad app id refused");
+        o.appId.clear();
+        o.project = "NOTFM";
+        CHECK(ex.run(o).error.find("FMPROJ") != std::string::npos, "non-project bytes refused");
+
+        // The API: /__fm/export runs in the background; /__fm/export/status reports steps + result.
+        CraftLauncher launcher2(exeDir);
+        DesktopApi api2(launcher2, work);
+        api2.setExporter(player, templates, {}, out);
+        DesktopServer s2;
+        std::string e2;
+        CHECK(s2.start(web, 0, e2), "second server: " + e2);
+        s2.setApi([&api2](const HttpRequest& rq) { return api2(rq); });
+        const uint16_t p2 = s2.port();
+        HttpResponse hr = s2.handle(req("GET", "/__fm/export/info", p2, s2.token()));
+        CHECK(okOf(hr) && hr.body.find("\"id\":\"web\",\"available\":true") != std::string::npos, "export info: " + hr.body);
+        const std::string fm = std::string("FMPROJ") + "xyz";
+        const std::string b64 = base64Encode(reinterpret_cast<const uint8_t*>(fm.data()), fm.size());
+        hr = s2.handle(req("POST", "/__fm/export", p2, s2.token(), R"({"platform":"web","name":"Api Game","base64":")" + b64 + R"("})"));
+        CHECK(okOf(hr), "export start: " + hr.body);
+        const int job = static_cast<int>(parse(hr.body).find("job")->asNumber());
+        JsonValue st;
+        for (int i = 0; i < 200; ++i) {
+            hr = s2.handle(req("GET", "/__fm/export/status?job=" + std::to_string(job), p2, s2.token()));
+            st = parse(hr.body);
+            if (st.find("done") && st.find("done")->asBool()) break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        const JsonValue* res = st.find("result");
+        CHECK(res && res->find("ok")->asBool() && fs::is_regular_file(out / "Api-Game-web" / "game" / "project.fm"), "export job result: " + hr.body);
+        hr = s2.handle(req("POST", "/__fm/export", p2, s2.token(), R"({"platform":"web","base64":"***"})"));
+        CHECK(hr.status == 400, "export with bad base64 refused");
+        s2.stop();
+    }
+
     std::error_code ec;
     fs::remove_all(tmp, ec);
     std::cout << "desktop_editor_test: " << g_pass << " passed, " << g_fail << " failed\n";

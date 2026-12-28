@@ -107,6 +107,28 @@ async function until(fn, what, ms = 8000) {
     ok(imported.find(([p]) => p.endsWith('Bricks_maps.zip'))[1] === 1234, 'imported bytes intact');
     ok(!imported.some(([p]) => p.endsWith('Bricks.mcraft')), 'files present before the panel opened are not re-imported');
     host.stop();
+
+    // Game export through the native exporter (/__fm/export, desktop/GameExporter.h).
+    const exInfo = await w.FMDesktop.exportInfo();
+    ok(exInfo.ok && exInfo.platforms.length === 6 && exInfo.platforms.find((p) => p.id === 'web').available, 'export info: ' + JSON.stringify(exInfo).slice(0, 300));
+    const fmBytes = new Uint8Array([...'FMPROJ'].map((c) => c.charCodeAt(0)).concat([1, 2, 3]));
+    const steps = [];
+    const res = await w.FMDesktop.exportGame({ platform: 'web', name: 'Desk Game', bytes: fmBytes }, (st) => steps.push(st), 50);
+    const outDir = path.join(home, 'Documents', 'FM Engine', 'Exports', 'Desk-Game-web');
+    ok(res && res.ok && res.artifact === path.join(outDir, 'index.html'), 'native web export: ' + JSON.stringify(res));
+    ok(steps.some((st) => /game bundle/.test(st)), 'export progress steps: ' + steps.join(' | '));
+    ok(fs.existsSync(path.join(outDir, 'wasm', 'fm_engine.js')) && fs.readFileSync(path.join(outDir, 'game', 'project.fm')).subarray(0, 6).toString() === 'FMPROJ',
+      'exported bundle has the engine + project');
+    const bad = await w.FMDesktop.exportGame({ platform: 'web', name: 'X', bytes: new Uint8Array([1, 2, 3, 4, 5, 6]) }, null, 50);
+    ok(bad && !bad.ok && /FMPROJ/.test(bad.error), 'export of a non-project refused: ' + JSON.stringify(bad));
+    if (process.env.FM_PLAYER) {
+      // Host desktop export with the real fm_player template beside fm_editor.
+      fs.copyFileSync(process.env.FM_PLAYER, path.join(suite, 'fm_player' + exe));
+      fs.chmodSync(path.join(suite, 'fm_player' + exe), 0o755);
+      const plat = process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'macos' : 'linux';
+      const r2 = await w.FMDesktop.exportGame({ platform: plat, name: 'Desk Game', bytes: fmBytes }, null, 50);
+      ok(r2 && r2.ok && fs.existsSync(r2.artifact), 'native ' + plat + ' export: ' + JSON.stringify(r2));
+    }
   } finally {
     child.kill('SIGTERM');
     await sleep(200);
