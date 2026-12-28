@@ -317,6 +317,9 @@ jobs:
           fi
           app="exports/$GAME_SLUG-ios/$GAME_SLUG.app"
           ls -la "$app" "$app/data" "$app/data/game"
+          for f in index.html js/player.js wasm/fm_engine.js game/project.fm game/fmgame.json; do
+            test -s "$app/data/$f" || { echo "::error title=ios export::$app/data/$f is missing from the app bundle: $(ls -R "$app" | head -n 40 | tr '\n' ' ')"; exit 1; }
+          done
           plutil -p "$app/Info.plist" | head -n 30
           /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$app/Info.plist" | grep -qx "$GAME_ID" || { echo "::error title=ios export::bundle id is not $GAME_ID"; exit 1; }
           (cd "exports/$GAME_SLUG-ios" && ditto -c -k --keepParent "$GAME_SLUG.app" "$GAME_SLUG-simulator.zip")

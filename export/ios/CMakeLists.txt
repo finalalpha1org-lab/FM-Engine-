@@ -52,7 +52,26 @@ string(REPLACE "<" "&lt;" FM_APP_NAME_XML "${FM_APP_NAME_XML}")
 string(REPLACE ">" "&gt;" FM_APP_NAME_XML "${FM_APP_NAME_XML}")
 configure_file(Info.plist.in "${CMAKE_CURRENT_BINARY_DIR}/Info.plist" @ONLY)
 
-add_executable(${FM_APP_SLUG} MACOSX_BUNDLE main.mm)
+# The game bundle (data/) is copied into <App>.app/data by Xcode's resource copy phases: every file
+# gets MACOSX_PACKAGE_LOCATION data/<sub folder> (bundle-relative on iOS), so the tree is preserved
+# and the files are part of the signed bundle.
+file(GLOB_RECURSE FM_DATA_FILES RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/data" "${CMAKE_CURRENT_SOURCE_DIR}/data/*")
+set(FM_DATA_SOURCES "")
+foreach(f IN LISTS FM_DATA_FILES)
+    get_filename_component(sub "${f}" DIRECTORY)
+    if(sub STREQUAL "")
+        set(loc "data")
+    else()
+        set(loc "data/${sub}")
+    endif()
+    set(src "${CMAKE_CURRENT_SOURCE_DIR}/data/${f}")
+    set_source_files_properties("${src}" PROPERTIES MACOSX_PACKAGE_LOCATION "${loc}")
+    list(APPEND FM_DATA_SOURCES "${src}")
+endforeach()
+list(LENGTH FM_DATA_SOURCES FM_DATA_COUNT)
+message(STATUS "FM game bundle: ${FM_DATA_COUNT} files -> ${FM_APP_SLUG}.app/data")
+
+add_executable(${FM_APP_SLUG} MACOSX_BUNDLE main.mm ${FM_DATA_SOURCES})
 target_compile_options(${FM_APP_SLUG} PRIVATE -fobjc-arc)
 target_link_libraries(${FM_APP_SLUG} PRIVATE "-framework UIKit" "-framework WebKit" "-framework Foundation")
 set_target_properties(${FM_APP_SLUG} PROPERTIES
@@ -63,9 +82,3 @@ set_target_properties(${FM_APP_SLUG} PROPERTIES
     XCODE_ATTRIBUTE_CLANG_ENABLE_OBJC_ARC YES
     XCODE_ATTRIBUTE_CODE_SIGN_STYLE "Automatic"
     XCODE_ATTRIBUTE_ENABLE_BITCODE NO)
-
-# The game bundle goes into <App>.app/data (before Xcode's final code signing step).
-add_custom_command(TARGET ${FM_APP_SLUG} POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E rm -rf "$<TARGET_BUNDLE_CONTENT_DIR:${FM_APP_SLUG}>/data"
-    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/data" "$<TARGET_BUNDLE_CONTENT_DIR:${FM_APP_SLUG}>/data"
-    VERBATIM)

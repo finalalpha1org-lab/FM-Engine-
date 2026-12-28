@@ -562,6 +562,10 @@ private:
         if (tool(cmake, buildArgs, project, r, error) != 0) return false;
         const fs::path built = project / "build" / ("Release-" + sdk) / pathFromUtf8(slug + ".app");
         if (!fs::is_directory(built, ec)) { error = "Xcode finished but " + toUtf8(built) + " is missing:\n" + tail(r.log); return false; }
+        if (!fs::is_regular_file(built / "data" / "index.html", ec)) {
+            error = "Xcode built " + toUtf8(built) + " without the game bundle (data/index.html):\n" + tail(r.log);
+            return false;
+        }
         const fs::path app = r.output / pathFromUtf8(slug + ".app");
         fs::remove_all(app, ec);
         fs::copy(built, app, fs::copy_options::recursive | fs::copy_options::copy_symlinks, ec);
