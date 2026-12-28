@@ -38,10 +38,15 @@ static NSString* const kScheme = @"fmgame";
     if ([path hasSuffix:@"/"]) path = [path stringByAppendingString:@"index.html"];
     NSString* root = [[NSBundle mainBundle].bundlePath stringByAppendingPathComponent:@"data"];
     NSData* data = nil;
-    if ([path rangeOfString:@".."].location == NSNotFound) data = [NSData dataWithContentsOfFile:[root stringByAppendingPathComponent:path]];
+    NSError* readError = nil;
+    NSString* file = [root stringByAppendingPathComponent:path];
+    if ([path rangeOfString:@".."].location == NSNotFound) data = [NSData dataWithContentsOfFile:file options:0 error:&readError];
     NSInteger status = data ? 200 : 404;
     if (!data) {
-        NSLog(@"FM_PLAYER_LOG 404 %@ (bundle data: %@)", path, root);
+        NSArray* inRoot = [NSFileManager.defaultManager contentsOfDirectoryAtPath:root error:nil];
+        NSArray* inBundle = [NSFileManager.defaultManager contentsOfDirectoryAtPath:[NSBundle mainBundle].bundlePath error:nil];
+        NSLog(@"FM_PLAYER_LOG 404 %@ -> %@ (%@) | data/: %@ | bundle: %@", path, file, readError.localizedDescription,
+              [inRoot componentsJoinedByString:@","], [inBundle componentsJoinedByString:@","]);
         data = [@"not found" dataUsingEncoding:NSUTF8StringEncoding];
     }
     NSDictionary* headers = @{

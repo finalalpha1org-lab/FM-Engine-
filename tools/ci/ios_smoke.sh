@@ -25,6 +25,11 @@ if ! xcrun simctl install "$dev" "$app" > install.log 2>&1; then
   echo "::error title=ios export smoke::simctl install failed: $(tr '\n' ' ' < install.log | cut -c1-1500)"
   exit 1
 fi
+echo "bundle (built):    $(ls "$app" | tr '\n' ' ')"
+echo "bundle data/:      $(ls "$app/data" 2>&1 | tr '\n' ' ')"
+container=$(xcrun simctl get_app_container "$dev" "$bid" app 2>/dev/null || true)
+echo "installed bundle:  $container: $(ls "$container" 2>&1 | tr '\n' ' ')"
+echo "installed data/:   $(ls "$container/data" 2>&1 | tr '\n' ' ')"
 xcrun simctl launch --console-pty --terminate-running-process "$dev" "$bid" --fmprobe Ball > "$log" 2>&1 &
 launcher=$!
 line=""
@@ -41,9 +46,10 @@ xcrun simctl spawn "$dev" log show --last 10m --style compact --predicate 'event
 if [ -z "$line" ]; then
   line=$(grep -m1 -E "FM_PLAYER_(READY|ERROR) \{" ios-unified.log || true)
   {
+    echo "--- bundle --- built data/: $(ls "$app/data" 2>&1 | tr '\n' ' ') | installed: $(ls "$container" 2>&1 | tr '\n' ' ') | installed data/: $(ls "$container/data" 2>&1 | tr '\n' ' ')"
     echo "--- WebKit errors ---"
     xcrun simctl spawn "$dev" log show --last 10m --style compact \
-      --predicate '(process CONTAINS "WebKit" OR process CONTAINS "WebContent" OR process CONTAINS "GPU") AND messageType == error' 2>&1 | tail -n 12
+      --predicate '(process CONTAINS "WebKit" OR process CONTAINS "WebContent" OR process CONTAINS "GPU") AND messageType == error' 2>&1 | tail -n 4
     echo "--- unified log (FM_PLAYER_) ---"
     grep -E "FM_PLAYER_" ios-unified.log | sed -E 's/^.*(FM_PLAYER_)/\1/' | cut -c1-300 | tail -n 30
   } >> "$log"
