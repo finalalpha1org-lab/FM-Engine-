@@ -67,9 +67,14 @@ FM Engine includes built-in **Texture Paint** and **Material Nodes** tools direc
   `LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE`, `ATTRIBUTION.md`, the `OFL-<family>.txt` font notices
   and `SOURCE.txt` (repository + commit). The Rust dependencies' licences are those recorded in
   each project's `Cargo.lock` / `NOTICE` — the same set the official releases ship.
-- Browser (no fm_editor): the **TextureCraft app / MaterialCraft app** tabs (`web-preview/js/craft-apps.js`)
-  embed the projects' official web builds, fetched at deploy time by `tools/fetch-craft-web.sh`
-  (pinned version + published SHA-256) together with their `LICENSE-*`, `NOTICE`, `ATTRIBUTION.md`.
+- The **Texture Paint / Material Nodes** tabs (`web-preview/js/craft-apps.js`, browser and fm_editor)
+  embed the projects' official, unmodified web builds — TextureCraft 0.7.4 and MaterialCraft 0.5.0
+  (MIT OR Apache-2.0) — committed in `web-preview/craft/` with everything the release zips carry
+  (`LICENSE-MIT`, `LICENSE-APACHE`, `NOTICE`, `ATTRIBUTION.md`, the `OFL-*.txt` font licences and
+  MaterialCraft's `sbs/resources/` licences: GUST font licence, LPPL-1.3c, blue-noise, Hosek-Wilkie,
+  Nick Rose). `tools/verify-craft-web.sh` (run in CI) checks them byte for byte against the GitHub
+  release zips pinned by SHA-256 in `tools/fetch-craft-web.sh`. The ArtCraft names and logos are
+  trademarks of their owners and are not licensed by these terms.
 - On Windows `fm_editor` uses the Microsoft Edge WebView2 Runtime installed with Windows; the
   WebView2 SDK headers (`Microsoft.Web.WebView2` NuGet package 1.0.1150.38, under the licence shipped in that package) are used at build
   time only, through webview's CMake.

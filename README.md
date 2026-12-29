@@ -74,11 +74,34 @@ physics and FM Script all run in C++. There is no JavaScript fallback: if the
 Wasm module is missing or fails validation the page shows the error. See
 [docs/WEB_EDITOR.md](docs/WEB_EDITOR.md).
 
+### Texture Paint / Material Nodes (the real TextureCraft + MaterialCraft)
+
+**Materials → Texture Paint** runs **TextureCraft 0.7.4** and **Materials → Material Nodes** runs
+**MaterialCraft 0.5.0** inside the editor: the projects' official, unmodified web builds
+(MIT OR Apache-2.0), committed in `web-preview/craft/` — nothing to download. They need a browser
+with WebGPU (current Chrome / Edge / Safari) or at least WebGL2.
+
+Exports made in the apps (File → Export…) are written into the project
+(`res://textures/texturecraft/`, `res://materials/materialcraft/`) and, with **Apply maps to
+material** on, turned into an FM material that is applied to the selected mesh: the export zip
+or single maps are sorted into texture sets and PBR channels by name (`Name_BaseColor.png`,
+`Name_Normal.png`/`NormalDX`, `Name_Roughness`, `Name_Metallic`, `Name_AO`, `Name_Height`,
+`Name_Emissive`, `Name_Opacity`, packed `ORM` / `OcclusionRoughnessMetallic`, Unity `MaskMap`).
+The material keeps the file links (`mat.source.set`) and reloads the maps when the project opens
+(`web-preview/js/craft-material-link.js`).
+
+```bash
+tools/setup-craft.sh            # app sources in third_party/ (submodules) + web build check
+tools/setup-craft.sh --native   # also compile the PC apps (Rust/cargo); log: build/craft-build.log
+tools/verify-craft-web.sh       # committed web builds == official release zips, byte for byte
+```
+
 ## Desktop Suite (fm_editor + MaterialCraft + TextureCraft)
 
 `fm_editor` is the desktop editor: a native window (webview/webview, MIT) showing the editor
-above, served from disk on 127.0.0.1 by a small C++20 host (`desktop/`). The Materials workspace
-opens the **MaterialCraft** and **TextureCraft** PC apps that ship in the same folder, built from
+above, served from disk on 127.0.0.1 by a small C++20 host (`desktop/`). Texture Paint / Material
+Nodes run the apps inside the window as above; **Open PC app** in their bar starts the
+**MaterialCraft** and **TextureCraft** PC apps that ship in the same folder, built from
 their pinned stable sources in `third_party/` (git submodules, MIT OR Apache-2.0) — nothing is
 downloaded at run time:
 

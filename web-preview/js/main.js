@@ -55,7 +55,10 @@
   let editor2D = null;     // Dedicated FM2DEditor Canvas 2D workspace
   let materialEditor = null; // FMMaterialEditor workstation
   let craftHost = null;      // FMCraftHost: built-in Texture Paint / Material Nodes studios
-  let craftApps = null;      // FMCraftApps: the real TextureCraft / MaterialCraft apps (desktop or web build)
+  let craftApps = null;      // FMCraftApps: the real TextureCraft / MaterialCraft apps (Texture Paint / Material Nodes tabs)
+  let craftLink = null;      // FMCraftLink: app exports -> FM materials (craft-material-link.js)
+  // Materials tab -> real app embedded in #craftappws.
+  const CRAFT_TAB_APP = { texturepaint: 'texturecraft', materialnodes: 'materialcraft' };
   let mcNodes = null;        // FMMaterialCraftNodes: MaterialCraft node graph (built-in wasm engine)
   let matTab = 'layered';    // Materials sub-tab (view only): layered | mcnodes | texturecraft | materialcraft
   let snap = null;         // last snapshot from engine
@@ -495,6 +498,8 @@
     snapVersion = v;
     snap = ed.snapshot();
     renderAll();
+    // Materials linked to exported maps: planes are runtime data, decode them again after a load.
+    if (craftLink) craftLink.rehydrate().catch((e) => toast('Material maps: ' + (e && e.message ? e.message : e)));
   }
   function renderAll() {
     renderTop();
@@ -623,15 +628,13 @@
     $('flowws').hidden = !flow;
     if ($('materialws')) $('materialws').hidden = !mats || matTab !== 'layered';
     if ($('matbar')) $('matbar').hidden = !mats;
-    if ($('craftws')) {
-      const studio = matTab === 'texturepaint' || matTab === 'materialnodes';
-      $('craftws').hidden = !mats || !studio;
-      if (mats && studio && craftHost) craftHost.show(matTab);
-    }
+    // Texture Paint / Material Nodes run the real TextureCraft / MaterialCraft apps inside the editor
+    // (the older JS studios in #craftws are no longer shown).
+    if ($('craftws')) $('craftws').hidden = true;
     if ($('craftappws')) {
-      const app = matTab === 'texturecraft' || matTab === 'materialcraft';
+      const app = CRAFT_TAB_APP[matTab];
       $('craftappws').hidden = !mats || !app;
-      if (mats && app && craftApps) craftApps.show(matTab);
+      if (mats && app && craftApps) craftApps.show(app);
     }
     if ($('mcnodews')) {
       $('mcnodews').hidden = !mats || matTab !== 'mcnodes';
@@ -2922,8 +2925,10 @@
     if (window.FMCraftApps && $('craftappws') && !craftApps) {
       craftApps = window.FMCraftApps.create($('craftappws'), {
         onToast: (m) => toast(m),
-        // fm_editor desktop window: launch the bundled MaterialCraft / TextureCraft PC apps.
+        // fm_editor: the apps run inside the editor too; "Open PC app" launches the bundled PC apps.
         desktop: window.FMDesktop || null,
+        // Exported texture maps -> FM material, applied to the selected node.
+        onExported: (app, path, bytes) => (craftLink ? craftLink.onExport(app, path, bytes) : null),
         // Project files come from the C++ snapshot (WebEditor fileTree).
         listProjectFiles: () => (snap && Array.isArray(snap.files) ? snap.files.filter((f) => !f.dir).map((f) => f.path) : []),
         readProjectFile: (path) => {
@@ -2942,6 +2947,31 @@
           refresh();
           return r;
         },
+      });
+    }
+    if (window.FMCraftLink && !craftLink) {
+      const readProject = (path) => {
+        const r = ed.command('fs.read', { path, base64: true });
+        if (!r.ok) throw new Error(r.error);
+        const bin = atob(r.base64);
+        const out = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+        return out;
+      };
+      craftLink = window.FMCraftLink.create({
+        cmd: (id, args) => ed.command(id, args),
+        getSnapshot: () => snap,
+        setSourcePlane: (id, channel, side, rgba) => {
+          if (!ed || typeof ed.materialSetSource !== 'function') throw new Error('this engine build has no material source upload (ABI < 4)');
+          return ed.materialSetSource(id, channel, side, rgba);
+        },
+        writeFile: (path, bytes) => ed.command('fs.write', { path, base64: b64(bytes) }),
+        readFile: readProject,
+        refresh: () => refresh(true),
+        toast: (m) => toast(m),
+        // Apply to the selected 3D node (C++ mat.apply refuses anything else).
+        applyToSelection: () => !!(snap && snap.inspector && snap.inspector.kind === 'node' && snap.inspector.mesh),
+        selectionName: () => (snap && snap.inspector && snap.inspector.name) || 'the selected node',
       });
     }
     if (window.FMMaterialCraftNodes && window.FMMaterialCraft && $('mcnodews') && !mcNodes) {

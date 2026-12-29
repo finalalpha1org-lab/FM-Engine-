@@ -1,9 +1,13 @@
 // FM Engine — the real TextureCraft / MaterialCraft apps in the Materials workspace
-// (tabs "TextureCraft app" / "MaterialCraft app"; global FMCraftApps).
+// (tabs "Texture Paint" = TextureCraft, "Material Nodes" = MaterialCraft; global FMCraftApps).
 //
-// Desktop (fm_editor): launches the PC apps vendored in third_party/ and shipped beside
-// fm_editor (MaterialCraft/, TextureCraft/), drives them over --control and imports the
-// files they save. Browser: embeds their official web builds (below).
+// Both the browser and the fm_editor desktop window embed the apps' official web builds inside
+// the editor (below). In fm_editor the bar also offers "Open PC app": the native apps vendored in
+// third_party/ and shipped beside fm_editor (MaterialCraft/, TextureCraft/), driven over
+// --control, with the files they save imported from the hand-off folder.
+//
+// Every export that reaches the project is passed to api.onExported (craft-material-link.js),
+// which turns texture maps into an FM material and applies it.
 //
 // TextureCraft (layered PBR texture painting) and MaterialCraft (node-based
 // procedural materials) are pure-Rust apps by the ArtCraft team, MIT OR
@@ -84,10 +88,12 @@
     let manifest = null;
     let manifestError = '';
     let sendToProject = true;
+    let applyMaterials = true;  // exported maps -> FM material (api.onExported)
     const frames = {};      // app -> iframe (kept alive across tab switches)
     const received = [];    // recent imports (shown in the status strip)
-    // Desktop (fm_editor): the bundled PC apps instead of the web builds.
+    // Desktop (fm_editor): the bundled PC apps are available on request (per app).
     const desktop = api.desktop || null;
+    const pcMode = {};      // app -> true while the PC app panel is shown instead of the embedded app
     let deskInfo = null;    // /__fm/info reply
     const handoff = {};     // app -> {dir, files, error}
     const seen = {};        // app -> Map(name -> "size:age-bucket") already imported or present at start
@@ -116,6 +122,10 @@
         received.length = Math.min(received.length, 6);
         api.onToast('Imported ' + path + ' (' + bytes.length + ' bytes) from ' + APPS[app].title);
         render();
+        if (applyMaterials && api.onExported) {
+          Promise.resolve().then(() => api.onExported(app, path, bytes))
+            .catch((e) => api.onToast(APPS[app].title + ' → material failed: ' + (e && e.message ? e.message : e)));
+        }
       } else {
         api.onToast(APPS[app].title + ' → project failed: ' + (r && r.error ? r.error : 'unknown error'));
       }
@@ -242,16 +252,26 @@
         el('button', { text: 'Refresh', onclick: () => deskRefresh(false) }));
     }
 
+    function ensurePoll() {
+      // Hand-off folder polling (PC apps): only while a PC app panel is on screen.
+      if (!pollTimer) pollTimer = setInterval(() => { if (!hostEl.hidden && pcMode[active]) deskRefresh(true); }, 3000);
+    }
+
     function render() {
       if (hostEl.hidden) return;
       const info = APPS[active];
-      if (desktop) {
+      const applyToggle = el('label', { class: 'craft-toggle', title: 'Turn exported texture maps (Name_BaseColor.png, Name_Normal.png, Name_ORM.png, … or the export zip) into an FM material and apply it to the selected node' },
+        el('input', { type: 'checkbox', checked: applyMaterials, onchange: (e) => { applyMaterials = e.target.checked; } }),
+        ' Apply maps to material');
+      if (desktop && pcMode[active]) {
         barSlot.replaceChildren(el('div', { class: 'craft-bar' },
           el('span', { class: 'craft-title', text: info.title + ' (PC)' }),
           el('span', { class: 'dim grow', text: info.blurb }),
           el('label', { class: 'craft-toggle', title: 'Import files saved into the hand-off folder into ' + info.importDir },
             el('input', { type: 'checkbox', checked: sendToProject, onchange: (e) => { sendToProject = e.target.checked; render(); } }),
-            ' Import hand-off files')));
+            ' Import hand-off files'),
+          applyToggle,
+          el('button', { text: 'Back to ' + info.title + ' in FM', title: 'Show the app inside the editor again', onclick: () => { pcMode[active] = false; render(); } })));
         for (const f of Object.values(frames)) f.hidden = true;
         msgSlot.hidden = false;
         msgSlot.replaceChildren(desktopPanel(active));
@@ -267,7 +287,11 @@
         el('label', { class: 'craft-toggle', title: 'Write files exported by ' + info.title + ' into ' + info.importDir },
           el('input', { type: 'checkbox', checked: sendToProject, onchange: (e) => { sendToProject = e.target.checked; } }),
           ' Send exports to project'),
-        m ? el('button', { text: 'Open in new tab', onclick: () => global.open((api.baseUrl || '') + 'craft/' + m.entry, '_blank', 'noopener') }) : null));
+        applyToggle,
+        desktop
+          ? el('button', { text: 'Open PC app', title: 'Run the bundled ' + info.title + ' PC app in its own window (files come back through the hand-off folder)',
+            onclick: () => { pcMode[active] = true; deskRefresh(false); ensurePoll(); render(); } })
+          : (m ? el('button', { text: 'Open in new tab', onclick: () => global.open((api.baseUrl || '') + 'craft/' + m.entry, '_blank', 'noopener') }) : null)));
       if (m) {
         const f = frameFor(active, m.entry);
         if (f.parentNode !== stage) stage.append(f);
@@ -283,13 +307,16 @@
     return {
       show(app) {
         if (APPS[app]) active = app;
-        if (desktop) {
+        if (desktop && pcMode[active]) {
           deskRefresh(false);
-          if (!pollTimer) pollTimer = setInterval(() => { if (!hostEl.hidden) deskRefresh(true); }, 3000);
+          ensurePoll();
           return;
         }
         if (manifest === null) loadManifest(); else render();
       },
+      // fm_editor: switch an app between "inside FM" (web build) and its PC app window.
+      setPcMode(app, on) { if (APPS[app]) pcMode[app] = !!on && !!desktop; this.show(app); },
+      get pcMode() { return !!pcMode[active]; },
       render,
       get active() { return active; },
       // exposed for tests
