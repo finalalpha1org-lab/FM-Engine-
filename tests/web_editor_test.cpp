@@ -635,6 +635,114 @@ int main() {
         CHECK(w.pickAt(-10.0f, -10.0f) == 0, "pick outside viewport");
     }
 
+    // ---- FluidVolume3D: C++ SPH simulation, particle buffer, RHI particle pass ----
+    {
+        WebEditorHost w;
+        auto r3 = [&](const std::string& id, const std::string& args = "{}") { return w.executeCommand(id, args); };
+        r3("scene.create_root", "{\"type\":\"Node3D\"}");
+        std::uint64_t fl = idOf(r3("node.create", "{\"type\":\"FluidVolume3D\",\"name\":\"Tank\"}"));
+        CHECK(fl != 0, "FluidVolume3D created");
+        {
+            JsonValue s0 = parse(w.snapshot());
+            (void)s0;
+            r3("node.select", "{\"id\":" + q(fl) + "}");
+            JsonValue s1 = parse(w.snapshot());
+            const JsonValue* p0 = s1.find("inspector")->find("position");
+            CHECK(p0 && std::fabs(p0->asArray()[1].asNumber() - 1.25) < 1e-4, "new fluid container rests on the floor (y = size.y/2)");
+            r3("node.set_transform", "{\"id\":" + q(fl) + ",\"position\":[0,0,0]}");
+        }
+        CHECK(ok(r3("node.set_property", "{\"id\":" + q(fl) + ",\"key\":\"fluid.particles\",\"value\":1200}")), "set fluid.particles");
+        CHECK(ok(r3("node.set_property", "{\"id\":" + q(fl) + ",\"key\":\"fluid.size\",\"value\":[3,2,1.5]}")), "set fluid.size");
+        CHECK(!ok(r3("node.set_property", "{\"id\":" + q(fl) + ",\"key\":\"fluid.bogus\",\"value\":1}")), "unknown fluid key rejected");
+        CHECK(!ok(r3("node.set_property", "{\"id\":" + q(fl) + ",\"key\":\"fluid.foam\",\"value\":3}")), "fluid.foam type-checked");
+        w.tick(1.0f / 60.0f);
+        const fm::sph::Simulation* sim = w.fluidSimulation(fl);
+        CHECK(sim && sim->particleCount() == 1200 && sim->frame() == 1, "simulation spawned and stepped in the editor");
+        for (int f = 0; f < 60; ++f) w.tick(1.0f / 60.0f);
+        CHECK(sim->frame() == 61, "editor ticks advance the fluid");
+        w.renderPrepare(640, 480);
+        CHECK(w.particleCount() >= 1200, "particle buffer holds every fluid particle (+ foam)");
+        const float* pb = w.particleBuffer();
+        bool finite = true, inBox = true;
+        for (int i = 0; i < w.particleCount(); ++i) {
+            const float* r = pb + i * WebEditorHost::kParticleStride;
+            for (int k = 0; k < WebEditorHost::kParticleStride; ++k) finite = finite && std::isfinite(r[k]);
+            inBox = inBox && std::fabs(r[0]) <= 1.51f && std::fabs(r[1]) <= 1.01f && std::fabs(r[2]) <= 0.76f && r[3] > 0.0f;
+        }
+        CHECK(finite && inBox, "particles are finite, sized and inside the 3x2x1.5 container");
+        // Inspector exposes settings + live stats.
+        r3("node.select", "{\"id\":" + q(fl) + "}");
+        JsonValue s = parse(w.snapshot());
+        const JsonValue* insp = s.find("inspector");
+        CHECK(insp && insp->find("fluid") && insp->find("fluid")->find("particles")->asNumber() == 1200, "inspector fluid settings");
+        CHECK(insp && insp->find("fluidStats") && insp->find("fluidStats")->find("particles")->asNumber() == 1200, "inspector fluid stats");
+        // RHI: one instanced particle draw of 4 vertices x particleCount.
+        fm::webgl2::CommandStream cs;
+        fm::webgl2::StreamPipeline pm(fm::webgl2::PipelineKind::LitMesh), pl(fm::webgl2::PipelineKind::Lines),
+            po(fm::webgl2::PipelineKind::Overlay), pp(fm::webgl2::PipelineKind::Particles);
+        fm::webgl2::StreamBuffer lines(fm::webgl2::kLines, 0), overlay(fm::webgl2::kOverlay, 0), parts(fm::webgl2::kParticles, 0);
+        fm::web::WebFrameBindings b;
+        b.meshVertices = b.meshIndices = b.drawRecord = [&](int) -> fm::RHIBuffer* { return nullptr; };
+        b.lines = &lines; b.overlay = &overlay; b.particles = &parts;
+        b.meshPipeline = &pm; b.linePipeline = &pl; b.overlayPipeline = &po; b.particlePipeline = &pp;
+        CHECK(fm::web::recordEditorFrame(w, cs, b), "fluid frame records");
+        bool sawParticleDraw = false;
+        const auto& wd = cs.words();
+        for (std::size_t i = 0; i + 4 < wd.size(); ++i)
+            if (wd[i] == fm::webgl2::OP_PIPELINE && wd[i + 1] == 3u) {
+                // PIPELINE 3, VERTEX_BUF 0 kParticles 0, VIEW_PROJ (16), DRAW 4 n
+                std::size_t j = i + 2;
+                const bool vb = wd[j] == fm::webgl2::OP_VERTEX_BUF && wd[j + 1] == 0 && wd[j + 2] == fm::webgl2::kParticles;
+                j += 4;
+                if (wd[j] == fm::webgl2::OP_VIEW_PROJ) j += 17;
+                sawParticleDraw = vb && wd[j] == fm::webgl2::OP_DRAW && wd[j + 1] == 4u && wd[j + 2] == std::uint32_t(w.particleCount());
+            }
+        CHECK(sawParticleDraw, "stream: PIPELINE(Particles) -> VERTEX_BUF(kParticles) -> DRAW(4, count)");
+        CHECK(cs.stats().unsupported == 0, "no unsupported RHI calls");
+        // Container outline in the editor (12 edges) on top of the grid.
+        CHECK(w.lineVertexCount() >= 24, "container outline lines");
+        // Settings change respawns; transform change does not.
+        const std::uint64_t before = sim->frame();
+        r3("node.set_transform", "{\"id\":" + q(fl) + ",\"position\":[0.5,0,0]}");
+        w.tick(1.0f / 60.0f);
+        sim = w.fluidSimulation(fl);
+        CHECK(sim && sim->frame() == before + 1, "moving the container keeps the simulation");
+        r3("node.set_property", "{\"id\":" + q(fl) + ",\"key\":\"fluid.particleScale\",\"value\":1.5}");
+        w.tick(1.0f / 60.0f);
+        sim = w.fluidSimulation(fl);
+        CHECK(sim && sim->frame() == before + 2, "render-only particleScale does not respawn");
+        r3("node.set_property", "{\"id\":" + q(fl) + ",\"key\":\"fluid.viscosity\",\"value\":0.01}");
+        w.tick(1.0f / 60.0f);
+        sim = w.fluidSimulation(fl);
+        CHECK(sim && sim->frame() == 1, "physics setting change respawns the fluid");
+        // simulate=false freezes it in the editor.
+        r3("node.set_property", "{\"id\":" + q(fl) + ",\"key\":\"fluid.simulate\",\"value\":false}");
+        w.tick(1.0f / 60.0f);
+        w.tick(1.0f / 60.0f);
+        sim = w.fluidSimulation(fl);
+        CHECK(sim && sim->frame() == 1, "simulate=false pauses the editor simulation");
+        {
+            JsonValue fs = parse(r3("fluid.stats", "{\"id\":" + q(fl) + "}"));
+            CHECK(fs.find("ok")->asBool() && fs.find("particles")->asNumber() == 1200, "fluid.stats poll");
+            CHECK(!ok(r3("fluid.stats", "{\"id\":999999}")), "fluid.stats rejects unknown ids");
+        }
+        CHECK(ok(r3("fluid.reset", "{\"id\":" + q(fl) + "}")), "fluid.reset");
+        sim = w.fluidSimulation(fl);
+        CHECK(sim && sim->frame() == 0 && sim->particleCount() == 1200, "reset respawns immediately");
+        CHECK(!ok(r3("fluid.reset", "{\"id\":999999}")), "fluid.reset rejects non-fluid ids");
+        // Scene round-trip keeps the fluid settings.
+        std::string scene = w.sceneJson();
+        CHECK(scene.find("\"fluid\"") != std::string::npos && scene.find("\"particles\":1200") != std::string::npos, "scene export carries fluid settings");
+        // Undo restores the previous setting; deleting the node drops the runtime.
+        CHECK(ok(r3("edit.undo")), "undo");
+        r3("node.delete", "{\"id\":" + q(fl) + "}");
+        w.tick(1.0f / 60.0f);
+        CHECK(w.fluidSimulation(fl) == nullptr, "deleted fluid node releases its simulation");
+        w.renderPrepare(640, 480);
+        CHECK(w.particleCount() == 0, "no particles without fluid nodes");
+        CHECK(!ok(r3("node.set_property", "{\"id\":1,\"key\":\"fluid.particles\",\"value\":10}")), "fluid.* rejected on other node types");
+    }
+
     std::printf("\n%d passed, %d failed\n", gPass, gFail);
     return gFail ? 1 : 0;
 }

@@ -26,6 +26,8 @@
 //   kMeshVertexBase + i / kMeshIndexBase + i — mesh library entry i
 //     (uploaded once from fm_editor_mesh_*),
 //   kLines / kOverlay — the per-frame line + gizmo vertex buffers,
+//   kParticles — the per-frame particle buffer (fm_editor_particle_*),
+//     drawn as OP_DRAW 4 vertices x particleCount instances,
 //   kDraws — the per-frame draw-record buffer; binding it at vertex slot 1
 //     with a byte offset selects one record (model matrix, flags) as the
 //     instance data of the next draw.
@@ -76,6 +78,7 @@ enum BufferId : std::uint32_t {
     kLines = 1,
     kOverlay = 2,
     kDraws = 3,
+    kParticles = 4,   // per-frame particle records (x y z radius r g b a)
     kMeshVertexBase = 0x10000,
     kMeshIndexBase = 0x20000,
 };
@@ -85,6 +88,7 @@ enum class PipelineKind : std::uint32_t {
     LitMesh = 0,      // depth test + write, lit/unshaded/selected shading
     Lines = 1,        // depth test, no depth write, alpha blend
     Overlay = 2,      // no depth test (transform gizmo), alpha blend
+    Particles = 3,    // instanced camera-facing sphere impostors, depth test + write
 };
 
 // A buffer that lives on the JS/GPU side, referenced by id (+ byte offset

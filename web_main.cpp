@@ -49,7 +49,7 @@
 //   1 — editor ABI (fm_editor_*) + legacy fm_engine_* viewport ABI
 //   2 — + scene/selection/command exports, RHI command stream, picking,
 //         dock layout, script/asset/animation/audio subsystem groups
-#define FM_ENGINE_ABI_VERSION 4
+#define FM_ENGINE_ABI_VERSION 5
 
 #if defined(__wasm__)
 #define FM_EXPORT(name) extern "C" __attribute__((export_name(name), used))
@@ -104,6 +104,8 @@ struct RhiState {
     fm::webgl2::StreamPipeline mesh{fm::webgl2::PipelineKind::LitMesh};
     fm::webgl2::StreamPipeline line{fm::webgl2::PipelineKind::Lines};
     fm::webgl2::StreamPipeline overlay{fm::webgl2::PipelineKind::Overlay};
+    fm::webgl2::StreamPipeline particle{fm::webgl2::PipelineKind::Particles};
+    fm::webgl2::StreamBuffer particles{fm::webgl2::kParticles, 0};
     fm::webgl2::StreamBuffer lines{fm::webgl2::kLines, 0};
     fm::webgl2::StreamBuffer overlayBuf{fm::webgl2::kOverlay, 0};
     std::vector<std::unique_ptr<fm::webgl2::StreamBuffer>> meshVB, meshIB, drawViews;
@@ -222,11 +224,14 @@ FM_EXPORT("fm_editor_line_ptr") const float* fm_editor_line_ptr() { return host(
 FM_EXPORT("fm_editor_line_count") int fm_editor_line_count() { return host().lineVertexCount(); }
 FM_EXPORT("fm_editor_overlay_ptr") const float* fm_editor_overlay_ptr() { return host().overlayBuffer(); }
 FM_EXPORT("fm_editor_overlay_count") int fm_editor_overlay_count() { return host().overlayVertexCount(); }
+// ABI v5: FluidVolume3D particles (SPHFluid3D) — kParticleStride floats each.
+FM_EXPORT("fm_editor_particle_ptr") const float* fm_editor_particle_ptr() { return host().particleBuffer(); }
+FM_EXPORT("fm_editor_particle_count") int fm_editor_particle_count() { return host().particleCount(); }
 FM_EXPORT("fm_editor_layout")
 int fm_editor_layout() {
     using H = fm::web::WebEditorHost;
     return out("{\"camera\":" + std::to_string(H::kCameraFloats) + ",\"draw\":" + std::to_string(H::kDrawStride) +
-               ",\"line\":" + std::to_string(H::kLineStride) + "}");
+               ",\"line\":" + std::to_string(H::kLineStride) + ",\"particle\":" + std::to_string(H::kParticleStride) + "}");
 }
 
 FM_EXPORT("fm_editor_mesh_count") int fm_editor_mesh_count() { return host().meshCount(); }
@@ -444,6 +449,8 @@ int fm_editor_rhi_record() {
     b.meshPipeline = &r.mesh;
     b.linePipeline = &r.line;
     b.overlayPipeline = &r.overlay;
+    b.particles = &r.particles;
+    b.particlePipeline = &r.particle;
     r.ok = fm::web::recordEditorFrame(h, r.stream, b);
     return r.ok ? int(r.stream.words().size()) : 0;
 }
@@ -466,7 +473,8 @@ int fm_editor_rhi_null_check() {
     auto& h = host();
     auto dev = fm::createDefaultBackend(fm::BackendType::Null);
     auto cl = dev->createCommandList();
-    auto mesh = dev->createPipeline(), line = dev->createPipeline(), ov = dev->createPipeline();
+    auto mesh = dev->createPipeline(), line = dev->createPipeline(), ov = dev->createPipeline(), part = dev->createPipeline();
+    auto particles = dev->createBuffer(std::size_t(h.particleCount()) * fm::web::WebEditorHost::kParticleStride * 4 + 4);
     auto lines = dev->createBuffer(std::size_t(h.lineVertexCount()) * 28 + 4);
     auto overlay = dev->createBuffer(std::size_t(h.overlayVertexCount()) * 28 + 4);
     auto records = dev->createBuffer(std::size_t(h.drawCount()) * fm::web::WebEditorHost::kDrawStride * 4 + 4);
@@ -487,6 +495,8 @@ int fm_editor_rhi_null_check() {
     b.meshPipeline = mesh.get();
     b.linePipeline = line.get();
     b.overlayPipeline = ov.get();
+    b.particles = particles.get();
+    b.particlePipeline = part.get();
     bool ok = fm::web::recordEditorFrame(h, *cl, b);
     auto* ncl = dynamic_cast<fm::nullrhi::NullCommandList*>(cl.get());
     unsigned indexed = 0, plain = 0;

@@ -196,6 +196,8 @@
         lineCount: x.fm_editor_line_count(),
         overlay: new Float32Array(buf, x.fm_editor_overlay_ptr(), x.fm_editor_overlay_count() * L.line),
         overlayCount: x.fm_editor_overlay_count(),
+        particles: new Float32Array(buf, x.fm_editor_particle_ptr(), x.fm_editor_particle_count() * L.particle),
+        particleCount: x.fm_editor_particle_count(),
       };
     }
     meshes() {
@@ -326,9 +328,9 @@
     }
     const tmp = new FMEditor(instance, { camera: 64, draw: 24, line: 7 });
     const layout = JSON.parse(tmp._outStr(instance.exports.fm_editor_layout()));
-    if (layout.camera !== 64 || layout.draw !== 24 || layout.line !== 7) {
+    if (layout.camera !== 64 || layout.draw !== 24 || layout.line !== 7 || layout.particle !== 8) {
       throw new Error('Render buffer layout mismatch: module reports ' + JSON.stringify(layout) +
-        ', renderer.js expects {"camera":64,"draw":24,"line":7}');
+        ', renderer.js expects {"camera":64,"draw":24,"line":7,"particle":8}');
     }
     progress('Ready');
     return new FMEditor(instance, layout);

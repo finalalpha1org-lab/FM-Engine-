@@ -307,7 +307,7 @@ globalThis.fetch = realFetch;
   ok(nm.ok && nm.id && ed.snapshot().materials.find((m) => m.id === nm.id).preset === 'brushed_steel', 'mat.new returns id + preset');
   ok(ed.command('mat.delete', { id: nm.id }).ok && !ed.snapshot().materials.some((m) => m.id === nm.id), 'mat.delete');
   // ABI v4: MaterialCraft / TextureCraft maps as the material source (C++ LayeredMaterial)
-  ok(ed.abiManifest().abi === 4 && typeof x.fm_editor_material_set_source === 'function', 'ABI v4 export');
+  ok(ed.abiManifest().abi === 5 && typeof x.fm_editor_material_set_source === 'function' && typeof x.fm_editor_particle_ptr === 'function', 'ABI v5 exports');
   const srcMat = ed.command('mat.new', { name: 'MC Source' });
   const srcPx = new Uint8Array(16 * 16 * 4);
   for (let i = 0; i < 256; i++) srcPx.set([30, 160, 90, 255], i * 4);
@@ -372,6 +372,40 @@ globalThis.fetch = realFetch;
     inner += Math.abs(b.albedo[(y * 256 + 128) * 4] - b.albedo[(y * 256 + 127) * 4]);
   }
   ok(seam <= inner * 2.5 + 512, 'bake tiles seamlessly (seam ' + seam + ' vs inner ' + inner + ')');
+}
+// ---- FluidVolume3D: C++ SPH (SPHFluid3D) in wasm -> particle buffer -> RHI particle pass ----
+{
+  const tank = ed.command('node.create', { type: 'FluidVolume3D', name: 'Tank', position: [0, 2, 0] });
+  ok(tank.ok, 'FluidVolume3D created');
+  ok(ed.command('node.set_property', { id: tank.id, key: 'fluid.particles', value: 2000 }).ok, 'fluid.particles');
+  const bad = ed.command('node.set_property', { id: tank.id, key: 'fluid.nope', value: 1 });
+  ok(!bad.ok && /unknown fluid property/.test(bad.error), 'unknown fluid key -> exact error: ' + bad.error);
+  const t0 = performance.now();
+  for (let i = 0; i < 120; i++) ed.tick(1 / 60);
+  const fluidMs = (performance.now() - t0) / 120;
+  const fr = ed.render(640, 360);
+  ok(fr.particleCount >= 2000 && fr.particles.length === fr.particleCount * 8, 'particle buffer (' + fr.particleCount + ' records)');
+  let finite = true, minY = 1e9, maxY = -1e9;
+  for (let i = 0; i < fr.particleCount; i++) {
+    for (let k = 0; k < 8; k++) finite = finite && Number.isFinite(fr.particles[i * 8 + k]);
+    minY = Math.min(minY, fr.particles[i * 8 + 1]); maxY = Math.max(maxY, fr.particles[i * 8 + 1]);
+  }
+  // container: centre y=2, size y=2.5 -> [0.75, 3.25]; the fluid has fallen to the floor
+  ok(finite && minY >= 0.74 && maxY <= 3.26, 'particles finite + inside the container (y ' + minY.toFixed(2) + '..' + maxY.toFixed(2) + ')');
+  ok(minY < 0.9, 'fluid settled on the container floor');
+  // the RHI stream carries PIPELINE(3) -> VERTEX_BUF(0, 4) -> ... -> DRAW(4, n)
+  const s = fr.stream;
+  let found = false;
+  for (let i = 0; i + 3 < s.length; i++) if (s[i] === 5 && s[i + 1] === 3 && s[i + 2] === 8 && s[i + 4] === 4) { found = true; break; }
+  ok(found, 'RHI stream has the particle pipeline + buffer');
+  ed.command('node.select', { id: tank.id });
+  const insp = ed.snapshot().inspector;
+  ok(insp.fluid && insp.fluid.particles === 2000 && insp.fluidStats.particles === 2000 && insp.fluidStats.frames >= 120, 'inspector fluid settings + stats');
+  ok(ed.command('fluid.reset', { id: tank.id }).ok && ed.snapshot().inspector.fluidStats.frames === 0, 'fluid.reset');
+  console.log('fluid: 2000 particles, ' + fluidMs.toFixed(2) + ' ms per editor tick (wasm, 3 substeps + foam)');
+  ok(ed.command('node.delete', { id: tank.id }).ok, 'delete fluid');
+  ed.tick(1 / 60);
+  ok(ed.render(640, 360).particleCount === 0, 'no particles after delete');
 }
 // strict errors
 ok(!ed.command('node.create', { type: 'Nope' }).ok, 'strict type');

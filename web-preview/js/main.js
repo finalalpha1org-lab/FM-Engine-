@@ -1343,6 +1343,31 @@
         prop('Fog Density', numInput(insp.fogDensity ?? 0, 0.002, (v) => set('fogDensity', Math.max(0, Math.min(0.08, v)))))
       );
     }
+    if (insp.type === 'FluidVolume3D' && insp.fluid) {
+      // C++ SPHFluid3D (double-density SPH, foam); every value goes through node.set_property.
+      const fl = insp.fluid, fs = insp.fluidStats || {};
+      const fset = (k, v) => set('fluid.' + k, v);
+      const check = (val, k) => { const c = h('input', { type: 'checkbox' }); c.checked = !!val; c.addEventListener('change', () => fset(k, c.checked)); return c; };
+      p.append(h('div', { class: 'sect', text: 'Fluid · SPH (SebLague Fluid-Sim port)' }));
+      p.append(
+        prop('Simulate in Editor', check(fl.simulate, 'simulate')),
+        prop('Particles', numInput(fl.particles, 100, (v) => fset('particles', Math.round(v)))),
+        prop('Box Size', vecInput(fl.size, (v) => fset('size', v))),
+        prop('Smoothing Radius', numInput(fl.smoothingRadius, 0.01, (v) => fset('smoothingRadius', v))),
+        prop('Target Density', numInput(fl.targetDensity, 10, (v) => fset('targetDensity', v))),
+        prop('Pressure', numInput(fl.pressure, 4, (v) => fset('pressure', v))),
+        prop('Near Pressure', numInput(fl.nearPressure, 0.05, (v) => fset('nearPressure', v))),
+        prop('Viscosity', numInput(fl.viscosity, 0.0005, (v) => fset('viscosity', v))),
+        prop('Gravity', numInput(fl.gravity, 0.5, (v) => fset('gravity', v))),
+        prop('Wall Damping', numInput(fl.damping, 0.01, (v) => fset('damping', v))),
+        prop('Iterations / Frame', numInput(fl.iterations, 1, (v) => fset('iterations', Math.round(v)))),
+        prop('Time Scale', numInput(fl.timeScale, 0.05, (v) => fset('timeScale', v))),
+        prop('Particle Scale', numInput(fl.particleScale, 0.05, (v) => fset('particleScale', v))),
+        prop('Foam & Spray', check(fl.foam, 'foam')),
+        h('div', { class: 'fluid-stats', id: 'fluid-stats', text: (fs.particles || 0) + ' particles · ' + (fs.foam || 0) + ' foam · avg density ' +
+          (fs.averageDensity || 0).toFixed(0) + ' · ' + (fs.stepMs || 0).toFixed(1) + ' ms/step' }),
+        h('button', { text: 'Reset Simulation', onclick: () => cmd('fluid.reset', { id }) }));
+    }
     if (has('Timer')) {
       const os = h('input', { type: 'checkbox' }); os.checked = !!insp.oneShot;
       os.addEventListener('change', () => set('oneShot', os.checked));
@@ -2212,6 +2237,7 @@
 
   // ---------------------------------------------------------------- viewport loop
   let lastT = 0, fpsAcc = 0, fpsN = 0, lastLog = 0, lastSnap = 0;
+  let lastFluidStats = 0;
   function frame(now) {
     if (!running || dead) return;
     try {
@@ -2237,6 +2263,16 @@
             toolLbl + ' · ' + (renderer.stats.backend || 'RHI WebGL2') +
             ' · ' + (fpsN / fpsAcc).toFixed(0) + ' FPS · ' + renderer.stats.draws + ' meshes';
           fpsAcc = 0; fpsN = 0;
+        }
+      }
+      if (now - lastFluidStats > 500) {
+        lastFluidStats = now;
+        const fsEl = document.getElementById('fluid-stats');
+        if (fsEl && snap && snap.inspector && snap.inspector.type === 'FluidVolume3D') {
+          const st = ed.command('fluid.stats', { id: snap.inspector.id });
+          fsEl.textContent = st.ok
+            ? st.particles + ' particles · ' + st.foam + ' foam · avg density ' + st.averageDensity.toFixed(0) + ' · ' + st.stepMs.toFixed(1) + ' ms/step'
+            : st.error;
         }
       }
       if (now - lastLog > 100) { pumpLog(); lastLog = now; }

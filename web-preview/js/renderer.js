@@ -8,10 +8,10 @@
 (function (global) {
   'use strict';
 
-  const CAMERA_FLOATS = 64, DRAW_STRIDE = 24, LINE_STRIDE = 7;
+  const CAMERA_FLOATS = 64, DRAW_STRIDE = 24, LINE_STRIDE = 7, PARTICLE_STRIDE = 8;
   const OP = { BEGIN: 1, END: 2, CLEAR: 3, VIEWPORT: 4, PIPELINE: 5, VIEW_PROJ: 6, MATERIAL: 7,
     VERTEX_BUF: 8, INDEX_BUF: 9, DRAW: 10, DRAW_INDEXED: 11, UNSUPPORTED: 255 };
-  const BUF = { LINES: 1, OVERLAY: 2, DRAWS: 3, MESH_VB: 0x10000, MESH_IB: 0x20000 };
+  const BUF = { LINES: 1, OVERLAY: 2, DRAWS: 3, PARTICLES: 4, MESH_VB: 0x10000, MESH_IB: 0x20000 };
   const UNSUPPORTED_NAMES = { 1: 'setScissor', 2: 'setRenderTarget(offscreen)', 3: 'setTexture', 4: 'setSampler',
     5: 'setComputeBuffer', 6: 'setComputeTexture', 7: 'dispatch' };
 
@@ -328,6 +328,61 @@ void main() { frag = vColor; }`;
     }
     return s;
   }
+  // FluidVolume3D particles (C++ SPHFluid3D): instanced camera-facing quads
+  // shaded as spheres (view-space normal reconstructed per fragment, depth
+  // corrected so particles intersect each other and the scene correctly).
+  const PARTICLE_VS = `#version 300 es
+layout(location=0) in vec4 aPosR;   // world xyz, radius
+layout(location=1) in vec4 aColor;  // rgb, alpha (<1 = foam / bubble)
+uniform mat4 uViewProj;
+uniform mat4 uView;
+out vec2 vUv;
+out vec4 vColor;
+out vec3 vCenterV;
+out float vRadius;
+const vec2 C[4] = vec2[4](vec2(-1.0,-1.0), vec2(1.0,-1.0), vec2(-1.0,1.0), vec2(1.0,1.0));
+void main() {
+  vec2 c = C[gl_VertexID];
+  vec3 right = vec3(uView[0][0], uView[1][0], uView[2][0]);
+  vec3 up = vec3(uView[0][1], uView[1][1], uView[2][1]);
+  vec3 wp = aPosR.xyz + (right * c.x + up * c.y) * aPosR.w;
+  vUv = c;
+  vColor = aColor;
+  vCenterV = (uView * vec4(aPosR.xyz, 1.0)).xyz;
+  vRadius = aPosR.w;
+  gl_Position = uViewProj * vec4(wp, 1.0);
+}`;
+  const PARTICLE_FS = `#version 300 es
+precision highp float;
+in vec2 vUv;
+in vec4 vColor;
+in vec3 vCenterV;
+in float vRadius;
+uniform mat4 uProj;
+uniform vec3 uLightDirV;
+uniform vec3 uLightColor;
+uniform float uEnergy;
+out vec4 frag;
+void main() {
+  float r2 = dot(vUv, vUv);
+  if (r2 > 1.0) discard;
+  vec3 n = vec3(vUv, sqrt(1.0 - r2));
+  vec3 pv = vCenterV + n * vRadius;
+  vec4 clip = uProj * vec4(pv, 1.0);
+  gl_FragDepth = clamp(clip.z / clip.w * 0.5 + 0.5, 0.0, 1.0);
+  vec3 L = normalize(uLightDirV);
+  vec3 V = vec3(0.0, 0.0, 1.0);
+  float ndl = max(dot(n, L), 0.0);
+  vec3 H = normalize(L + V);
+  float spec = pow(max(dot(n, H), 0.0), 64.0);
+  float fres = pow(1.0 - max(n.z, 0.0), 3.0);
+  vec3 base = vColor.rgb;
+  vec3 col = base * (0.30 + 0.75 * ndl * uEnergy * uLightColor) + uLightColor * spec * 0.6 * uEnergy + vec3(0.55, 0.75, 1.0) * fres * 0.35;
+  if (vColor.a < 0.999) col = mix(col, vec3(1.0), 0.35);
+  col = col / (1.0 + col * 0.25);
+  frag = vec4(pow(col, vec3(1.0 / 1.1)), 1.0);
+}`;
+
   function program(gl, vs, fs) {
     const p = gl.createProgram();
     gl.attachShader(p, compile(gl, gl.VERTEX_SHADER, vs));
@@ -411,6 +466,18 @@ void main() { frag = vColor; }`;
       this.skyVao = gl.createVertexArray();
       this.mesh = program(gl, MESH_VS, MESH_FS);
       this.line = program(gl, LINE_VS, LINE_FS);
+      this.particle = program(gl, PARTICLE_VS, PARTICLE_FS);
+      this.particleVao = gl.createVertexArray();
+      this.particleVbo = gl.createBuffer();
+      gl.bindVertexArray(this.particleVao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, this.particleVbo);
+      gl.enableVertexAttribArray(0);
+      gl.vertexAttribPointer(0, 4, gl.FLOAT, false, PARTICLE_STRIDE * 4, 0);
+      gl.vertexAttribDivisor(0, 1);
+      gl.enableVertexAttribArray(1);
+      gl.vertexAttribPointer(1, 4, gl.FLOAT, false, PARTICLE_STRIDE * 4, 16);
+      gl.vertexAttribDivisor(1, 1);
+      gl.bindVertexArray(null);
       this.meshes = [];
       this.lineVao = gl.createVertexArray();
       this.lineVbo = gl.createBuffer();
@@ -547,7 +614,7 @@ void main() { frag = vColor; }`;
       if (rs && Array.isArray(rs.materials)) for (const mat of rs.materials) matById.set(mat.id, mat);
 
       const M = this.mesh, L = this.line;
-      let prog = null, kind = -1, mesh = null, tris = 0, draws = 0, meshDraws = 0, lineVerts = 0, i = 0;
+      let prog = null, kind = -1, mesh = null, tris = 0, draws = 0, meshDraws = 0, lineVerts = 0, particles = 0, particlesBound = false, i = 0;
       const need = (n, op) => { if (i + n > s.length) throw new Error('RHI stream truncated in op ' + op + ' at word ' + (i - 1)); };
       while (i < s.length) {
         const op = s[i++];
@@ -571,6 +638,7 @@ void main() { frag = vColor; }`;
             need(1, op);
             kind = s[i++];
             mesh = null;
+            particlesBound = false;
             if (kind === 0) {
               prog = M; gl.useProgram(M.p);
               gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.disable(gl.BLEND);
@@ -598,6 +666,20 @@ void main() { frag = vColor; }`;
               prog = L; gl.useProgram(L.p);
               gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
               if (kind === 1) { gl.enable(gl.DEPTH_TEST); gl.depthMask(false); } else { gl.disable(gl.DEPTH_TEST); }
+            } else if (kind === 3) {
+              const P = this.particle;
+              prog = P; gl.useProgram(P.p);
+              gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL); gl.depthMask(true); gl.disable(gl.BLEND);
+              gl.disable(gl.CULL_FACE);
+              const view = cam.subarray(0, 16);
+              gl.uniformMatrix4fv(P.u.uView, false, view);
+              gl.uniformMatrix4fv(P.u.uProj, false, cam.subarray(16, 32));
+              // light direction (world, towards the light) -> view space
+              const lx = cam[36], ly = cam[37], lz = cam[38];
+              gl.uniform3f(P.u.uLightDirV, view[0] * lx + view[4] * ly + view[8] * lz,
+                view[1] * lx + view[5] * ly + view[9] * lz, view[2] * lx + view[6] * ly + view[10] * lz);
+              gl.uniform3f(P.u.uLightColor, cam[40], cam[41], cam[42]);
+              gl.uniform1f(P.u.uEnergy, cam[39]);
             } else throw new Error('RHI stream: unknown pipeline kind ' + kind);
             break;
           }
@@ -622,6 +704,13 @@ void main() { frag = vColor; }`;
               gl.bindVertexArray(this.lineVao);
               gl.bindBuffer(gl.ARRAY_BUFFER, this.lineVbo);
               gl.bufferData(gl.ARRAY_BUFFER, data, gl.STREAM_DRAW);
+            } else if (slot === 0 && id === BUF.PARTICLES) {
+              if (kind !== 3) throw new Error('RHI stream: particle buffer bound outside the particle pipeline');
+              if (!frame.particles) throw new Error('RHI stream references particles but the frame has no particle buffer');
+              gl.bindVertexArray(this.particleVao);
+              gl.bindBuffer(gl.ARRAY_BUFFER, this.particleVbo);
+              gl.bufferData(gl.ARRAY_BUFFER, frame.particles, gl.STREAM_DRAW);
+              particlesBound = true;
             } else if (slot === 1 && id === BUF.DRAWS) {
               const o = off / 4;
               if (o + DRAW_STRIDE > frame.draws.length) throw new Error('RHI stream draw-record offset ' + off + ' out of range');
@@ -667,6 +756,13 @@ void main() { frag = vColor; }`;
           case OP.DRAW: {
             need(2, op);
             const n = s[i], inst = s[i + 1]; i += 2;
+            if (particlesBound) {
+              if (n !== 4) throw new Error('RHI stream: particle draws must use 4 vertices per instance (got ' + n + ')');
+              if (inst * PARTICLE_STRIDE > frame.particles.length) throw new Error('RHI stream: particle draw of ' + inst + ' instances exceeds the particle buffer');
+              gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, inst);
+              particles += inst; draws++;
+              break;
+            }
             if (inst !== 1) throw new Error('RHI stream: instanced line draws are not supported');
             gl.drawArrays(gl.LINES, 0, n);
             lineVerts += n; draws++;
@@ -691,7 +787,7 @@ void main() { frag = vColor; }`;
       const label = env && env.enabled
         ? 'FM RHI WebGL2 (' + (env.skyPreset || 'sky') + ' + ' + (env.giMode || 'gi') + ')'
         : 'FM RHI WebGL2 (Studio)';
-      this.stats = { draws: meshDraws, triangles: tris, lines: lineVerts / 2, glDraws: draws, words: s.length, backend: label };
+      this.stats = { draws: meshDraws, triangles: tris, lines: lineVerts / 2, particles, glDraws: draws, words: s.length, backend: label };
     }
 
     dispose() {
@@ -703,5 +799,5 @@ void main() { frag = vColor; }`;
     }
   }
 
-  global.FMRenderer = { Renderer, CAMERA_FLOATS, DRAW_STRIDE, LINE_STRIDE, OP, BUF, mul4, normalMat };
+  global.FMRenderer = { Renderer, CAMERA_FLOATS, DRAW_STRIDE, LINE_STRIDE, PARTICLE_STRIDE, OP, BUF, mul4, normalMat };
 })(typeof window !== 'undefined' ? window : globalThis);

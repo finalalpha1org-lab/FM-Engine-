@@ -1320,6 +1320,12 @@ target_compile_options(fluid_simulation_test PRIVATE -Wno-unused-variable)
 target_include_directories(fluid_simulation_test PRIVATE engine engine/core engine/rendering engine/math engine/physics)
 add_test(NAME fluid_simulation_test COMMAND fluid_simulation_test)
 
+# SPH fluid (double-density, foam) — port of SebLague/Fluid-Sim (MIT); FluidVolume3D runtime
+add_executable(sph_fluid_test tests/sph_fluid_test.cpp)
+target_include_directories(sph_fluid_test PRIVATE engine engine/core engine/rendering)
+fm_test_flags(sph_fluid_test -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -g)
+add_test(NAME sph_fluid_test COMMAND sph_fluid_test)
+
 # Option AC: GPU Path Tracing Renderer
 add_executable(path_tracing_test tests/path_tracing_test.cpp)
 target_include_directories(path_tracing_test PRIVATE engine engine/core engine/rendering engine/math engine/physics)

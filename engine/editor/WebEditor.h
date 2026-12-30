@@ -37,12 +37,14 @@
 #include "FlowDocument.h"
 #include "../material/LayeredMaterial.h"
 #include "../rendering/PrimitiveMeshes.h"
+#include "../rendering/SPHFluid3D.h"
 #include "../scripting/ScriptInterpreter.h"
 #include "../../shared/Json.h"
 
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -524,7 +526,7 @@ inline const std::vector<NodeTypeInfo>& nodeTypes() {
         {"GPUParticlesCollisionSphere3D", "Node3D", "3D", "", "none", "Sphere bounce collider for GPU particles."},
         {"RibbonTrail3D", "Node3D", "3D", "", "none", "Motion-history ribbon trail for projectiles & swords."},
         {"BeamEffect3D", "Node3D", "3D", "", "none", "Procedural laser/lightning beam VFX."},
-        {"FluidVolume3D", "Node3D", "3D", "", "none", "GPU fluid/smoke simulation volume (GPUFluidSimulation.h)."},
+        {"FluidVolume3D", "Node3D", "3D", "", "none", "SPH liquid in a box container: double-density pressure, viscosity, foam/spray/bubbles (SPHFluid3D.h)."},
         {"Terrain3D", "Node3D", "3D", "plane", "none", "Heightmap chunked 3D terrain (rendering/Terrain.h)."},
         {"Water3D", "Node3D", "3D", "plane", "none", "Stylized/reflective 3D water surface (rendering/Water.h)."},
         {"Decal", "Node3D", "3D", "quad", "none", "Projected 3D surface decal (rendering/Decal.h)."},
@@ -1114,6 +1116,104 @@ struct SignalConnection {
     std::string method;
 };
 
+// FluidVolume3D settings (engine/rendering/SPHFluid3D.h). The container is
+// the node's transform applied to a box of `size` metres.
+struct FluidProps {
+    int particles = 3000;
+    Vec3 size{4.0f, 2.5f, 2.0f};
+    float smoothingRadius = 0.2f;
+    float targetDensity = 630.0f;
+    float pressure = 288.0f;
+    float nearPressure = 2.25f;
+    float viscosity = 0.001f;
+    float gravity = -10.0f;
+    float damping = 0.95f;
+    int iterations = 3;
+    float timeScale = 1.0f;
+    float particleScale = 1.0f;  // render radius multiplier
+    bool foam = true;
+    bool simulate = true;        // run in the editor (not only while playing)
+
+    bool operator==(const FluidProps&) const = default;
+    sph::Settings toSettings() const {
+        sph::Settings s;
+        s.particleCount = particles;
+        s.smoothingRadius = smoothingRadius;
+        s.targetDensity = targetDensity;
+        s.pressureMultiplier = pressure;
+        s.nearPressureMultiplier = nearPressure;
+        s.viscosityStrength = viscosity;
+        s.gravity = gravity;
+        s.collisionDamping = damping;
+        s.iterationsPerFrame = iterations;
+        s.timeScale = timeScale;
+        s.foamEnabled = foam;
+        return s;
+    }
+    void write(JsonWriter& w) const {
+        w.beginObject().kv("particles", particles);
+        w.key("size").vec3(size);
+        w.kv("smoothingRadius", smoothingRadius).kv("targetDensity", targetDensity).kv("pressure", pressure)
+         .kv("nearPressure", nearPressure).kv("viscosity", viscosity).kv("gravity", gravity).kv("damping", damping)
+         .kv("iterations", iterations).kv("timeScale", timeScale).kv("particleScale", particleScale)
+         .kv("foam", foam).kv("simulate", simulate);
+        w.endObject();
+    }
+    // Applies one field (key without the "fluid." prefix). Values are clamped.
+    bool set(const std::string& key, const JsonValue& v, std::string& err) {
+        auto num = [&](double lo, double hi, float& out) {
+            if (v.type() != JsonValue::Type::Number || !std::isfinite(v.asNumber())) { err = "fluid." + key + " expects a number"; return false; }
+            out = float(std::max(lo, std::min(hi, v.asNumber())));
+            return true;
+        };
+        auto inum = [&](int lo, int hi, int& out) {
+            float f = 0.0f;
+            if (!num(lo, hi, f)) return false;
+            out = int(std::lround(f));
+            return true;
+        };
+        auto flag = [&](bool& out) {
+            if (v.type() != JsonValue::Type::Bool) { err = "fluid." + key + " expects true/false"; return false; }
+            out = v.asBool();
+            return true;
+        };
+        if (key == "particles") return inum(1, 65536, particles);
+        if (key == "size") {
+            if (v.type() != JsonValue::Type::Array || v.asArray().size() < 3) { err = "fluid.size expects [x,y,z]"; return false; }
+            const auto& a = v.asArray();
+            Vec3 n;
+            float* c[3] = {&n.x, &n.y, &n.z};
+            for (int i = 0; i < 3; ++i) {
+                if (a[std::size_t(i)].type() != JsonValue::Type::Number || !std::isfinite(a[std::size_t(i)].asNumber())) { err = "fluid.size expects numbers"; return false; }
+                *c[i] = float(std::max(0.1, std::min(500.0, a[std::size_t(i)].asNumber())));
+            }
+            size = n;
+            return true;
+        }
+        if (key == "smoothingRadius") return num(0.02, 5.0, smoothingRadius);
+        if (key == "targetDensity") return num(1.0, 100000.0, targetDensity);
+        if (key == "pressure") return num(0.0, 10000.0, pressure);
+        if (key == "nearPressure") return num(0.0, 1000.0, nearPressure);
+        if (key == "viscosity") return num(0.0, 1.0, viscosity);
+        if (key == "gravity") return num(-50.0, 50.0, gravity);
+        if (key == "damping") return num(0.0, 1.0, damping);
+        if (key == "iterations") return inum(1, 8, iterations);
+        if (key == "timeScale") return num(0.0, 4.0, timeScale);
+        if (key == "particleScale") return num(0.1, 4.0, particleScale);
+        if (key == "foam") return flag(foam);
+        if (key == "simulate") return flag(simulate);
+        err = "unknown fluid property '" + key + "'";
+        return false;
+    }
+    void read(const JsonValue& o) {
+        if (o.type() != JsonValue::Type::Object) return;
+        std::string ignored;
+        for (const char* k : {"particles", "size", "smoothingRadius", "targetDensity", "pressure", "nearPressure", "viscosity",
+                              "gravity", "damping", "iterations", "timeScale", "particleScale", "foam", "simulate"})
+            if (const JsonValue* x = o.find(k)) set(k, *x, ignored);
+    }
+};
+
 struct NodeData {
     std::uint64_t uid = 0;
     std::string type = "Node3D";
@@ -1136,6 +1236,7 @@ struct NodeData {
     float exposure = 1.08f;           // WorldEnvironment: [0.2..3]
     float fogDensity = 0.0f;          // WorldEnvironment: [0..0.08]
     std::string materialId;           // Assigned LayeredMaterial id
+    FluidProps fluid;                 // FluidVolume3D
 
     void write(JsonWriter& w) const {
         w.beginObject();
@@ -1145,6 +1246,7 @@ struct NodeData {
         w.kv("script", script).kv("flow", flow).kv("visible", visible).kv("fov", fov).kv("energy", energy);
         w.kv("skyPreset", skyPreset).kv("sunElevation", sunElevation).kv("bloomIntensity", bloomIntensity)
          .kv("exposure", exposure).kv("fogDensity", fogDensity).kv("materialId", materialId);
+        if (type == "FluidVolume3D") { w.key("fluid"); fluid.write(w); }
         w.key("groups").beginArray();
         for (const auto& g : groups) w.value(g);
         w.endArray();
@@ -1192,6 +1294,7 @@ struct NodeData {
         f("exposure", d.exposure);
         f("fogDensity", d.fogDensity);
         s("materialId", d.materialId);
+        if (auto* x = v.find("fluid")) d.fluid.read(*x);
         d.groups.clear();
         if (auto* x = v.find("groups"))
             if (x->type() == JsonValue::Type::Array)
@@ -1237,6 +1340,8 @@ public:
     static constexpr int kCameraFloats = 64;
     static constexpr int kDrawStride = 24;
     static constexpr int kLineStride = 7;
+    // Particle record: world x y z, radius, r g b a (FluidVolume3D fluid + foam).
+    static constexpr int kParticleStride = 8;
 
     WebEditorHost() {
         session_.init(scene_, editWorld_);
@@ -1594,6 +1699,52 @@ public:
             stepGame(dt);
             bump();
         }
+        stepFluids(dt);
+    }
+
+    // Steps every visible FluidVolume3D whose simulation is enabled in the
+    // editor (or the scene is playing). Settings changes respawn the fluid;
+    // moving/rotating/scaling the node only moves the container.
+    void stepFluids(float dt) {
+        for (auto it = fluids_.begin(); it != fluids_.end();) {
+            Entity e = entityOf(it->first);
+            if (!e.isValid() || nodes_[e].type != "FluidVolume3D") it = fluids_.erase(it);
+            else ++it;
+        }
+        forEachNode([&](const Entity& e, const NodeData& d) {
+            if (d.type != "FluidVolume3D") return;
+            const Mat4 box = fluidBoxMatrix(e, d);
+            auto it = fluids_.find(d.uid);
+            FluidProps simProps = d.fluid;
+            simProps.particleScale = 1.0f;  // render-only / run-state fields never respawn
+            simProps.simulate = true;
+            simProps.timeScale = 1.0f;
+            if (it == fluids_.end() || !(it->second.props == simProps)) {
+                FluidRuntime& rt = fluids_[d.uid];
+                rt.props = simProps;
+                rt.sim.reset(d.fluid.toSettings(), box);
+                rt.stepMs = 0.0f;
+                it = fluids_.find(d.uid);
+            }
+            FluidRuntime& rt = it->second;
+            rt.sim.setTransform(box);
+            const bool run = playState_ == PlayState::Playing || (playState_ == PlayState::Stopped && d.fluid.simulate);
+            if (!run || !(dt > 0.0f) || !effectiveVisible(e)) return;
+            const auto t0 = std::chrono::steady_clock::now();
+            rt.sim.setTimeScale(d.fluid.timeScale);
+            rt.sim.step(dt);
+            rt.stepMs = float(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+        });
+    }
+
+    Mat4 fluidBoxMatrix(const Entity& e, const NodeData& d) const {
+        return scene_.worldMatrix(e) * Mat4::scale(d.fluid.size);
+    }
+
+    // Read access for tests / tools.
+    const sph::Simulation* fluidSimulation(std::uint64_t uid) const {
+        auto it = fluids_.find(uid);
+        return it == fluids_.end() ? nullptr : &it->second.sim;
     }
 
     // ---- viewport input --------------------------------------------------------
@@ -1724,6 +1875,7 @@ public:
         draws_.clear();
         lines_.clear();
         overlay_.clear();
+        particles_.clear();
         auto& cam = session_.viewport().camera();
         cam.updateMatrices(vw_, vh_);
         Mat4 view = cam.view(), proj = cam.projection();
@@ -1788,6 +1940,7 @@ public:
                 for (std::size_t mi = 0; mi < materials_.size(); ++mi)
                     if (materials_[mi].id == d.materialId) { draws_[base + 23] = float(mi + 1); break; }
         });
+        buildFluidParticles(game);
         if (!game) {
             buildGrid();
             buildNodeIcons();
@@ -1806,6 +1959,46 @@ public:
     const float* lineBuffer() const { return lines_.data(); }
     int lineVertexCount() const { return int(lines_.size() / kLineStride); }
     const float* overlayBuffer() const { return overlay_.data(); }
+    const float* particleBuffer() const { return particles_.data(); }
+    int particleCount() const { return int(particles_.size() / kParticleStride); }
+
+    // Fluid particles (speed-coloured spheres) + foam (small white sprites)
+    // for every visible FluidVolume3D; container outline in the editor.
+    void buildFluidParticles(bool game) {
+        forEachNode([&](const Entity& e, const NodeData& d) {
+            if (d.type != "FluidVolume3D" || !effectiveVisible(e)) return;
+            if (!game) {
+                const Mat4 box = fluidBoxMatrix(e, d);
+                Vec3 c[8];
+                for (int i = 0; i < 8; ++i)
+                    c[i] = box.transformPoint(Vec3((i & 1) ? 0.5f : -0.5f, (i & 2) ? 0.5f : -0.5f, (i & 4) ? 0.5f : -0.5f));
+                static const int edges[12][2] = {{0, 1}, {2, 3}, {4, 5}, {6, 7}, {0, 2}, {1, 3}, {4, 6}, {5, 7}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
+                const bool sel = d.uid == selectedUid_;
+                for (const auto& ed : edges) pushLine(lines_, c[ed[0]], c[ed[1]], Vec3(0.25f, 0.75f, 1.0f), sel ? 1.0f : 0.55f);
+            }
+            auto it = fluids_.find(d.uid);
+            if (it == fluids_.end() || !it->second.sim.initialised()) return;
+            const sph::Simulation& sim = it->second.sim;
+            const float r = std::max(0.005f, sim.spawnSpacing() * 0.5f * d.fluid.particleScale);
+            const auto& P = sim.positions();
+            const auto& V = sim.velocities();
+            const std::size_t base = particles_.size();
+            particles_.resize(base + (P.size() + sim.foam().size()) * kParticleStride);
+            float* o = particles_.data() + base;
+            for (std::size_t i = 0; i < P.size(); ++i, o += kParticleStride) {
+                const Vec3 col = sph::speedColour(V[i].length(), 5.0f);
+                o[0] = P[i].x; o[1] = P[i].y; o[2] = P[i].z; o[3] = r;
+                o[4] = col.x; o[5] = col.y; o[6] = col.z; o[7] = 1.0f;
+            }
+            for (const auto& f : sim.foam()) {
+                o[0] = f.position.x; o[1] = f.position.y; o[2] = f.position.z;
+                o[3] = r * (f.kind == 2 ? 0.3f : 0.45f) * f.scale;
+                o[4] = 0.92f; o[5] = 0.96f; o[6] = 1.0f;
+                o[7] = f.kind == 0 ? 0.9f : (f.kind == 1 ? 0.95f : 0.55f);
+                o += kParticleStride;
+            }
+        });
+    }
     int overlayVertexCount() const { return int(overlay_.size() / kLineStride); }
 
     int meshCount() const { return int(meshes_.size()); }
@@ -2139,7 +2332,15 @@ private:
     // render
     std::vector<PrimitiveMeshData> meshes_;
     float camera_[kCameraFloats] = {};
-    std::vector<float> draws_, lines_, overlay_;
+    std::vector<float> draws_, lines_, overlay_, particles_;
+
+    // FluidVolume3D runtimes (engine/rendering/SPHFluid3D.h), keyed by node uid.
+    struct FluidRuntime {
+        sph::Simulation sim;
+        FluidProps props;
+        float stepMs = 0.0f;
+    };
+    std::map<std::uint64_t, FluidRuntime> fluids_;
 
     // world environment + layered material library
     WorldEnvironmentSettings env_;
@@ -2577,6 +2778,21 @@ private:
         w.kv("fov", d.fov).kv("energy", d.energy);
         w.kv("skyPreset", d.skyPreset).kv("sunElevation", d.sunElevation).kv("bloomIntensity", d.bloomIntensity)
          .kv("exposure", d.exposure).kv("fogDensity", d.fogDensity).kv("materialId", d.materialId);
+        if (d.type == "FluidVolume3D") {
+            w.key("fluid");
+            d.fluid.write(w);
+            auto it = fluids_.find(d.uid);
+            w.key("fluidStats").beginObject();
+            if (it != fluids_.end() && it->second.sim.initialised()) {
+                const auto& st = it->second.sim.lastStats();
+                w.kv("particles", int(it->second.sim.particleCount())).kv("foam", st.foamCount).kv("averageDensity", st.averageDensity)
+                 .kv("maxSpeed", st.maxSpeed).kv("stepMs", it->second.stepMs).kv("time", it->second.sim.time())
+                 .kv("frames", static_cast<unsigned long long>(it->second.sim.frame()));
+            } else {
+                w.kv("particles", 0).kv("foam", 0);
+            }
+            w.endObject();
+        }
         w.kv("script", d.script);
         w.kv("flow", d.flow);
         w.key("scriptErrors").beginArray();
@@ -2640,6 +2856,7 @@ private:
             {"flow.group.expand", "Expand Node Group", "Flow"},
             {"flow.undo", "Flow: Undo", "Flow"},             {"flow.redo", "Flow: Redo", "Flow"},
             {"env.bake_gi", "Bake GI & Probes", "Environment"},
+            {"fluid.reset", "Reset Fluid Simulation", "Simulation"},
             {"env.sync_sun", "Sync Sun to DirectionalLight3D", "Environment"},
             {"layout.preset", "Apply Dock Layout Preset", "View"},
             {"tool.select", "Select Mode (Q)", "Viewport"}, {"tool.move", "Move Mode (W)", "Viewport"},
@@ -2694,6 +2911,7 @@ private:
         bindNode(e, d);
         Transform& t = scene_.getTransform(e);
         if (d.type == "Camera3D") t.position = Vec3(0, 2, 6);
+        if (d.type == "FluidVolume3D") t.position = Vec3(0, d.fluid.size.y * 0.5f, 0);  // container rests on y = 0
         if (d.type == "DirectionalLight3D") {
             t.position = Vec3(0, 4, 0);
             t.rotation = quatFromEulerYXZ(Vec3(-50, -30, 0));
@@ -2834,6 +3052,27 @@ private:
             select(uidOf(copy));
             dirty_ = true;
             w.kv("id", static_cast<unsigned long long>(uidOf(copy)));
+            return true;
+        }
+        if (id == "fluid.stats") {
+            // Cheap per-frame poll for the inspector (no full snapshot).
+            std::uint64_t uid = a.id("id");
+            auto it = fluids_.find(uid);
+            if (it == fluids_.end()) { err = "no running fluid simulation for node " + std::to_string(uid); return false; }
+            const auto& st = it->second.sim.lastStats();
+            w.kv("particles", int(it->second.sim.particleCount())).kv("foam", st.foamCount).kv("averageDensity", st.averageDensity)
+             .kv("maxSpeed", st.maxSpeed).kv("stepMs", it->second.stepMs).kv("time", it->second.sim.time())
+             .kv("frames", static_cast<unsigned long long>(it->second.sim.frame()));
+            return true;
+        }
+        if (id == "fluid.reset") {
+            std::uint64_t uid = a.id("id");
+            Entity fe = entityOf(uid);
+            if (!fe.isValid() || nodes_[fe].type != "FluidVolume3D") { err = "fluid.reset expects the id of a FluidVolume3D node"; return false; }
+            fluids_.erase(uid);
+            stepFluids(0.0f);  // respawn now so the next frame shows the initial state
+            log("info", "fluid", "reset " + scene_.getName(fe));
+            bump();
             return true;
         }
         if (id == "node.select") {
@@ -3495,6 +3734,9 @@ private:
             if (!num(0.1f, 4.0f, next.exposure)) return false;
         } else if (key == "fogDensity") {
             if (!num(0.0f, 0.1f, next.fogDensity)) return false;
+        } else if (key.rfind("fluid.", 0) == 0) {
+            if (next.type != "FluidVolume3D") { err = key + " applies to FluidVolume3D nodes only"; return false; }
+            if (!next.fluid.set(key.substr(6), *v, err)) return false;
         } else if (key == "materialId") {
             next.materialId = v->type() == JsonValue::Type::String ? v->asString() : "";
         } else if (key == "visible") {
