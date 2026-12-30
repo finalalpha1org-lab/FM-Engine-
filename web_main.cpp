@@ -235,6 +235,9 @@ int fm_editor_layout() {
 }
 
 FM_EXPORT("fm_editor_mesh_count") int fm_editor_mesh_count() { return host().meshCount(); }
+// ABI v5: generated meshes — bump on any change / per slot.
+FM_EXPORT("fm_editor_mesh_library_revision") int fm_editor_mesh_library_revision() { return int(host().meshLibraryRevision()); }
+FM_EXPORT("fm_editor_mesh_revision") int fm_editor_mesh_revision(int i) { return int(host().meshRevision(i)); }
 FM_EXPORT("fm_editor_mesh_name")
 int fm_editor_mesh_name(int i) {
     const auto* m = host().mesh(i);
@@ -436,6 +439,12 @@ int fm_editor_rhi_record() {
     auto& h = host();
     auto& r = rhi();
     r.stream.reset();
+    // Generated meshes (Water3D, procedural nodes) grow the mesh library.
+    while (int(r.meshVB.size()) < h.meshCount()) {
+        const std::uint32_t i = std::uint32_t(r.meshVB.size());
+        r.meshVB.push_back(std::make_unique<fm::webgl2::StreamBuffer>(fm::webgl2::kMeshVertexBase + i, 0));
+        r.meshIB.push_back(std::make_unique<fm::webgl2::StreamBuffer>(fm::webgl2::kMeshIndexBase + i, 0));
+    }
     const int draws = h.drawCount();
     while (int(r.drawViews.size()) < draws)
         r.drawViews.push_back(std::make_unique<fm::webgl2::StreamBuffer>(

@@ -31,6 +31,8 @@
     'fm_editor_line_ptr', 'fm_editor_line_count', 'fm_editor_overlay_ptr', 'fm_editor_overlay_count',
     // FluidVolume3D particles (ABI v5): SPHFluid3D fluid + foam records
     'fm_editor_particle_ptr', 'fm_editor_particle_count',
+    // generated meshes (Water3D ocean, procedural nodes): revision counters (ABI v5)
+    'fm_editor_mesh_library_revision', 'fm_editor_mesh_revision',
     'fm_editor_layout', 'fm_editor_mesh_count', 'fm_editor_mesh_name', 'fm_editor_mesh_vertices',
     'fm_editor_mesh_vertex_count', 'fm_editor_mesh_indices', 'fm_editor_mesh_index_count',
     // RHI command stream (WebGL2 executor) + Null-backend cross-check

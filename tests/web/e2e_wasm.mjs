@@ -407,6 +407,28 @@ globalThis.fetch = realFetch;
   ed.tick(1 / 60);
   ok(ed.render(640, 360).particleCount === 0, 'no particles after delete');
 }
+// ---- Water3D: C++ FFT ocean -> generated mesh slot -> frame.meshUpdates ----
+{
+  const n0 = x.fm_editor_mesh_count();
+  ed.render(640, 360);  // settle mesh revisions
+  const sea = ed.command('node.create', { type: 'Water3D', name: 'Sea' });
+  ok(sea.ok, 'Water3D created');
+  ed.tick(1 / 60);
+  let fr = ed.render(640, 360);
+  const up = (fr.meshUpdates || []).find((m) => m.index === n0);
+  ok(up && up.name === 'ocean' && up.vertices.length === 129 * 129 * 6 && up.indices.length === 128 * 128 * 6, 'ocean mesh arrives as a mesh update');
+  let draw = false;
+  for (let i = 0; i < fr.drawCount; i++) if (fr.draws[i * 24 + 20] === n0 && fr.draws[i * 24 + 22] === 2) draw = true;
+  ok(draw, 'ocean draw record uses water shading');
+  const t0 = performance.now();
+  for (let i = 0; i < 30; i++) { ed.tick(1 / 60); fr = ed.render(640, 360); }
+  const oceanMs = (performance.now() - t0) / 30;
+  ok(fr.meshUpdates && fr.meshUpdates.length === 1 && fr.meshUpdates[0].index === n0, 'only the animated ocean re-uploads each frame');
+  fr = ed.render(640, 360);
+  ok(!fr.meshUpdates, 'no updates without changes');
+  console.log('ocean: 3 cascades 64^2 + 129^2 mesh, ' + oceanMs.toFixed(2) + ' ms per tick+render (wasm)');
+  ok(ed.command('node.delete', { id: sea.id }).ok, 'delete ocean');
+}
 // strict errors
 ok(!ed.command('node.create', { type: 'Nope' }).ok, 'strict type');
 ok(!ed.command('bogus.cmd').ok, 'strict cmd');

@@ -1343,6 +1343,34 @@
         prop('Fog Density', numInput(insp.fogDensity ?? 0, 0.002, (v) => set('fogDensity', Math.max(0, Math.min(0.08, v)))))
       );
     }
+    if (insp.type === 'Water3D' && insp.water) {
+      // C++ OceanFFT (GodotOceanWaves port): every value goes through node.set_property.
+      const wa = insp.water, ws = insp.waterStats || {};
+      const wset = (k, v) => set('water.' + k, v);
+      const wcol = h('input', { type: 'color', value: toHex(insp.color) });
+      wcol.addEventListener('change', () => set('color', fromHex(wcol.value)));
+      const sim = h('input', { type: 'checkbox' }); sim.checked = !!wa.simulate;
+      sim.addEventListener('change', () => wset('simulate', sim.checked));
+      p.append(h('div', { class: 'sect', text: 'Ocean · FFT (GodotOceanWaves port)' }));
+      p.append(
+        prop('Animate in Editor', sim),
+        prop('Water Color', wcol),
+        prop('Size (m)', numInput(wa.size, 5, (v) => wset('size', v))),
+        prop('Mesh Grid', numInput(wa.grid, 16, (v) => wset('grid', Math.round(v)))),
+        prop('FFT Resolution', numInput(wa.fftResolution, 0, (v) => wset('fftResolution', Math.round(v)))),
+        prop('Wind Speed m/s', numInput(wa.windSpeed, 0.5, (v) => wset('windSpeed', v))),
+        prop('Wind Direction °', numInput(wa.windDirection, 5, (v) => wset('windDirection', v))),
+        prop('Fetch km', numInput(wa.fetch, 10, (v) => wset('fetch', v))),
+        prop('Depth m', numInput(wa.depth, 1, (v) => wset('depth', v))),
+        prop('Swell', numInput(wa.swell, 0.05, (v) => wset('swell', v))),
+        prop('Spread', numInput(wa.spread, 0.05, (v) => wset('spread', v))),
+        prop('Detail', numInput(wa.detail, 0.05, (v) => wset('detail', v))),
+        prop('Choppiness', numInput(wa.choppiness, 0.05, (v) => wset('choppiness', v))),
+        prop('Whitecap', numInput(wa.whitecap, 0.05, (v) => wset('whitecap', v))),
+        prop('Foam Amount', numInput(wa.foamAmount, 0.25, (v) => wset('foamAmount', v))),
+        prop('Time Scale', numInput(wa.timeScale, 0.05, (v) => wset('timeScale', v))),
+        h('div', { class: 'fluid-stats', text: (ws.vertices || 0) + ' vertices · 3 cascades · ' + (ws.stepMs || 0).toFixed(1) + ' ms/step' }));
+    }
     if (insp.type === 'FluidVolume3D' && insp.fluid) {
       // C++ SPHFluid3D (double-density SPH, foam); every value goes through node.set_property.
       const fl = insp.fluid, fs = insp.fluidStats || {};

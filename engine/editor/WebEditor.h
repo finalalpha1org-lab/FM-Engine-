@@ -38,6 +38,7 @@
 #include "../material/LayeredMaterial.h"
 #include "../rendering/PrimitiveMeshes.h"
 #include "../rendering/SPHFluid3D.h"
+#include "../rendering/OceanFFT.h"
 #include "../scripting/ScriptInterpreter.h"
 #include "../../shared/Json.h"
 
@@ -528,7 +529,7 @@ inline const std::vector<NodeTypeInfo>& nodeTypes() {
         {"BeamEffect3D", "Node3D", "3D", "", "none", "Procedural laser/lightning beam VFX."},
         {"FluidVolume3D", "Node3D", "3D", "", "none", "SPH liquid in a box container: double-density pressure, viscosity, foam/spray/bubbles (SPHFluid3D.h)."},
         {"Terrain3D", "Node3D", "3D", "plane", "none", "Heightmap chunked 3D terrain (rendering/Terrain.h)."},
-        {"Water3D", "Node3D", "3D", "plane", "none", "Stylized/reflective 3D water surface (rendering/Water.h)."},
+        {"Water3D", "Node3D", "3D", "", "none", "FFT ocean: TMA spectrum, choppy waves, Jacobian foam, fresnel/SSS shading (OceanFFT.h)."},
         {"Decal", "Node3D", "3D", "quad", "none", "Projected 3D surface decal (rendering/Decal.h)."},
         {"Hair3D", "Node3D", "3D", "", "none", "Strand-based 3D hair/fur renderer (rendering/Hair.h)."},
         {"OccluderInstance3D", "Node3D", "3D", "", "none", "Hi-Z / software occlusion blocker (rendering/Occlusion.h)."},
@@ -1214,6 +1215,113 @@ struct FluidProps {
     }
 };
 
+// Water3D settings (engine/rendering/OceanFFT.h). Water colour = node color.
+struct WaterProps {
+    float size = 60.0f;          // metres (square patch centred on the node)
+    int grid = 128;              // mesh cells per side
+    int fftResolution = 64;      // FFT size per cascade
+    float windSpeed = 10.0f;     // m/s
+    float windDirection = 20.0f; // degrees
+    float fetch = 100.0f;        // km
+    float depth = 20.0f;         // m
+    float swell = 0.8f;
+    float spread = 0.2f;
+    float detail = 1.0f;
+    float whitecap = 0.85f;
+    float foamAmount = 5.0f;
+    float choppiness = 1.3f;     // Tessendorf lambda (horizontal displacement scale)
+    float timeScale = 1.0f;
+    bool simulate = true;
+
+    bool operator==(const WaterProps&) const = default;
+    ocean::Settings toSettings() const {
+        ocean::Settings s;
+        s.resolution = fftResolution;
+        s.depth = depth;
+        const float tiles[3] = {250.0f, 67.0f, 17.0f}, disp[3] = {1.0f, 0.75f, 0.5f};
+        s.cascades.clear();
+        for (int i = 0; i < 3; ++i) {
+            ocean::CascadeParams c;
+            c.tileLength = tiles[i];
+            c.displacementScale = disp[i] * choppiness;
+            c.windSpeed = windSpeed;
+            c.windDirection = windDirection;
+            c.fetchLength = fetch;
+            c.swell = swell;
+            c.spread = spread;
+            c.detail = detail;
+            c.whitecap = whitecap;
+            c.foamAmount = foamAmount;
+            s.cascades.push_back(c);
+        }
+        return s;
+    }
+    void write(JsonWriter& w) const {
+        w.beginObject().kv("size", size).kv("grid", grid).kv("fftResolution", fftResolution).kv("windSpeed", windSpeed)
+         .kv("windDirection", windDirection).kv("fetch", fetch).kv("depth", depth).kv("swell", swell).kv("spread", spread)
+         .kv("detail", detail).kv("whitecap", whitecap).kv("foamAmount", foamAmount).kv("choppiness", choppiness)
+         .kv("timeScale", timeScale).kv("simulate", simulate);
+        w.endObject();
+    }
+    bool set(const std::string& key, const JsonValue& v, std::string& err) {
+        auto num = [&](double lo, double hi, float& out) {
+            if (v.type() != JsonValue::Type::Number || !std::isfinite(v.asNumber())) { err = "water." + key + " expects a number"; return false; }
+            out = float(std::max(lo, std::min(hi, v.asNumber())));
+            return true;
+        };
+        auto inum = [&](int lo, int hi, int& out) {
+            float f = 0.0f;
+            if (!num(lo, hi, f)) return false;
+            out = int(std::lround(f));
+            return true;
+        };
+        if (key == "size") return num(1.0, 2000.0, size);
+        if (key == "grid") return inum(8, 256, grid);
+        if (key == "fftResolution") {
+            int r = 64;
+            if (!inum(16, 256, r)) return false;
+            if (r & (r - 1)) { err = "water.fftResolution must be a power of two (16..256)"; return false; }
+            fftResolution = r;
+            return true;
+        }
+        if (key == "windSpeed") return num(0.5, 60.0, windSpeed);
+        if (key == "windDirection") return num(-360.0, 360.0, windDirection);
+        if (key == "fetch") return num(1.0, 2000.0, fetch);
+        if (key == "depth") return num(0.5, 1000.0, depth);
+        if (key == "swell") return num(0.0, 2.0, swell);
+        if (key == "spread") return num(0.0, 1.0, spread);
+        if (key == "detail") return num(0.0, 1.0, detail);
+        if (key == "whitecap") return num(0.0, 2.0, whitecap);
+        if (key == "foamAmount") return num(0.0, 10.0, foamAmount);
+        if (key == "choppiness") return num(0.0, 3.0, choppiness);
+        if (key == "timeScale") return num(0.0, 4.0, timeScale);
+        if (key == "simulate") {
+            if (v.type() != JsonValue::Type::Bool) { err = "water.simulate expects true/false"; return false; }
+            simulate = v.asBool();
+            return true;
+        }
+        err = "unknown water property '" + key + "'";
+        return false;
+    }
+    void read(const JsonValue& o) {
+        if (o.type() != JsonValue::Type::Object) return;
+        std::string ignored;
+        for (const char* k : {"size", "grid", "fftResolution", "windSpeed", "windDirection", "fetch", "depth", "swell", "spread",
+                              "detail", "whitecap", "foamAmount", "choppiness", "timeScale", "simulate"})
+            if (const JsonValue* x = o.find(k)) set(k, *x, ignored);
+    }
+};
+
+// Water3D runtime (engine/rendering/OceanFFT.h) — one per node.
+struct OceanRuntime {
+    ocean::Ocean ocean;
+    WaterProps props;
+    int slot = -1;
+    int grid = 0;
+    float size = 0.0f;
+    float stepMs = 0.0f;
+};
+
 struct NodeData {
     std::uint64_t uid = 0;
     std::string type = "Node3D";
@@ -1237,6 +1345,7 @@ struct NodeData {
     float fogDensity = 0.0f;          // WorldEnvironment: [0..0.08]
     std::string materialId;           // Assigned LayeredMaterial id
     FluidProps fluid;                 // FluidVolume3D
+    WaterProps water;                 // Water3D
 
     void write(JsonWriter& w) const {
         w.beginObject();
@@ -1247,6 +1356,7 @@ struct NodeData {
         w.kv("skyPreset", skyPreset).kv("sunElevation", sunElevation).kv("bloomIntensity", bloomIntensity)
          .kv("exposure", exposure).kv("fogDensity", fogDensity).kv("materialId", materialId);
         if (type == "FluidVolume3D") { w.key("fluid"); fluid.write(w); }
+        if (type == "Water3D") { w.key("water"); water.write(w); }
         w.key("groups").beginArray();
         for (const auto& g : groups) w.value(g);
         w.endArray();
@@ -1295,6 +1405,8 @@ struct NodeData {
         f("fogDensity", d.fogDensity);
         s("materialId", d.materialId);
         if (auto* x = v.find("fluid")) d.fluid.read(*x);
+        if (auto* x = v.find("water")) d.water.read(*x);
+        if (d.type == "Water3D") d.mesh.clear();  // the ocean is a generated mesh
         d.groups.clear();
         if (auto* x = v.find("groups"))
             if (x->type() == JsonValue::Type::Array)
@@ -1346,6 +1458,7 @@ public:
     WebEditorHost() {
         session_.init(scene_, editWorld_);
         meshes_ = buildPrimitiveMeshes();
+        meshRev_.assign(meshes_.size(), 1u);
         HierarchyHooks hooks;
         hooks.capture = [this](const Entity& e) {
             auto it = nodes_.find(e);
@@ -1700,6 +1813,127 @@ public:
             bump();
         }
         stepFluids(dt);
+        stepWater(dt);
+    }
+
+    // ---- generated mesh slots -------------------------------------------------
+    int allocMeshSlot() {
+        if (!freeMeshSlots_.empty()) {
+            const int i = freeMeshSlots_.back();
+            freeMeshSlots_.pop_back();
+            return i;
+        }
+        meshes_.emplace_back();
+        meshRev_.push_back(0u);
+        return int(meshes_.size()) - 1;
+    }
+    void setMeshSlot(int i, PrimitiveMeshData&& m) {
+        meshes_[std::size_t(i)] = std::move(m);
+        ++meshRev_[std::size_t(i)];
+        ++meshLibRev_;
+    }
+    void touchMeshSlot(int i) { ++meshRev_[std::size_t(i)]; ++meshLibRev_; }
+    void freeMeshSlot(int i) {
+        if (i < 0 || i >= int(meshes_.size())) return;
+        meshes_[std::size_t(i)] = PrimitiveMeshData{};
+        meshes_[std::size_t(i)].name = "(free)";
+        ++meshRev_[std::size_t(i)];
+        ++meshLibRev_;
+        freeMeshSlots_.push_back(i);
+    }
+    std::uint32_t meshLibraryRevision() const { return meshLibRev_; }
+    std::uint32_t meshRevision(int i) const { return i >= 0 && i < int(meshRev_.size()) ? meshRev_[std::size_t(i)] : 0u; }
+
+    // Steps every Water3D ocean and rebuilds its displaced grid mesh.
+    void stepWater(float dt) {
+        for (auto it = oceans_.begin(); it != oceans_.end();) {
+            Entity e = entityOf(it->first);
+            if (!e.isValid() || nodes_[e].type != "Water3D") {
+                freeMeshSlot(it->second.slot);
+                genParts_.erase(it->first);
+                it = oceans_.erase(it);
+            } else ++it;
+        }
+        forEachNode([&](const Entity& e, const NodeData& d) {
+            if (d.type != "Water3D") return;
+            WaterProps sp = d.water;
+            sp.timeScale = 1.0f;
+            sp.simulate = true;
+            auto it = oceans_.find(d.uid);
+            bool rebuilt = false;
+            if (it == oceans_.end() || !(it->second.props == sp)) {
+                OceanRuntime& rt = oceans_[d.uid];
+                if (rt.slot < 0) rt.slot = allocMeshSlot();
+                rt.props = sp;
+                rt.ocean.init(d.water.toSettings());
+                it = oceans_.find(d.uid);
+                rebuilt = true;
+            }
+            OceanRuntime& rt = it->second;
+            const bool run = playState_ == PlayState::Playing || (playState_ == PlayState::Stopped && d.water.simulate);
+            if (run && dt > 0.0f && effectiveVisible(e)) {
+                const auto t0 = std::chrono::steady_clock::now();
+                rt.ocean.update(dt * d.water.timeScale);
+                buildOceanMesh(rt, d.water);
+                rt.stepMs = float(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+            } else if (rebuilt) {
+                buildOceanMesh(rt, d.water);
+            }
+            auto& parts = genParts_[d.uid];
+            parts.assign(1, GenPart{rt.slot, d.color, 2.0f});
+        });
+    }
+
+    // Grid in node-local space: vertex = grid point + choppy displacement;
+    // normal length encodes foam (|n| = 1 + foam) for the water shader.
+    void buildOceanMesh(OceanRuntime& rt, const WaterProps& wp) {
+        PrimitiveMeshData& m = meshes_[std::size_t(rt.slot)];
+        const int g = wp.grid;
+        const int vn = g + 1;
+        if (rt.grid != g || rt.size != wp.size || m.indices.empty()) {
+            m.indices.clear();
+            m.indices.reserve(std::size_t(g) * std::size_t(g) * 6);
+            for (int z = 0; z < g; ++z)
+                for (int x = 0; x < g; ++x) {
+                    const std::uint32_t a = std::uint32_t(z * vn + x), b = a + 1, c = a + std::uint32_t(vn), d2 = c + 1;
+                    m.indices.insert(m.indices.end(), {a, c, b, b, c, d2});
+                }
+            rt.grid = g;
+            rt.size = wp.size;
+        }
+        m.name = "ocean";
+        m.vertices.resize(std::size_t(vn) * std::size_t(vn) * 6);
+        const float half = wp.size * 0.5f, step = wp.size / float(g);
+        float minY = 1e9f, maxY = -1e9f;
+        float* o = m.vertices.data();
+        for (int z = 0; z < vn; ++z)
+            for (int x = 0; x < vn; ++x, o += 6) {
+                const float px = -half + float(x) * step, pz = -half + float(z) * step;
+                const ocean::Sample s = rt.ocean.sample(px, pz);
+                o[0] = px + s.displacement.x; o[1] = s.displacement.y; o[2] = pz + s.displacement.z;
+                const float k = 1.0f + s.foam;
+                o[3] = s.normal.x * k; o[4] = s.normal.y * k; o[5] = s.normal.z * k;
+                minY = std::min(minY, o[1]);
+                maxY = std::max(maxY, o[1]);
+            }
+        m.boundsMin = Vec3(-half, minY, -half);
+        m.boundsMax = Vec3(half, maxY, half);
+        touchMeshSlot(rt.slot);
+    }
+
+    // Water height (world y) at world xz for the Water3D node uid; NaN if none.
+    float waterHeightAt(std::uint64_t uid, float wx, float wz) const {
+        auto it = oceans_.find(uid);
+        Entity e = entityOf(uid);
+        if (it == oceans_.end() || !e.isValid()) return std::nanf("");
+        const Mat4 world = scene_.worldMatrix(e);
+        const Vec3 local = world.inverse().transformPoint(Vec3(wx, 0.0f, wz));
+        const float h = it->second.ocean.heightAt(local.x, local.z);
+        return world.transformPoint(Vec3(local.x, h, local.z)).y;
+    }
+    const ocean::Ocean* oceanOf(std::uint64_t uid) const {
+        auto it = oceans_.find(uid);
+        return it == oceans_.end() ? nullptr : &it->second.ocean;
     }
 
     // Steps every visible FluidVolume3D whose simulation is enabled in the
@@ -1923,7 +2157,22 @@ public:
         // Draw list.
         const std::uint64_t sel = selectedUid_;
         forEachNode([&](const Entity& e, const NodeData& d) {
-            if (d.mesh.empty() || !effectiveVisible(e)) return;
+            if (!effectiveVisible(e)) return;
+            auto gp = genParts_.find(d.uid);
+            if (gp != genParts_.end()) {
+                const Mat4 gm = scene_.worldMatrix(e);
+                for (const GenPart& part : gp->second) {
+                    if (part.slot < 0 || meshes_[std::size_t(part.slot)].indices.empty()) continue;
+                    std::size_t base = draws_.size();
+                    draws_.resize(base + kDrawStride, 0.0f);
+                    std::memcpy(&draws_[base], &gm.m[0][0], 16 * sizeof(float));
+                    draws_[base + 16] = part.color.x; draws_[base + 17] = part.color.y; draws_[base + 18] = part.color.z; draws_[base + 19] = 1.0f;
+                    draws_[base + 20] = float(part.slot);
+                    draws_[base + 21] = (!game && d.uid == sel) ? 1.0f : 0.0f;
+                    draws_[base + 22] = part.shading;
+                }
+            }
+            if (d.mesh.empty() || d.type == "Water3D") return;
             int mid = primitiveMeshIndex(d.mesh);
             if (mid < 0) return;
             Mat4 m = scene_.worldMatrix(e);
@@ -2341,6 +2590,17 @@ private:
         float stepMs = 0.0f;
     };
     std::map<std::uint64_t, FluidRuntime> fluids_;
+
+    // Generated (per-node, C++-built) meshes live in mesh-library slots after
+    // the static primitives; each slot has a revision so the renderer only
+    // re-uploads what changed (fm_editor_mesh_revision / _library_revision).
+    std::vector<std::uint32_t> meshRev_;
+    std::vector<int> freeMeshSlots_;
+    std::uint32_t meshLibRev_ = 1;
+    struct GenPart { int slot = -1; Vec3 color{0.8f, 0.8f, 0.8f}; float shading = 0.0f; };  // shading: 0 lit, 2 water
+    std::map<std::uint64_t, std::vector<GenPart>> genParts_;
+
+    std::map<std::uint64_t, OceanRuntime> oceans_;
 
     // world environment + layered material library
     WorldEnvironmentSettings env_;
@@ -2778,6 +3038,14 @@ private:
         w.kv("fov", d.fov).kv("energy", d.energy);
         w.kv("skyPreset", d.skyPreset).kv("sunElevation", d.sunElevation).kv("bloomIntensity", d.bloomIntensity)
          .kv("exposure", d.exposure).kv("fogDensity", d.fogDensity).kv("materialId", d.materialId);
+        if (d.type == "Water3D") {
+            w.key("water");
+            d.water.write(w);
+            auto it = oceans_.find(d.uid);
+            w.key("waterStats").beginObject();
+            if (it != oceans_.end()) w.kv("time", it->second.ocean.time()).kv("stepMs", it->second.stepMs).kv("vertices", int(meshes_[std::size_t(it->second.slot)].vertexCount()));
+            w.endObject();
+        }
         if (d.type == "FluidVolume3D") {
             w.key("fluid");
             d.fluid.write(w);
@@ -2908,6 +3176,7 @@ private:
         if (d.type == "RigidBody3D") d.color = Vec3(0.9f, 0.45f, 0.25f);
         if (d.type == "DirectionalLight3D") d.color = Vec3(1.0f, 0.96f, 0.88f);
         if (d.type == "Sprite2D") d.color = Vec3(0.35f, 0.6f, 0.95f);
+        if (d.type == "Water3D") d.color = Vec3(0.1f, 0.15f, 0.18f);  // reference water colour
         bindNode(e, d);
         Transform& t = scene_.getTransform(e);
         if (d.type == "Camera3D") t.position = Vec3(0, 2, 6);
@@ -3734,6 +4003,9 @@ private:
             if (!num(0.1f, 4.0f, next.exposure)) return false;
         } else if (key == "fogDensity") {
             if (!num(0.0f, 0.1f, next.fogDensity)) return false;
+        } else if (key.rfind("water.", 0) == 0) {
+            if (next.type != "Water3D") { err = key + " applies to Water3D nodes only"; return false; }
+            if (!next.water.set(key.substr(6), *v, err)) return false;
         } else if (key.rfind("fluid.", 0) == 0) {
             if (next.type != "FluidVolume3D") { err = key + " applies to FluidVolume3D nodes only"; return false; }
             if (!next.fluid.set(key.substr(6), *v, err)) return false;

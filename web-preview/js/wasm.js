@@ -184,6 +184,19 @@
       const draws = x.fm_editor_render(w, h);
       const words = x.fm_editor_rhi_record();
       if (words === 0) throw new Error('RHI recording failed (fm_editor_rhi_record returned 0): ' + this._outStr(x.fm_editor_rhi_stats()));
+      // Generated meshes changed since the last upload: copy them out BEFORE
+      // taking views (reading names may grow memory and detach views).
+      let meshUpdates = null;
+      const libRev = x.fm_editor_mesh_library_revision();
+      if (libRev !== this._meshLibRev) {
+        meshUpdates = [];
+        const revs = this._meshRevs || (this._meshRevs = []);
+        for (let i = 0, n = x.fm_editor_mesh_count(); i < n; ++i) {
+          const r = x.fm_editor_mesh_revision(i);
+          if (revs[i] !== r) { meshUpdates.push(this._meshAt(i)); revs[i] = r; }
+        }
+        this._meshLibRev = libRev;
+      }
       const buf = x.memory.buffer;
       const sp = x.fm_editor_rhi_stream_ptr();
       return {
@@ -198,18 +211,28 @@
         overlayCount: x.fm_editor_overlay_count(),
         particles: new Float32Array(buf, x.fm_editor_particle_ptr(), x.fm_editor_particle_count() * L.particle),
         particleCount: x.fm_editor_particle_count(),
+        meshUpdates,
       };
     }
+    _meshAt(i) {
+      const x = this.x;
+      const name = this._outStr(x.fm_editor_mesh_name(i));
+      const vc = x.fm_editor_mesh_vertex_count(i), ic = x.fm_editor_mesh_index_count(i);
+      return {
+        index: i,
+        name,
+        vertices: new Float32Array(x.memory.buffer, x.fm_editor_mesh_vertices(i), vc * 6).slice(),
+        indices: new Uint32Array(x.memory.buffer, x.fm_editor_mesh_indices(i), ic).slice(),
+      };
+    }
+    // Full library (initial upload); later changes arrive as frame.meshUpdates.
     meshes() {
       const x = this.x, out = [];
+      this._meshRevs = [];
+      this._meshLibRev = x.fm_editor_mesh_library_revision();
       for (let i = 0, n = x.fm_editor_mesh_count(); i < n; ++i) {
-        const name = this._outStr(x.fm_editor_mesh_name(i));
-        const vc = x.fm_editor_mesh_vertex_count(i), ic = x.fm_editor_mesh_index_count(i);
-        out.push({
-          name,
-          vertices: new Float32Array(x.memory.buffer, x.fm_editor_mesh_vertices(i), vc * 6).slice(),
-          indices: new Uint32Array(x.memory.buffer, x.fm_editor_mesh_indices(i), ic).slice(),
-        });
+        out.push(this._meshAt(i));
+        this._meshRevs[i] = x.fm_editor_mesh_revision(i);
       }
       return out;
     }

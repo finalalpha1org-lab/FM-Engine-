@@ -68,6 +68,7 @@ inline bool recordEditorFrame(const WebEditorHost& host, RHICommandList& cl, con
             const int mid = static_cast<int>(rec[20]);
             const PrimitiveMeshData* mesh = host.mesh(mid);
             if (!mesh) { ok = false; break; }
+            if (mesh->indices.empty()) continue;  // freed / not yet built generated slot
             b.meshPipeline->setMaterial(Material(Vec4{rec[16], rec[17], rec[18], rec[19]}));
             cl.setVertexBuffer(b.meshVertices(mid), 0);
             cl.setIndexBuffer(b.meshIndices(mid));

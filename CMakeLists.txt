@@ -1326,6 +1326,12 @@ target_include_directories(sph_fluid_test PRIVATE engine engine/core engine/rend
 fm_test_flags(sph_fluid_test -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -g)
 add_test(NAME sph_fluid_test COMMAND sph_fluid_test)
 
+# FFT ocean (TMA spectrum, cascades, Jacobian foam) — port of 2Retr0/GodotOceanWaves (MIT); Water3D runtime
+add_executable(ocean_fft_test tests/ocean_fft_test.cpp)
+target_include_directories(ocean_fft_test PRIVATE engine engine/core engine/rendering)
+fm_test_flags(ocean_fft_test -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -g)
+add_test(NAME ocean_fft_test COMMAND ocean_fft_test)
+
 # Option AC: GPU Path Tracing Renderer
 add_executable(path_tracing_test tests/path_tracing_test.cpp)
 target_include_directories(path_tracing_test PRIVATE engine engine/core engine/rendering engine/math engine/physics)

@@ -743,6 +743,79 @@ int main() {
         CHECK(!ok(r3("node.set_property", "{\"id\":1,\"key\":\"fluid.particles\",\"value\":10}")), "fluid.* rejected on other node types");
     }
 
+    // ---- Water3D: C++ FFT ocean -> generated mesh slot -> water draw ----------
+    {
+        WebEditorHost w;
+        auto r4 = [&](const std::string& id, const std::string& args = "{}") { return w.executeCommand(id, args); };
+        r4("scene.create_root", "{\"type\":\"Node3D\"}");
+        const int staticMeshes = w.meshCount();
+        const std::uint32_t rev0 = w.meshLibraryRevision();
+        std::uint64_t wa = idOf(r4("node.create", "{\"type\":\"Water3D\",\"name\":\"Sea\"}"));
+        CHECK(wa != 0, "Water3D created");
+        CHECK(ok(r4("node.set_property", "{\"id\":" + q(wa) + ",\"key\":\"water.grid\",\"value\":32}")), "water.grid");
+        CHECK(!ok(r4("node.set_property", "{\"id\":" + q(wa) + ",\"key\":\"water.fftResolution\",\"value\":48}")), "non power-of-two FFT rejected");
+        CHECK(!ok(r4("node.set_property", "{\"id\":" + q(wa) + ",\"key\":\"water.nope\",\"value\":1}")), "unknown water key rejected");
+        w.tick(1.0f / 60.0f);
+        CHECK(w.meshCount() == staticMeshes + 1, "ocean took one generated mesh slot");
+        const fm::PrimitiveMeshData* om = w.mesh(staticMeshes);
+        CHECK(om && om->vertexCount() == 33u * 33u && om->indices.size() == 32u * 32u * 6u, "ocean grid 33x33 vertices");
+        CHECK(w.meshLibraryRevision() != rev0 && w.meshRevision(staticMeshes) > 0, "mesh revisions bumped");
+        bool fin = true, up = true;
+        for (std::size_t i = 0; i < om->vertices.size(); i += 6) {
+            for (int k = 0; k < 6; ++k) fin = fin && std::isfinite(om->vertices[i + std::size_t(k)]);
+            up = up && om->vertices[i + 4] > 0.0f;
+        }
+        CHECK(fin && up, "ocean vertices finite, normals point up");
+        const float y0 = om->vertices[6 * 100 + 1];
+        const std::uint32_t r1 = w.meshRevision(staticMeshes);
+        w.tick(1.0f / 30.0f);
+        CHECK(w.meshRevision(staticMeshes) == r1 + 1 && std::fabs(w.mesh(staticMeshes)->vertices[6 * 100 + 1] - y0) > 1e-5f, "waves animate");
+        const int draws = w.renderPrepare(640, 480);
+        bool waterDraw = false;
+        for (int i = 0; i < draws; ++i) {
+            const float* rec = w.drawBuffer() + i * WebEditorHost::kDrawStride;
+            if (int(rec[20]) == staticMeshes && rec[22] == 2.0f && std::fabs(rec[16] - 0.1f) < 1e-4f) waterDraw = true;
+        }
+        CHECK(waterDraw, "draw record: ocean slot, water shading (2), reference water colour");
+        const float hgt = w.waterHeightAt(wa, 3.0f, -4.0f);
+        CHECK(std::isfinite(hgt) && std::fabs(hgt) < 10.0f, "waterHeightAt query");
+        r4("node.set_transform", "{\"id\":" + q(wa) + ",\"position\":[0,5,0]}");
+        CHECK(std::fabs(w.waterHeightAt(wa, 3.0f, -4.0f) - (hgt + 5.0f)) < 1e-3f, "height follows the node transform");
+        // Freeze in editor.
+        r4("node.set_property", "{\"id\":" + q(wa) + ",\"key\":\"water.simulate\",\"value\":false}");
+        const float t0 = w.oceanOf(wa)->time();
+        w.tick(1.0f / 60.0f);
+        CHECK(w.oceanOf(wa)->time() == t0, "simulate=false freezes the ocean");
+        // Scene round trip; old scenes with mesh=plane don't double draw.
+        const std::string sj = w.sceneJson();
+        CHECK(sj.find("\"water\"") != std::string::npos && sj.find("\"grid\":32") != std::string::npos, "scene carries water settings");
+        r4("node.select", "{\"id\":" + q(wa) + "}");
+        JsonValue sn = parse(w.snapshot());
+        CHECK(sn.find("inspector")->find("water") && sn.find("inspector")->find("waterStats")->find("vertices")->asNumber() == 33 * 33, "inspector water + stats");
+        // Delete frees the slot; a new ocean reuses it.
+        r4("node.delete", "{\"id\":" + q(wa) + "}");
+        w.tick(1.0f / 60.0f);
+        CHECK(w.oceanOf(wa) == nullptr && w.mesh(staticMeshes)->indices.empty(), "deleted ocean frees its mesh slot");
+        std::uint64_t wb = idOf(r4("node.create", "{\"type\":\"Water3D\",\"name\":\"Sea2\"}"));
+        w.tick(1.0f / 60.0f);
+        CHECK(wb && w.meshCount() == staticMeshes + 1 && !w.mesh(staticMeshes)->indices.empty(), "slot reused");
+        // Recording skips empty slots and draws the ocean through the mesh pipeline.
+        w.renderPrepare(640, 480);
+        auto dev = fm::createDefaultBackend(fm::BackendType::Null);
+        auto cl = dev->createCommandList();
+        auto p1 = dev->createPipeline(), p2 = dev->createPipeline(), p3 = dev->createPipeline();
+        auto buf = dev->createBuffer(16);
+        fm::web::WebFrameBindings nb;
+        nb.meshVertices = nb.meshIndices = nb.drawRecord = [&](int) { return buf.get(); };
+        nb.lines = nb.overlay = buf.get();
+        nb.meshPipeline = p1.get(); nb.linePipeline = p2.get(); nb.overlayPipeline = p3.get();
+        CHECK(fm::web::recordEditorFrame(w, *cl, nb), "ocean frame records");
+        auto* ncl = dynamic_cast<fm::nullrhi::NullCommandList*>(cl.get());
+        bool sawOcean = false;
+        for (const auto& d : ncl->draws) sawOcean = sawOcean || (d.indexed && d.count == 128u * 128u * 6u);
+        CHECK(sawOcean, "Null RHI drew the default 128x128 ocean grid");
+    }
+
     std::printf("\n%d passed, %d failed\n", gPass, gFail);
     return gFail ? 1 : 0;
 }

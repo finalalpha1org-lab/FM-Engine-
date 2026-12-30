@@ -131,8 +131,10 @@ out vec3 vNormal;
 out vec3 vWorld;
 out vec3 vObjPos;
 out vec3 vObjNormal;
+out float vFoam;
 void main() {
   vec4 w = uModel * vec4(aPos, 1.0);
+  vFoam = max(length(aNormal) - 1.0, 0.0);  // Water3D: |n| = 1 + foam
   vWorld = w.xyz;
   vObjPos = aPos;
   vObjNormal = normalize(aNormal);
@@ -146,6 +148,7 @@ in vec3 vNormal;
 in vec3 vWorld;
 in vec3 vObjPos;
 in vec3 vObjNormal;
+in float vFoam;
 uniform vec4 uColor;
 uniform vec3 uLightDir;
 uniform vec3 uLightColor;
@@ -155,6 +158,8 @@ uniform float uSelected;
 uniform float uUnshaded;
 uniform vec3 uSkyFill;
 uniform vec3 uGroundFill;
+uniform vec3 uSkyZenith;
+uniform vec3 uSkyHorizon;
 uniform float uGiIndirect;
 uniform vec3 uFogColor;
 uniform float uFogDensity;
@@ -258,7 +263,32 @@ void main() {
   }
 
   vec3 c;
-  if (uUnshaded > 0.5) {
+  if (uUnshaded > 1.5) {
+    // Water3D (OceanFFT): fresnel sky reflection, GGX sun glint, subsurface
+    // scattering towards the sun on wave crests, Jacobian foam — after
+    // GodotOceanWaves water.gdshader (MIT, (c) 2024 Ethan Truong).
+    vec3 l = normalize(uLightDir);
+    vec3 v = normalize(uEye - vWorld);
+    vec3 wn = normalize(vNormal);
+    float foam = clamp(vFoam, 0.0, 1.0);
+    float rgh = 0.4 * 0.25 + foam * 0.5;
+    float ndl = max(dot(wn, l), 0.0);
+    float ndv = max(dot(wn, v), 1e-4);
+    vec3 hv = normalize(l + v);
+    float a = max(rgh * rgh, 0.002);
+    float fres = 0.02 + 0.98 * pow(1.0 - ndv, 5.0) / (1.0 + 22.7 * pow(rgh, 1.5));
+    vec3 r = reflect(-v, wn);
+    // Reflected environment = the procedural sky's own zenith/horizon gradient
+    // (no warm GI bounce term); downward reflections see the horizon haze.
+    vec3 sky = mix(uSkyHorizon, uSkyZenith, sqrt(clamp(r.y, 0.0, 1.0))) + uLightColor * pow(max(dot(r, l), 0.0), 900.0) * uEnergy * 0.6;
+    float sssH = max(0.0, vObjPos.y + 2.5) * pow(max(dot(l, -v), 0.0), 4.0) * pow(0.5 - 0.5 * dot(l, wn), 3.0);
+    vec3 sss = vec3(0.9, 1.15, 0.85) * base * (sssH * 2.2 + 0.25 * max(dot(l, -v), 0.0)) * uLightColor * uEnergy;
+    vec3 body = base * (0.35 + 0.65 * ndl) * uLightColor * uEnergy * 0.5 + base * uSkyZenith * 0.6 + sss;
+    vec3 glint = dGGX(max(dot(wn, hv), 0.0), a) * vSmithGGX(ndv, ndl, a) * fSchlick(vec3(0.02), max(dot(v, hv), 0.0)) * uLightColor * uEnergy * ndl * PI;
+    c = mix(body, sky, fres) + glint * (1.0 - foam);
+    vec3 foamCol = vec3(0.73, 0.67, 0.62) * ((0.35 + 0.65 * ndl) * uLightColor * uEnergy * 0.6 + uSkyZenith * 0.5);
+    c = mix(c, foamCol, foam);
+  } else if (uUnshaded > 0.5) {
     c = base;
   } else {
     // Cook-Torrance: GGX distribution, height-correlated Smith visibility,
@@ -603,8 +633,33 @@ void main() {
       gl.enable(gl.DEPTH_TEST);
     }
 
+    // Re-uploads generated meshes (Water3D ocean, procedural nodes) that changed.
+    _applyMeshUpdates(updates) {
+      const gl = this.gl;
+      for (const m of updates) {
+        const old = this.meshes[m.index];
+        if (old) { gl.deleteVertexArray(old.vao); gl.deleteBuffer(old.vbo); gl.deleteBuffer(old.ibo); }
+        const vao = gl.createVertexArray();
+        gl.bindVertexArray(vao);
+        const vbo = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+        gl.bufferData(gl.ARRAY_BUFFER, m.vertices, gl.DYNAMIC_DRAW);
+        gl.enableVertexAttribArray(0);
+        gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
+        gl.enableVertexAttribArray(1);
+        gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
+        const ibo = gl.createBuffer();
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ibo);
+        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, m.indices, gl.STATIC_DRAW);
+        gl.bindVertexArray(null);
+        this.meshes[m.index] = { name: m.name, vao, vbo, ibo, count: m.indices.length };
+      }
+      this.stats.meshUploads = (this.stats.meshUploads || 0) + updates.length;
+    }
+
     draw(frame, rs) {
       const gl = this.gl, cam = frame.camera, s = frame.stream, f = frame.streamF;
+      if (frame.meshUpdates && frame.meshUpdates.length) this._applyMeshUpdates(frame.meshUpdates);
       if (cam.length !== CAMERA_FLOATS) throw new Error('camera buffer must be ' + CAMERA_FLOATS + ' floats');
       if (!s || !s.length) throw new Error('empty RHI command stream');
       const env = rs && rs.env ? rs.env : null;
@@ -649,6 +704,9 @@ void main() {
               gl.uniform3f(M.u.uEye, cam[32], cam[33], cam[34]);
               gl.uniform3f(M.u.uSkyFill, gi.skyFill[0], gi.skyFill[1], gi.skyFill[2]);
               gl.uniform3f(M.u.uGroundFill, gi.groundFill[0], gi.groundFill[1], gi.groundFill[2]);
+              const zc = (env && env.zenithColor) || [0.22, 0.42, 0.75], hc = (env && env.horizonColor) || [0.62, 0.72, 0.84];
+              gl.uniform3f(M.u.uSkyZenith, zc[0], zc[1], zc[2]);
+              gl.uniform3f(M.u.uSkyHorizon, hc[0], hc[1], hc[2]);
               gl.uniform1f(M.u.uGiIndirect, gi.totalIndirectEnergy ?? 0.35);
               const fc = (env && env.fogColor) || [0.55, 0.65, 0.78];
               gl.uniform3f(M.u.uFogColor, fc[0], fc[1], fc[2]);
