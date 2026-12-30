@@ -26,10 +26,10 @@
 // ============================================================================
 #pragma once
 
-#include <core/Math.h>
-#include <rhi/Material.h>
-#include <shared/Json.h>
-#include <scripting/Native.h>
+#include "../core/Math.h"
+#include "../rhi/Material.h"
+#include "../../shared/Json.h"
+#include "Native.h"
 
 #include <algorithm>   // std::remove_if (was relied on transitively)
 #include <cstdio>      // std::printf
@@ -221,6 +221,9 @@ inline bool convertPinValue(const FlowPin& from, FlowPin& to) {
 }
 
 class FlowGraph;
+// Engine services for gameplay nodes (scripting/FlowGameplay.h): the editor /
+// game runtime implements it; FlowContext::host may be null (pure graphs).
+struct FlowHost;
 
 // ============================================================================
 // Node — a typed operation
@@ -303,6 +306,11 @@ public:
     }
     // Clears per-instance state (loop counters, DoOnce flags...).
     virtual void resetState() {}
+    // Event entry points: true if FlowExecutor::fireEvent(name) should start
+    // an exec chain at this node (EventNode matches its "name" pin; the
+    // gameplay events in FlowGameplay.h match "Ready", "Process",
+    // "KeyPressed:<key>"...). Orchestrator OScriptNodeEvent.
+    virtual bool handlesEvent(const std::string& /*name*/) const { return false; }
 
     // A node with any exec pin takes part in execution flow.
     // Orphaned pins (left behind by reconstruction) never count.
@@ -1236,6 +1244,12 @@ public:
     float yieldSeconds = 0.0f;
     // Payload of the event being run (EmitEvent -> Event "payload").
     float eventPayload = 0.0f;
+    // Text payload of the event (e.g. the other body of "BodyEntered").
+    std::string eventText;
+    // Gameplay services (FlowGameplay.h) and the node the graph runs on
+    // ("" / "self" in a node pin means this one). Null host = no engine.
+    FlowHost* host = nullptr;
+    std::string self;
     // Deterministic RNG for Chance / RandomExec (seed for reproducibility).
     std::mt19937 rng{5489u};
     void seed(unsigned s) { rng.seed(s); }
@@ -2206,6 +2220,7 @@ public:
         outputs.push_back({"payload", PinType::Float});  // EmitEvent payload
     }
     const std::string& eventName() const { return inputs[0].stringValue; }
+    bool handlesEvent(const std::string& name) const override { return !inputs.empty() && inputs[0].stringValue == name; }
     void execute(FlowContext& ctx) override {
         outputs[1].floatValue = ctx.delta;
         if (outputs.size() > 2) outputs[2].floatValue = ctx.eventPayload;
@@ -3872,9 +3887,8 @@ inline bool FlowExecutor::fireEventInternal(FlowGraph& graph, FlowContext& ctx, 
     std::vector<int> handlers;
     for (int i = 0; i < graph.nodeCount(); ++i) {
         FlowNode* n = graph.node(i);
-        if (!n || n->type != "Event" || n->mode == FlowNode::Mode::Disabled) continue;
-        const FlowPin* nm = n->getInput("name");
-        if (nm && nm->stringValue == name) handlers.push_back(i);
+        if (!n || n->mode == FlowNode::Mode::Disabled) continue;
+        if (n->handlesEvent(name)) handlers.push_back(i);
     }
     for (int i : handlers) {
         ++runs;
@@ -3954,6 +3968,6 @@ inline bool FlowExecutor::stepNext(FlowGraph& graph, FlowContext& ctx) {
 } // namespace fm
 
 // Function graphs (entry / result / call nodes, FlowFunction, call runtime).
-#include "scripting/FlowFunctions.h"
+#include "FlowFunctions.h"
 // Macros, tunnels, function/macro libraries shared across graphs.
-#include "scripting/FlowMacros.h"
+#include "FlowMacros.h"

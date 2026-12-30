@@ -59,8 +59,7 @@
   let craftLink = null;      // FMCraftLink: app exports -> FM materials (craft-material-link.js)
   // Materials tab -> real app embedded in #craftappws.
   const CRAFT_TAB_APP = { texturepaint: 'texturecraft', materialnodes: 'materialcraft' };
-  let mcNodes = null;        // FMMaterialCraftNodes: MaterialCraft node graph (built-in wasm engine)
-  let matTab = 'layered';    // Materials sub-tab (view only): layered | mcnodes | texturecraft | materialcraft
+  let matTab = 'layered';    // Materials sub-tab (view only): layered | texturepaint | materialnodes
   let snap = null;         // last snapshot from engine
   let snapVersion = -1;
   let project = null;      // {id, name} of the open project record
@@ -636,11 +635,8 @@
       $('craftappws').hidden = !mats || !app;
       if (mats && app && craftApps) craftApps.show(app);
     }
-    if ($('mcnodews')) {
-      $('mcnodews').hidden = !mats || matTab !== 'mcnodes';
-      if (mats && matTab === 'mcnodes' && mcNodes) mcNodes.show();
-    }
-    if (flow && flowEditor) requestAnimationFrame(() => flowEditor.render());
+    if (flow && flowEditor && !ui.flowShown) requestAnimationFrame(() => flowEditor.render());
+    ui.flowShown = flow;
     if (mats && materialEditor && matTab === 'layered') requestAnimationFrame(() => materialEditor.render());
     if (is2d && editor2D) {
       editor2D.setShowGrid(snap.display.grid);
@@ -1380,6 +1376,13 @@
     } else {
       p.append(h('div', { class: 'row' }, h('button', { disabled: !editable, onclick: () => attachScript(id, insp) }, 'Attach Script…')));
     }
+    p.append(h('div', { class: 'sect', text: 'FM Flow (blueprint)' }));
+    if (insp.flow) {
+      p.append(prop('Graph', h('span', { class: 'mono', text: insp.flow })));
+      p.append(h('div', { class: 'row' }, h('button', { onclick: () => openFlowFile(insp.flow) }, 'Edit Flow'), h('button', { disabled: !editable, onclick: () => set('flow', '') }, 'Detach')));
+    } else {
+      p.append(h('div', { class: 'row' }, h('button', { disabled: !editable, onclick: () => { cmd('mode.flow'); toast('Build the graph, then press “Attach to node”'); } }, 'Attach Flow…')));
+    }
     if (insp.runtime) {
       p.append(h('div', { class: 'sect', text: 'Runtime (PhysicsWorld body #' + insp.runtime.body + ')' }));
       p.append(prop('Velocity', h('span', { class: 'mono', text: insp.runtime.velocity.map(fmt).join(', ') })));
@@ -1715,11 +1718,8 @@
     if (r && r.ok) { ui.scriptDirty = false; renderScriptWS(); checkScript(); }
   }
   function openFlowFile(path) {
-    const r = ed.command('fs.read', { path });
-    if (r.ok && flowEditor) {
-      try { flowEditor.load(JSON.parse(r.text), path); } catch (e) { toast('Invalid .flow JSON: ' + e.message); }
-    }
     cmd('mode.flow');
+    if (flowEditor) flowEditor.load(path);
   }
   function renderAnimationPanel() {
     if (!snap || !shown('animation')) return;
@@ -2226,7 +2226,9 @@
         if ((rendererKind === 'three' || rendererKind === 'babylon') && rs && renderer.drawScene) {
           renderer.drawScene(rs);
         } else if (renderer.draw) {
-          renderer.draw(f, rs);
+          // The C++ editor has no JS scene mirror: draws carry their material slot, the
+          // material list + environment come from the latest C++ snapshot.
+          renderer.draw(f, rs || (snap ? { materials: snap.materials || [], env: snap.env || snap.environment || null } : null));
         }
         drawNavGizmo(f.camera);
         if (fpsAcc > 0.5) {
@@ -2738,7 +2740,7 @@
           if ((rendererKind === 'three' || rendererKind === 'babylon') && rs && renderer.drawScene) {
             renderer.drawScene(rs);
           } else if (renderer.draw) {
-            renderer.draw(fr, rs);
+            renderer.draw(fr, rs || (snap ? { materials: snap.materials || [], env: snap.env || snap.environment || null } : null));
           }
         } catch (_) { /* ignore initial draw error */ }
       }
@@ -2769,63 +2771,19 @@
       });
     }
     if (window.FMFlowEditor && !flowEditor) {
+      // The Flow workspace is a view over the C++ Flow document: every edit is a flow.* command.
       flowEditor = window.FMFlowEditor.create($('flowws'), {
+        command: (id, args) => {
+          const r = ed.command(id, args);
+          if (!/^flow\.(state|catalog)$/.test(id)) refresh();
+          return r;
+        },
+        getFiles: () => ((snap && snap.files) || []).filter((f) => !f.dir).map((f) => f.path),
         onLog: (lvl, msg) => {
           const out = $('pane-output');
           out.append(h('div', { class: 'l ' + lvl }, h('span', { class: 'src', text: '[flow] ' }), msg));
           out.scrollTop = out.scrollHeight;
-        },
-        onSaveFile: (path, text) => cmd('fs.write', { path, text }),
-        onLoadFile: (path) => { const r = ed.command('fs.read', { path }); return r.ok ? r.text : null; },
-        onRunNode: (type, val) => {
-          const selId = snap && snap.selection;
-          const selNode = selId && snap.nodes ? snap.nodes.find((n) => n.id === selId) : null;
-          const cur = (snap && snap.inspector && snap.inspector.kind === 'node') ? snap.inspector : null;
-          if (type === 'GetPosition') return cur ? cur.position.slice() : [0, 0, 0];
-          if (type === 'SpawnNode' && val && val.type) {
-            cmd('node.create', { type: val.type, name: val.name || val.type, parent: selId || 0 });
-            return;
-          }
-          if (!selId) return;
-          if (type === 'SetPosition' && Array.isArray(val)) {
-            cmd('node.set_transform', { id: selId, position: val });
-          } else if (type === 'MoveBy' && Array.isArray(val) && cur) {
-            cmd('node.set_transform', { id: selId, position: [cur.position[0] + val[0], cur.position[1] + val[1], cur.position[2] + val[2]] });
-          } else if (type === 'SetRotation' && Array.isArray(val)) {
-            cmd('node.set_transform', { id: selId, rotation: val });
-          } else if (type === 'RotateBy' && Array.isArray(val) && cur) {
-            cmd('node.set_transform', { id: selId, rotation: [cur.rotation[0] + val[0], cur.rotation[1] + val[1], cur.rotation[2] + val[2]] });
-          } else if (type === 'SetScale' && Array.isArray(val)) {
-            cmd('node.set_transform', { id: selId, scale: val });
-          } else if (type === 'SetColor' && typeof val === 'string') {
-            const presets = { red: [0.95, 0.28, 0.26], green: [0.3, 0.85, 0.45], blue: [0.28, 0.62, 0.96], gold: [0.96, 0.76, 0.22], yellow: [0.98, 0.86, 0.28], orange: [0.95, 0.55, 0.22], purple: [0.72, 0.44, 0.96], cyan: [0.24, 0.88, 0.96], white: [0.96, 0.97, 0.99] };
-            const col = presets[val.toLowerCase()];
-            if (col) cmd('node.set_property', { id: selId, key: 'color', value: col });
-            else if (/^#?[0-9a-f]{6}$/i.test(val)) {
-              const hx = val.replace('#', '');
-              cmd('node.set_property', { id: selId, key: 'color', value: [parseInt(hx.slice(0, 2), 16) / 255, parseInt(hx.slice(2, 4), 16) / 255, parseInt(hx.slice(4, 6), 16) / 255] });
-            }
-          } else if (type === 'SetVisible') {
-            cmd('node.set_property', { id: selId, key: 'visible', value: !!val });
-          } else if (type === 'DestroyNode' && selNode) {
-            cmd('node.delete', { id: selId });
-          } else if (type === 'SetUIText') {
-            cmd('node.set_property', { id: selId, key: 'text', value: String(val) });
-          } else if (type === 'SetUIValue') {
-            cmd('node.set_property', { id: selId, key: 'value', value: Number(val) || 0 });
-          }
-        },
-        onExportScript: (codeText) => {
-          const path = 'res://scripts/flow_generated.fms';
-          cmd('fs.write', { path, text: codeText });
-          cmd('mode.script');
-          if (typeof openFileScript === 'function') openFileScript(path);
-          else {
-            setCodeValue(codeText);
-            ui.scriptDirty = false;
-            checkScript();
-          }
-          toast('Exported FM Flow → ' + path);
+          if (lvl === 'error') toast(msg);
         },
       });
     }
@@ -2974,30 +2932,6 @@
         selectionName: () => (snap && snap.inspector && snap.inspector.name) || 'the selected node',
       });
     }
-    if (window.FMMaterialCraftNodes && window.FMMaterialCraft && $('mcnodews') && !mcNodes) {
-      mcNodes = window.FMMaterialCraftNodes.create($('mcnodews'), {
-        loadBridge: () => window.FMMaterialCraft.load(),
-        loadTextureCraft: () => (window.FMTextureCraft ? window.FMTextureCraft.load() : Promise.reject(new Error('js/texturecraft-bridge.js is not loaded'))),
-        getSnapshot: () => snap,
-        cmd: (id, args) => ed.command(id, args),
-        refresh: () => refresh(),
-        onToast: (m) => toast(m),
-        // MaterialCraft maps -> C++ LayeredMaterial source (ABI v4). Throws the exact C++ error.
-        setSourcePlane: (id, channel, side, rgba) => {
-          if (!ed || typeof ed.materialSetSource !== 'function') throw new Error('this engine build has no material source upload (ABI < 4)');
-          return ed.materialSetSource(id, channel, side, rgba);
-        },
-        writeFile: (path, bytes) => { const r = ed.command('fs.write', { path, base64: b64(bytes) }); refresh(); return r; },
-        readFile: (path) => {
-          const r = ed.command('fs.read', { path, base64: true });
-          if (!r.ok) throw new Error(r.error);
-          const bin = atob(r.base64);
-          const out = new Uint8Array(bin.length);
-          for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-          return out;
-        },
-      });
-    }
     document.querySelectorAll('#matbar [data-mattab]').forEach((b) => {
       b.onclick = () => {
         const prev = matTab;
@@ -3030,6 +2964,9 @@
         bootLog('warning', 'Native C++ Wasm module not found (' + wasmErr.message.split('.')[0] + '). Starting FM Engine open-source web host…');
         ed = window.FMJsEngine.create();
       }
+      // Viewport materials are baked by C++ LayeredMaterial::bakeChannels (seamless, per-cell variation,
+      // relief-driven masks) — the same maps the material editor and the exporter see.
+      if (typeof ed.materialBake === 'function') window.FMMaterialBaker = (id, size) => ed.materialBake(id, size);
       const vendor = await waitForVendor(3500);
       if (vendor && ed.setPhysicsAdapterFactory) {
         ed.setPhysicsAdapterFactory((backend, opts) => vendor.createPhysicsAdapter(backend, opts));

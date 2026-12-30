@@ -244,14 +244,8 @@ const treeNames = () => [...d.querySelectorAll('#tree .n')].map((n) => n.textCon
   key('Delete'); await sleep(40);
   ok(!treeNames().some((n) => /Cube/.test(n)), 'helper cube deleted: ' + treeNames());
   click(d.querySelector('[data-mode="materials"]')); await sleep(30);
-  click(d.querySelector('[data-mattab="mcnodes"]'));
-  await until(() => !$('mcnodews').hidden && $('craftws').hidden && $('craftappws').hidden && $('materialws').hidden, 'node graph tab');
-  const mcMissing = await (async () => {
-    for (let i = 0; i < 80 && !d.querySelector('#mcnodews .craft-missing h3'); i++) await sleep(25);
-    const t = $('mcnodews').textContent;
-    return /not available/.test(t) && /manifest\.json/.test(t) && /build-craft-bridge\.sh/.test(t);
-  })();
-  ok(mcMissing, 'MaterialCraft engine missing -> exact error + build command (no mock graph)');
+  ok(!d.querySelector('[data-mattab="mcnodes"]') && !$('mcnodews'), 'no separate "Node Graph (MaterialCraft)" tab');
+  ok([...d.querySelectorAll('#matbar [data-mattab]')].map((b) => b.dataset.mattab).join(',') === 'layered,texturepaint,materialnodes', 'material tabs: FM Layered, Texture Paint, Material Nodes');
   click(d.querySelector('[data-mattab="layered"]')); await sleep(30);
   ok(!$('materialws').hidden && $('craftws').hidden && $('craftappws').hidden, 'back to layered editor');
   click(d.querySelector('[data-mode="3d"]')); await sleep(30);

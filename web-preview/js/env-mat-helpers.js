@@ -697,7 +697,33 @@
     return out;
   }
 
+  // Viewport bake policy shared by the renderers. With the C++ editor loaded
+  // (window.FMMaterialBaker) maps come from LayeredMaterial::bakeChannels: a
+  // fast 256 px draft while a material is being edited, then the full
+  // resolution once it has been unchanged for 0.7 s. The C++ bake already
+  // contains the material uvScale (engine:true -> renderers use repeat 1).
+  // Returns null when `prev` is still the right answer.
+  function viewportMaterialMaps(mat, prev, now) {
+    const ver = mat.version || 0;
+    const baker = root.FMMaterialBaker;
+    if (!baker) {
+      if (prev && prev.version === ver) return null;
+      return { maps: synthesizeMaterialMaps(mat, 128), version: ver, full: true, engine: false, time: now };
+    }
+    if (prev && prev.version === ver && prev.full) return null;
+    if (prev && now - prev.time < (prev.version === ver ? 700 : 200)) return null;
+    const full = !prev || prev.version === ver;
+    const res = Math.max(256, Math.min(1024, Number(mat.resolution) >= 256 ? Number(mat.resolution) : 512));
+    try {
+      return { maps: baker(mat.id, full ? res : 256), version: ver, full, engine: true, time: now };
+    } catch (e) {
+      console.error('[FM material] ' + e.message);
+      return { maps: null, error: e.message, version: ver, full: true, engine: true, time: now };
+    }
+  }
+
   return {
+    viewportMaterialMaps,
     ENV_PRESETS,
     LAYER_PATTERNS,
     BLEND_MODES,

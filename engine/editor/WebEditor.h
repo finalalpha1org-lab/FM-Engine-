@@ -34,6 +34,7 @@
 #include "ProjectManager.h"
 #include "Studio.h"
 #include "Viewport.h"
+#include "FlowDocument.h"
 #include "../material/LayeredMaterial.h"
 #include "../rendering/PrimitiveMeshes.h"
 #include "../scripting/ScriptInterpreter.h"
@@ -1123,6 +1124,7 @@ struct NodeData {
     float restitution = 0.3f;
     float friction = 0.5f;
     std::string script;               // FM Script source
+    std::string flow;                 // FM Flow graph run on this node (res://....flow), "" = none
     std::vector<std::string> groups;
     std::vector<SignalConnection> connections;
     bool visible = true;
@@ -1140,7 +1142,7 @@ struct NodeData {
         w.kv("uid", static_cast<unsigned long long>(uid)).kv("type", type).kv("mesh", mesh);
         w.key("color").vec3(color);
         w.kv("body", body).kv("mass", mass).kv("restitution", restitution).kv("friction", friction);
-        w.kv("script", script).kv("visible", visible).kv("fov", fov).kv("energy", energy);
+        w.kv("script", script).kv("flow", flow).kv("visible", visible).kv("fov", fov).kv("energy", energy);
         w.kv("skyPreset", skyPreset).kv("sunElevation", sunElevation).kv("bloomIntensity", bloomIntensity)
          .kv("exposure", exposure).kv("fogDensity", fogDensity).kv("materialId", materialId);
         w.key("groups").beginArray();
@@ -1179,6 +1181,7 @@ struct NodeData {
         f("restitution", d.restitution);
         f("friction", d.friction);
         s("script", d.script);
+        s("flow", d.flow);
         if (auto* x = v.find("visible")) if (x->type() == JsonValue::Type::Bool) d.visible = x->asBool();
         f("fov", d.fov);
         f("energy", d.energy);
@@ -1507,7 +1510,7 @@ public:
             log("error", "editor", id + ": " + err);
         }
         w.endObject();
-        if (!(ok && id == "fs.read")) bump();  // a successful read changes nothing
+        if (!(ok && (id == "fs.read" || id == "flow.catalog" || id == "flow.state"))) bump();  // reads change nothing
         return w.str();
     }
 
@@ -1618,7 +1621,7 @@ public:
             if (game) return false;
             if (button == 0 && !alt) {
                 Entity sel = selectedEntity();
-                if (!playing() && tool_ != "select" && sel.isValid() && mode_ != "script") {
+                if (!playing() && tool_ != "select" && sel.isValid() && mode_ != "script" && mode_ != "flow") {
                     syncGizmo();
                     auto axis = hitGizmo(x, y);
                     if (axis) {
@@ -1686,7 +1689,32 @@ public:
     }
 
     void key(int code, bool down) {
+        const bool was = keys_.count(code) > 0;
         if (down) keys_.insert(code); else keys_.erase(code);
+        if (playState_ == PlayState::Playing && was != down) {
+            const std::string name = flowKeyName(code);
+            if (!name.empty()) fireFlows((down ? "KeyPressed:" : "KeyReleased:") + name, "", 0.0f);
+        }
+    }
+    // Key names used by Flow key nodes ("space", "left", "a", "1", ...).
+    static std::string flowKeyName(int code) {
+        switch (code) {
+        case 32: return "space"; case 37: return "left"; case 38: return "up"; case 39: return "right"; case 40: return "down";
+        case 13: return "enter"; case 27: return "escape"; case 16: return "shift"; case 17: return "ctrl"; case 18: return "alt";
+        case 9: return "tab"; case 8: return "backspace";
+        default: break;
+        }
+        if (code >= 'A' && code <= 'Z') return std::string(1, char(code - 'A' + 'a'));
+        if (code >= '0' && code <= '9') return std::string(1, char(code));
+        return "";
+    }
+    static int flowKeyCode(const std::string& n) {
+        static const std::pair<const char*, int> named[] = {{"space", 32}, {"left", 37}, {"up", 38}, {"right", 39}, {"down", 40},
+            {"enter", 13}, {"escape", 27}, {"shift", 16}, {"ctrl", 17}, {"alt", 18}, {"tab", 9}, {"backspace", 8}};
+        for (const auto& [k, c] : named) if (n == k) return c;
+        if (n.size() == 1 && std::isalpha(static_cast<unsigned char>(n[0]))) return std::toupper(static_cast<unsigned char>(n[0]));
+        if (n.size() == 1 && std::isdigit(static_cast<unsigned char>(n[0]))) return n[0];
+        return -1;
     }
 
     // ---- render ---------------------------------------------------------------
@@ -1754,6 +1782,11 @@ public:
             draws_[base + 20] = float(mid);
             draws_[base + 21] = (!game && d.uid == sel) ? 1.0f : 0.0f;
             draws_[base + 22] = d.type == "Sprite2D" ? 1.0f : 0.0f;  // unshaded
+            // 1 + index into snapshot().materials (0 = no LayeredMaterial) so the web
+            // renderer can bind the C++-baked PBR maps without a JS-side scene mirror.
+            if (!d.materialId.empty())
+                for (std::size_t mi = 0; mi < materials_.size(); ++mi)
+                    if (materials_[mi].id == d.materialId) { draws_[base + 23] = float(mi + 1); break; }
         });
         if (!game) {
             buildGrid();
@@ -1761,7 +1794,7 @@ public:
             Entity s = selectedEntity();
             if (s.isValid()) {
                 buildSelectionBox(s);
-                if (!playing() && tool_ != "select" && mode_ != "script") buildGizmo();
+                if (!playing() && tool_ != "select" && mode_ != "script" && mode_ != "flow") buildGizmo();
             }
         }
         return int(draws_.size() / kDrawStride);
@@ -1802,7 +1835,7 @@ public:
             w.beginObject();
             w.kv("id", static_cast<unsigned long long>(d.uid)).kv("name", f.name).kv("type", d.type).kv("depth", f.depth);
             w.kv("parent", static_cast<unsigned long long>(p.isValid() && scene_.isAlive(p) ? uidOf(p) : 0));
-            w.kv("visible", d.visible).kv("script", !d.script.empty()).kv("groups", int(d.groups.size()));
+            w.kv("visible", d.visible).kv("script", !d.script.empty()).kv("flow", !d.flow.empty()).kv("groups", int(d.groups.size()));
             w.kv("signals", int(d.connections.size()));
             w.kv("children", int(session_.hierarchyEditor().children(f.entity).size()));
             w.endObject();
@@ -1888,6 +1921,12 @@ public:
         w.kv("activeMaterialId", activeMaterialId_);
         w.key("materialPatterns").beginArray();
         for (const auto& pn : LayeredMaterial::patternNames()) w.value(pn);
+        w.endArray();
+        w.key("materialPresets").beginArray();
+        for (const auto& pn : LayeredMaterial::presetNames()) w.value(pn);
+        w.endArray();
+        w.key("materialMasks").beginArray();
+        for (int mk = 0; mk <= int(MaterialMaskType::Height); ++mk) w.value(maskTypeName(MaterialMaskType(mk)));
         w.endArray();
         w.endObject();
         return w.str();
@@ -2078,6 +2117,17 @@ private:
     std::set<std::pair<std::uint32_t, std::uint32_t>> contacts_, contactsNow_;
     float runTime_ = 0.0f, physicsAccum_ = 0.0f;
     std::set<int> keys_;
+    FlowDocument flow_;
+    struct RunFlow {
+        std::uint64_t uid = 0;
+        std::string path;
+        FlowGraph graph;
+        FlowExecutor exec;
+        FlowContext ctx;
+        std::unique_ptr<FlowHost> host;
+        bool failed = false;
+    };
+    std::vector<std::unique_ptr<RunFlow>> runFlows_;
     float fps_ = 0.0f, fpsAccum_ = 0.0f;
     int fpsFrames_ = 0;
 
@@ -2153,6 +2203,7 @@ private:
         f("uvRotationDeg", l.uvRotationDeg, -360.0f, 360.0f);
         f("maskThreshold", l.maskThreshold, 0.0f, 1.0f);
         f("maskContrast", l.maskContrast, 0.0f, 16.0f);
+        f("variation", l.variation, 0.0f, 1.0f);
         if (p.has("seed")) l.seed = std::uint32_t(std::max(0.0, p.num("seed", 42)));
         if (p.has("octaves")) l.octaves = std::max(1, std::min(8, int(p.num("octaves", 4))));
         color("baseColor", l.baseColor);
@@ -2527,6 +2578,7 @@ private:
         w.kv("skyPreset", d.skyPreset).kv("sunElevation", d.sunElevation).kv("bloomIntensity", d.bloomIntensity)
          .kv("exposure", d.exposure).kv("fogDensity", d.fogDensity).kv("materialId", d.materialId);
         w.kv("script", d.script);
+        w.kv("flow", d.flow);
         w.key("scriptErrors").beginArray();
         for (const auto& er : scriptErrors_[d.uid]) w.beginObject().kv("line", static_cast<unsigned long long>(er.line)).kv("message", er.message).endObject();
         w.endArray();
@@ -2580,6 +2632,13 @@ private:
             {"mode.2d", "2D Workspace", "Editor"},          {"mode.3d", "3D Workspace", "Editor"},
             {"mode.materials", "Material Maker", "Editor"},
             {"mode.script", "Script Workspace", "Editor"},  {"mode.game", "Game Workspace", "Editor"},
+            {"mode.flow", "FM Flow (Blueprints) Workspace", "Editor"},
+            {"flow.new", "New Flow Graph", "Flow"},          {"flow.open", "Open Flow Graph", "Flow"},
+            {"flow.save", "Save Flow Graph", "Flow"},        {"flow.run", "Run Flow Event", "Flow"},
+            {"flow.attach", "Attach Flow to Selected Node", "Flow"},
+            {"flow.group.collapse", "Collapse Selection to Node Group", "Flow"},
+            {"flow.group.expand", "Expand Node Group", "Flow"},
+            {"flow.undo", "Flow: Undo", "Flow"},             {"flow.redo", "Flow: Redo", "Flow"},
             {"env.bake_gi", "Bake GI & Probes", "Environment"},
             {"env.sync_sun", "Sync Sun to DirectionalLight3D", "Environment"},
             {"layout.preset", "Apply Dock Layout Preset", "View"},
@@ -2870,10 +2929,12 @@ private:
             dirty_ = true;
             return true;
         }
+        // ---------------- FM Flow (blueprints) ----------------
+        if (id.rfind("flow.", 0) == 0) return dispatchFlow(id, a, w, err);
         // ---------------- workspace / viewport ----------------
         if (id.rfind("mode.", 0) == 0) {
             std::string m = id.substr(5);
-            if (m != "2d" && m != "3d" && m != "materials" && m != "script" && m != "game") { err = "unknown mode"; return false; }
+            if (m != "2d" && m != "3d" && m != "materials" && m != "script" && m != "flow" && m != "game") { err = "unknown mode '" + m + "'"; return false; }
             setMode(m);
             return true;
         }
@@ -3442,6 +3503,14 @@ private:
         } else if (key == "script") {
             if (v->type() != JsonValue::Type::String) { err = "script expects source text"; return false; }
             next.script = v->asString();
+        } else if (key == "flow") {
+            if (v->type() != JsonValue::Type::String) { err = "flow expects a res://....flow path"; return false; }
+            const std::string fp = v->asString();
+            if (!fp.empty()) {
+                if (fp.size() < 6 || fp.substr(fp.size() - 5) != ".flow" || !validPath(fp)) { err = "flow expects a res://....flow path"; return false; }
+                if (!files_.count(fp)) { err = "flow file not found: " + fp; return false; }
+            }
+            next.flow = fp;
         } else {
             err = "unknown property '" + key + "'";
             return false;
@@ -3706,6 +3775,515 @@ private:
         }
     }
 
+    // ---- FM Flow (blueprints) ----
+    // Engine services for Flow graphs. `preview` = editor test run: reads the
+    // scene, but writes go to a shadow copy (and the log), never the scene.
+    class FlowRuntimeHost : public FlowHost {
+    public:
+        FlowRuntimeHost(WebEditorHost& ed, std::uint64_t self, bool preview) : ed_(ed), self_(self), preview_(preview) {}
+        bool exists(const std::string& n) override { return resolve(n).isValid() || shadowSpawned_.count(n); }
+        Vec3 position(const std::string& n) override {
+            if (auto it = shadowPos_.find(n); it != shadowPos_.end()) return it->second;
+            Entity e = resolve(n);
+            return e.isValid() ? ed_.scene_.getTransform(e).position : Vec3(0, 0, 0);
+        }
+        void setPosition(const std::string& n, const Vec3& v) override {
+            if (preview_) { shadowPos_[n] = v; return; }
+            Entity e = resolve(n);
+            if (e.isValid()) ed_.runtimeSetProperty(e, "position", v);
+            else missing(n);
+        }
+        Vec3 rotation(const std::string& n) override {
+            if (auto it = shadowRot_.find(n); it != shadowRot_.end()) return it->second;
+            Entity e = resolve(n);
+            return e.isValid() ? eulerYXZFromQuat(ed_.scene_.getTransform(e).rotation) : Vec3(0, 0, 0);
+        }
+        void setRotation(const std::string& n, const Vec3& deg) override {
+            if (preview_) { shadowRot_[n] = deg; return; }
+            Entity e = resolve(n);
+            if (e.isValid()) ed_.runtimeSetProperty(e, "rotation", deg);
+            else missing(n);
+        }
+        Vec3 scale(const std::string& n) override {
+            if (auto it = shadowScale_.find(n); it != shadowScale_.end()) return it->second;
+            Entity e = resolve(n);
+            return e.isValid() ? ed_.scene_.getTransform(e).scale : Vec3(1, 1, 1);
+        }
+        void setScale(const std::string& n, const Vec3& v) override {
+            if (preview_) { shadowScale_[n] = v; return; }
+            Entity e = resolve(n);
+            if (e.isValid()) ed_.runtimeSetProperty(e, "scale", v);
+            else missing(n);
+        }
+        void setVisible(const std::string& n, bool v) override {
+            if (preview_) { note("set visible of " + n + " = " + (v ? "true" : "false")); return; }
+            Entity e = resolve(n);
+            if (auto it = ed_.nodes_.find(e); e.isValid() && it != ed_.nodes_.end()) it->second.visible = v;
+            else missing(n);
+        }
+        void setColor(const std::string& n, const Vec3& c) override {
+            if (preview_) { note("set color of " + n); return; }
+            Entity e = resolve(n);
+            if (auto it = ed_.nodes_.find(e); e.isValid() && it != ed_.nodes_.end()) it->second.color = c;
+            else missing(n);
+        }
+        void setVelocity(const std::string& n, const Vec3& v) override {
+            if (preview_) { note("set velocity of " + n); return; }
+            Entity e = resolve(n);
+            if (e.isValid()) ed_.runtimeSetProperty(e, "velocity", v);
+            else missing(n);
+        }
+        void applyImpulse(const std::string& n, const Vec3& v) override {
+            if (preview_) { note("apply impulse to " + n); return; }
+            Entity e = resolve(n);
+            if (!e.isValid()) { missing(n); return; }
+            auto it = ed_.runBodies_.find(ed_.uidOf(e));
+            if (ed_.runWorld_ && it != ed_.runBodies_.end())
+                if (RigidBody* b = ed_.runWorld_->body(it->second))
+                    if (b->isDynamic()) { b->velocity += v * b->invMass; b->wake(); return; }
+            log("warning", "Apply Impulse: '" + ed_.scene_.getName(e) + "' has no rigid body");
+        }
+        std::string spawn(const std::string& type, const std::string& name) override {
+            if (preview_) {
+                std::string nm = name.empty() ? std::string("node") : name;
+                std::string u = nm;
+                for (int i = 2; shadowSpawned_.count(u) || ed_.scene_.hasName(u); ++i) u = nm + std::to_string(i);
+                shadowSpawned_.insert(u);
+                note("spawn " + type + " '" + u + "'");
+                return u;
+            }
+            Entity e = ed_.runtimeCreateNode(name.empty() ? type : name);
+            if (!e.isValid()) return "";
+            NodeData& d = ed_.nodes_[e];
+            if (findNodeType(type)) d.type = type;
+            if (type.find("RigidBody") != std::string::npos) {
+                d.body = "rigid";
+                if (ed_.runWorld_) ed_.createRuntimeBody(e, d);
+            } else if (type.find("StaticBody") != std::string::npos) {
+                d.body = "static";
+                if (ed_.runWorld_) ed_.createRuntimeBody(e, d);
+            }
+            return ed_.scene_.getName(e);
+        }
+        bool destroy(const std::string& n) override {
+            if (preview_) { note("destroy " + n); return exists(n); }
+            Entity e = resolve(n);
+            if (!e.isValid()) { missing(n); return false; }
+            const std::uint64_t uid = ed_.uidOf(e);
+            if (uid == self_) { log("warning", "Destroy: a graph cannot destroy its own node; hiding it instead"); }
+            if (auto it = ed_.runBodies_.find(uid); it != ed_.runBodies_.end()) {
+                if (ed_.runWorld_) ed_.runWorld_->removeBody(it->second);
+                ed_.runBodyOwner_.erase(it->second);
+                ed_.runBodies_.erase(it);
+            }
+            ed_.runVelocity_.erase(uid);
+            auto rc = std::find(ed_.runCreated_.begin(), ed_.runCreated_.end(), uid);
+            if (rc != ed_.runCreated_.end() && uid != self_) {
+                ed_.runCreated_.erase(rc);
+                ed_.nodes_.erase(e);
+                ed_.uidToEntity_.erase(uid);
+                ed_.scene_.destroyEntity(e);
+            } else if (auto it = ed_.nodes_.find(e); it != ed_.nodes_.end()) {
+                it->second.visible = false;  // scene nodes come back when the run stops
+            }
+            return true;
+        }
+        bool keyDown(const std::string& k) override {
+            const int c = flowKeyCode(k);
+            return c >= 0 && ed_.keys_.count(c) > 0;
+        }
+        float time() override { return ed_.runTime_; }
+        void log(const std::string& level, const std::string& msg) override {
+            const std::string who = ed_.entityOf(self_).isValid() ? ed_.scene_.getName(ed_.entityOf(self_)) : std::string("flow");
+            ed_.log(level == "error" || level == "warning" ? level : std::string("info"), "flow", (preview_ ? "[test] " : "") + who + ": " + msg);
+        }
+        void playSound(const std::string& clip) override {
+            if (!ed_.files_.count(clip)) log("warning", "Play Sound: file not found: " + clip);
+            else log("info", "play sound " + clip);
+        }
+        void emitSignal(const std::string& n, const std::string& signal) override {
+            if (preview_) { note("emit '" + signal + "' from " + n); return; }
+            Entity e = resolve(n);
+            if (e.isValid()) ed_.emitSignal(ed_.uidOf(e), signal);
+            else missing(n);
+        }
+        Entity resolve(const std::string& name) const {
+            if (name.empty() || name == "self") return ed_.entityOf(self_);
+            return ed_.scene_.hasName(name) ? ed_.scene_.getEntityByName(name) : nullEntity;
+        }
+
+    private:
+        void missing(const std::string& n) { log("warning", "no node named '" + n + "'"); }
+        void note(const std::string& what) { log("info", "(not applied in a test run) " + what); }
+        WebEditorHost& ed_;
+        std::uint64_t self_;
+        bool preview_;
+        std::map<std::string, Vec3> shadowPos_, shadowRot_, shadowScale_;
+        std::set<std::string> shadowSpawned_;
+    };
+
+    // Fires `event` on every running Flow (optionally only the one on node `only`).
+    void fireFlows(const std::string& event, const std::string& text, float delta, std::uint64_t only = 0) {
+        for (auto& rf : runFlows_) {
+            if (rf->failed || (only && rf->uid != only)) continue;
+            rf->ctx.delta = delta;
+            rf->ctx.eventText = text;
+            const bool ok = rf->exec.fireEvent(rf->graph, rf->ctx, event);
+            drainFlow(*rf, ok, "event '" + event + "'");
+        }
+    }
+    void drainFlow(RunFlow& rf, bool ok, const std::string& what) {
+        const std::string who = entityOf(rf.uid).isValid() ? scene_.getName(entityOf(rf.uid)) : rf.path;
+        for (const auto& l : rf.ctx.log) log("info", "flow", who + ": " + l);
+        rf.ctx.log.clear();
+        if (ok) return;
+        std::string where;
+        if (const FlowNode* n = rf.graph.node(rf.exec.lastErrorNode())) where = " at node '" + n->label + "' (#" + std::to_string(n->id) + ")";
+        const std::string msg = rf.exec.lastError().empty() ? rf.ctx.error : rf.exec.lastError();
+        log("error", "flow", who + " (" + rf.path + ") " + what + where + ": " + msg + " — graph stopped");
+        rf.failed = true;
+    }
+    void startFlows() {
+        runFlows_.clear();
+        for (const auto& [e, d] : nodes_) {
+            if (!scene_.isAlive(e) || d.flow.empty()) continue;
+            auto rf = std::make_unique<RunFlow>();
+            rf->uid = d.uid;
+            rf->path = d.flow;
+            auto f = files_.find(d.flow);
+            std::string why;
+            if (f == files_.end()) why = "file not found";
+            else {
+                FlowDocument probe;
+                if (probe.load(d.flow, f->second.data, why)) {
+                    FlowGraph::MacroExpansion rep;
+                    std::unique_ptr<FlowGraph> compiled = probe.graph.compile(&rep);
+                    if (!rep.ok) why = "node groups do not expand: " + (rep.errors.empty() ? std::string("unknown error") : rep.errors.front());
+                    else rf->graph = std::move(*compiled);
+                }
+            }
+            if (!why.empty()) {
+                log("error", "flow", scene_.getName(e) + ": cannot run " + d.flow + ": " + why);
+                continue;
+            }
+            rf->host = std::make_unique<FlowRuntimeHost>(*this, d.uid, false);
+            rf->ctx.host = rf->host.get();
+            rf->ctx.self = scene_.getName(e);
+            rf->ctx.echoLog = false;
+            rf->ctx.seed(static_cast<unsigned>(d.uid));
+            rf->graph.applyVariableDefaults(rf->ctx.blackboard);
+            rf->exec.setMaxSteps(200000);
+            runFlows_.push_back(std::move(rf));
+        }
+        if (!runFlows_.empty()) log("info", "flow", "running " + std::to_string(runFlows_.size()) + " Flow graph(s)");
+        fireFlows("Ready", "", 0.0f);
+    }
+    void stepFlows(float dt) {
+        fireFlows("Process", "", dt);
+        for (auto& rf : runFlows_) {
+            if (rf->failed) continue;
+            const bool ok = rf->exec.tick(rf->graph, rf->ctx, dt);
+            drainFlow(*rf, ok, "latent action");
+        }
+    }
+
+    // Editor-side state of the Flow workspace.
+    void writeFlowState(JsonWriter& w) { w.key("flow").raw(serializeJson(flow_.stateJson())); }
+
+    bool dispatchFlow(const std::string& id, const Args& a, JsonWriter& w, std::string& err) {
+        FlowDocument& d = flow_;
+        if (id == "flow.catalog") {
+            w.key("catalog").raw(serializeJson(flowCatalogJson(a.boolean("hidden"))));
+            return true;
+        }
+        if (id == "flow.state") { writeFlowState(w); return true; }
+        auto finish = [&] { writeFlowState(w); return true; };
+        if (id == "flow.new") {
+            std::string preset = a.str("preset", "Default");
+            const auto names = FlowDocument::presetNames();
+            if (std::find(names.begin(), names.end(), preset) == names.end()) { err = "unknown preset '" + preset + "'"; return false; }
+            std::string path = a.str("path", "res://main.flow");
+            if (path.size() < 6 || path.substr(path.size() - 5) != ".flow") path += ".flow";
+            if (!validPath(path)) { err = "invalid path '" + path + "' (must start with res://)"; return false; }
+            d.newGraph(preset);
+            d.path = path;
+            d.dirty = true;
+            return finish();
+        }
+        if (id == "flow.open") {
+            std::string path = a.str("path");
+            auto f = files_.find(path);
+            if (f == files_.end()) { err = "file not found: " + path; return false; }
+            if (!d.load(path, f->second.data, err)) return false;
+            log("info", "flow", "opened " + path);
+            return finish();
+        }
+        if (id == "flow.save") {
+            std::string path = a.str("path", d.path);
+            if (path.size() < 6 || path.substr(path.size() - 5) != ".flow") path += ".flow";
+            if (!validPath(path)) { err = "invalid path '" + path + "' (must start with res://)"; return false; }
+            writeFile(path, d.text(), false);
+            d.path = path;
+            d.dirty = false;
+            log("info", "flow", "saved " + path + " (" + std::to_string(files_[path].data.size()) + " bytes)");
+            w.kv("path", path);
+            return finish();
+        }
+        if (id == "flow.undo" || id == "flow.redo") {
+            if (!(id == "flow.undo" ? d.undo(err) : d.redo(err))) return false;
+            return finish();
+        }
+        if (id == "flow.enter") {
+            if (!d.enter(a.str("scope"), err)) return false;
+            return finish();
+        }
+        if (id == "flow.attach") {
+            if (!requireEditable(err)) return false;
+            std::uint64_t uid = a.id("node") ? a.id("node") : selectedUid_;
+            Entity e = entityOf(uid);
+            if (!e.isValid()) { err = "select a scene node to attach the flow to"; return false; }
+            writeFile(d.path, d.text(), false);
+            d.dirty = false;
+            if (!setProperty(e, Args("{\"key\":\"flow\",\"value\":" + serializeJson(JsonValue::makeString(d.path)) + "}"), err)) return false;
+            log("info", "flow", "attached " + d.path + " to " + scene_.getName(e) + " (runs when the game plays)");
+            return finish();
+        }
+        if (id == "flow.run") {
+            std::string event = a.str("event", "Ready");
+            // Node groups are inlined (Orchestrator macros): run the compiled graph and
+            // map its nodes back to the document's ids for the trace.
+            FlowGraph::MacroExpansion rep;
+            std::unique_ptr<FlowGraph> compiled = d.graph.compile(&rep);
+            if (!rep.ok) { err = "node groups do not expand: " + (rep.errors.empty() ? std::string("unknown error") : rep.errors.front()); return false; }
+            FlowGraph& g = *compiled;
+            FlowRuntimeHost host(*this, selectedUid_, /*preview=*/true);
+            FlowContext ctx;
+            ctx.host = &host;
+            ctx.self = entityOf(selectedUid_).isValid() ? scene_.getName(entityOf(selectedUid_)) : std::string("self");
+            ctx.echoLog = false;
+            ctx.delta = float(a.num("delta", 1.0 / 60.0));
+            ctx.eventText = a.str("text");
+            g.applyVariableDefaults(ctx.blackboard);
+            FlowExecutor ex;
+            ex.setMaxSteps(200000);
+            int fired = 0;
+            const bool ok = ex.fireEvent(g, ctx, event, &fired);
+            for (const auto& l : ctx.log) log("info", "flow", "[test] " + l);
+            w.kv("event", event).kv("handlers", fired).kv("steps", static_cast<long long>(ex.lastStepCount()));
+            w.key("log").beginArray();
+            for (const auto& l : ctx.log) w.value(l);
+            w.endArray();
+            // Execution counts per node id (the UI flashes nodes that ran).
+            w.key("trace").beginObject();
+            const auto& counts = ex.nodeExecutionCounts();
+            std::map<int, long long> byId;
+            for (int i = 0; i < int(counts.size()); ++i) {
+                if (counts[i] <= 0 || !g.node(i)) continue;
+                const int src = rep.sourceNodeId(i);
+                byId[src >= 0 ? src : g.node(i)->id] += counts[i];
+            }
+            for (const auto& [nid, c] : byId) w.kv(std::to_string(nid), c);
+            w.endObject();
+            if (!ok) {
+                err = ex.lastError().empty() ? ctx.error : ex.lastError();
+                if (const FlowNode* n = g.node(ex.lastErrorNode())) {
+                    const int src = rep.sourceNodeId(ex.lastErrorNode());
+                    err += " (node '" + n->label + "' #" + std::to_string(n->id) + ")";
+                    w.kv("errorNode", src >= 0 ? src : n->id);
+                }
+                return false;
+            }
+            if (fired == 0) log("warning", "flow", "no event node handles '" + event + "'");
+            return finish();
+        }
+        if (id == "flow.var.add" || id == "flow.var.remove" || id == "flow.var.set") {
+            const std::string name = a.str("name");
+            if (name.empty()) { err = "variable needs a name"; return false; }
+            if (id == "flow.var.remove") {
+                if (!d.graph.findVariable(name)) { err = "no variable '" + name + "'"; return false; }
+                d.checkpoint();
+                d.graph.removeVariable(name);
+                return finish();
+            }
+            FlowPin p;
+            const std::string type = a.str("type", "float");
+            p.type = PinType::None;
+            for (PinType t : {PinType::Float, PinType::Int, PinType::Bool, PinType::String, PinType::Vec2, PinType::Vec3, PinType::Vec4})
+                if (type == pinTypeName(t)) p.type = t;
+            if (p.type == PinType::None) { err = "unknown variable type '" + type + "' (float, int, bool, string, vec2, vec3, vec4)"; return false; }
+            for (char c : name) if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '_')) { err = "invalid variable name '" + name + "'"; return false; }
+            if (id == "flow.var.add" && d.graph.findVariable(name)) { err = "variable '" + name + "' already exists"; return false; }
+            if (id == "flow.var.set") {
+                const FlowVariable* old = d.graph.findVariable(name);
+                if (!old) { err = "no variable '" + name + "'"; return false; }
+                p = old->value;
+            }
+            if (const JsonValue* v = a.get("value"))
+                if (!FlowDocument::setPinValue(p, *v, err)) return false;
+            d.checkpoint();
+            d.graph.declareVariable(name, p, a.str("description", id == "flow.var.set" && d.graph.findVariable(name) ? d.graph.findVariable(name)->description : std::string()));
+            return finish();
+        }
+        // Everything below edits the current scope.
+        const std::string scope = a.str("scope", d.scope());
+        FlowGraph* g = d.scopeGraph(scope, err);
+        if (!g) return false;
+        auto idList = [&](std::vector<int>& out) {
+            const JsonValue* ids = a.get("ids");
+            if (!ids || ids->type() != JsonValue::Type::Array || ids->asArray().empty()) { err = "ids must be a non-empty array of node ids"; return false; }
+            for (const auto& v : ids->asArray()) {
+                if (v.type() != JsonValue::Type::Number || g->indexOfId(int(v.asNumber())) < 0) { err = "no node with id " + std::to_string(int(v.asNumber())); return false; }
+                out.push_back(int(v.asNumber()));
+            }
+            return true;
+        };
+        if (id == "flow.add") {
+            d.checkpoint();
+            int nid = d.addNode(*g, a.str("type"), Vec2{float(a.num("x")), float(a.num("y"))}, a.raw(), err);
+            if (nid < 0) { d.undo(err); err = err.empty() ? "cannot add node" : err; if (err == "nothing to undo") err = "cannot add node"; return false; }
+            // Optional: wire it from an existing output in one step (drag a wire into empty space).
+            if (a.has("fromNode")) {
+                const int fromNode = int(a.num("fromNode")), fromPin = int(a.num("fromPin"));
+                const int si = g->indexOfId(fromNode), ti = g->indexOfId(nid);
+                if (si >= 0 && ti >= 0) {
+                    const FlowNode* src = g->node(si);
+                    const FlowNode* dst = g->node(ti);
+                    if (fromPin >= 0 && fromPin < int(src->outputs.size()))
+                        for (int k = 0; k < int(dst->inputs.size()); ++k) {
+                            std::string e2;
+                            if (g->canLink(si, fromPin, -1, ti, k, -1).empty() && d.connect(*g, fromNode, fromPin, nid, k, e2)) break;
+                        }
+                }
+            }
+            w.kv("id", nid);
+            return finish();
+        }
+        if (id == "flow.connect") {
+            d.checkpoint();
+            if (!d.connect(*g, int(a.num("from")), int(a.num("fromPin")), int(a.num("to")), int(a.num("toPin")), err)) {
+                std::string e2;
+                d.undo(e2);
+                return false;
+            }
+            return finish();
+        }
+        if (id == "flow.disconnect") {
+            const int s = g->indexOfId(int(a.num("from"))), t = g->indexOfId(int(a.num("to")));
+            d.checkpoint();
+            if (!g->removeComponentWire(s, int(a.num("fromPin")), -1, t, int(a.num("toPin")), -1)) {
+                std::string e2;
+                d.undo(e2);
+                err = "no such wire";
+                return false;
+            }
+            return finish();
+        }
+        if (id == "flow.disconnect_pin") {  // all wires on one pin (alt-click)
+            const int ni = g->indexOfId(int(a.num("node")));
+            const int pin = int(a.num("pin"));
+            const bool input = a.boolean("input", true);
+            if (ni < 0) { err = "no node with id " + a.str("node"); return false; }
+            std::vector<FlowWire> drop;
+            for (const auto& wr : g->wires())
+                if ((input && wr.targetNode == ni && wr.targetPin == pin) || (!input && wr.sourceNode == ni && wr.sourcePin == pin)) drop.push_back(wr);
+            if (drop.empty()) return finish();
+            d.checkpoint();
+            for (const auto& wr : drop) g->removeComponentWire(wr.sourceNode, wr.sourcePin, wr.sourceComp, wr.targetNode, wr.targetPin, wr.targetComp);
+            return finish();
+        }
+        if (id == "flow.remove") {
+            std::vector<int> ids;
+            if (!idList(ids)) return false;
+            for (int nid : ids) {
+                const FlowNode* n = g->node(g->indexOfId(nid));
+                if (n && (n->type == "MacroInputs" || n->type == "MacroOutputs" || n->type == "FunctionEntry")) { err = "the group/function tunnel nodes cannot be deleted"; return false; }
+            }
+            d.checkpoint();
+            for (int nid : ids) g->removeNode(g->indexOfId(nid));
+            return finish();
+        }
+        if (id == "flow.move") {
+            const JsonValue* moves = a.get("moves");  // [[id,x,y],...]
+            if (!moves || moves->type() != JsonValue::Type::Array) { err = "moves must be [[id,x,y],...]"; return false; }
+            d.checkpoint();
+            for (const auto& m : moves->asArray()) {
+                if (m.type() != JsonValue::Type::Array || m.asArray().size() < 3) continue;
+                FlowNode* n = g->node(g->indexOfId(int(m.asArray()[0].asNumber())));
+                if (n) n->position = Vec2{float(m.asArray()[1].asNumber()), float(m.asArray()[2].asNumber())};
+            }
+            return finish();
+        }
+        if (id == "flow.duplicate") {
+            std::vector<int> ids, idx;
+            if (!idList(ids)) return false;
+            for (int nid : ids) idx.push_back(g->indexOfId(nid));
+            d.checkpoint();
+            auto added = g->importNodes(g->exportNodes(idx), Vec2{40.0f, 40.0f});
+            w.key("ids").beginArray();
+            for (int i : added) if (g->node(i)) w.value(g->node(i)->id);
+            w.endArray();
+            return finish();
+        }
+        if (id == "flow.set") {
+            FlowNode* n = g->node(g->indexOfId(int(a.num("id"))));
+            if (!n) { err = "no node with id " + a.str("id"); return false; }
+            if (a.has("label")) {
+                d.checkpoint();
+                n->label = a.str("label");
+                return finish();
+            }
+            if (a.has("enabled")) {
+                d.checkpoint();
+                n->mode = a.boolean("enabled") ? FlowNode::Mode::Always : FlowNode::Mode::Disabled;
+                return finish();
+            }
+            if (a.has("breakpoint")) {
+                d.checkpoint();
+                n->breakpoint = a.boolean("breakpoint") ? FlowNode::Breakpoint::Enabled : FlowNode::Breakpoint::None;
+                return finish();
+            }
+            const std::string pin = a.str("pin");
+            FlowPin* p = n->getInput(pin);
+            if (!p) { err = "node '" + n->label + "' has no input '" + pin + "'"; return false; }
+            const JsonValue* v = a.get("value");
+            if (!v) { err = "missing value"; return false; }
+            FlowPin trial = *p;
+            if (!FlowDocument::setPinValue(trial, *v, err)) return false;
+            d.checkpoint();
+            *p = trial;
+            return finish();
+        }
+        if (id == "flow.group.collapse") {
+            std::vector<int> ids;
+            if (!idList(ids)) return false;
+            const std::string name = a.str("name", "Group");
+            d.checkpoint();
+            const int inst = flowCollapseToGroup(d.graph, *g, ids, name, err);
+            if (inst < 0) { std::string e2; d.undo(e2); return false; }
+            w.kv("id", inst);
+            return finish();
+        }
+        if (id == "flow.group.expand") {
+            d.checkpoint();
+            std::vector<int> added = flowExpandGroup(d.graph, *g, int(a.num("id")), err);
+            if (!err.empty()) { std::string e2; d.undo(e2); return false; }
+            w.key("ids").beginArray();
+            for (int i : added) w.value(i);
+            w.endArray();
+            return finish();
+        }
+        if (id == "flow.group.rename") {
+            const std::string from = a.str("name"), to = a.str("to");
+            if (!d.graph.findMacro(from)) { err = "no node group '" + from + "'"; return false; }
+            d.checkpoint();
+            if (!d.graph.renameMacro(from, to)) { std::string e2; d.undo(e2); err = "cannot rename group to '" + to + "'"; return false; }
+            if (d.scope() == "group:" + from) d.enter("group:" + to, err);
+            return finish();
+        }
+        err = "unknown flow command '" + id + "'";
+        return false;
+    }
+
     // ---- runtime ----
     bool startGame(std::string& err) {
         (void)err;
@@ -3715,6 +4293,7 @@ private:
         runBodyOwner_.clear();
         runVelocity_.clear();
         runScripts_.clear();
+        runFlows_.clear();
         contacts_.clear();
         for (const auto& [e, d] : nodes_) {
             if (!scene_.isAlive(e)) continue;
@@ -3761,6 +4340,7 @@ private:
             runScripts_.push_back(std::move(rs));
         }
         for (auto it = order.rbegin(); it != order.rend(); ++it) emitSignal(*it, "ready");
+        startFlows();
         bump();
         return true;
     }
@@ -3900,9 +4480,14 @@ private:
         }
     }
 
-    void emitSignal(std::uint64_t from, const std::string& signal) {
+    void emitSignal(std::uint64_t from, const std::string& signal, const std::string& text = "") {
         const NodeData* d = nodeData(from);
         if (!d) return;
+        // Flow graphs on the emitting node: body signals map to the gameplay
+        // events, any other signal fires the custom Event of the same name.
+        if (signal == "body_entered") fireFlows("BodyEntered", text, 0.0f, from);
+        else if (signal == "body_exited") fireFlows("BodyExited", text, 0.0f, from);
+        else if (signal != "ready") fireFlows(signal, text, 0.0f, from);
         for (const auto& c : d->connections) {
             if (c.signal != signal) continue;
             for (auto& rs : runScripts_) {
@@ -3937,9 +4522,10 @@ private:
                 if (a && b && a->sleeping && b->sleeping) contactsNow_.insert(p);
             }
             for (const auto& p : contactsNow_)
-                if (!contacts_.count(p)) { emitBody(p.first, "body_entered"); emitBody(p.second, "body_entered"); }
+                if (!contacts_.count(p)) { emitBody(p.first, p.second, "body_entered"); emitBody(p.second, p.first, "body_entered"); }
             for (const auto& p : contacts_)
-                if (!contactsNow_.count(p)) { emitBody(p.first, "body_exited"); emitBody(p.second, "body_exited"); }
+                if (!contactsNow_.count(p)) { emitBody(p.first, p.second, "body_exited"); emitBody(p.second, p.first, "body_exited"); }
+            fireFlows("PhysicsProcess", "", fixed);
             contacts_ = contactsNow_;
             physicsAccum_ -= fixed;
             ++steps;
@@ -3976,16 +4562,21 @@ private:
                 rs.failed = true;
             }
         }
+        stepFlows(dt);
     }
 
-    void emitBody(std::uint32_t body, const char* signal) {
+    void emitBody(std::uint32_t body, std::uint32_t other, const char* signal) {
         auto it = runBodyOwner_.find(body);
-        if (it != runBodyOwner_.end()) emitSignal(it->second, signal);
+        if (it == runBodyOwner_.end()) return;
+        auto ot = runBodyOwner_.find(other);
+        Entity oe = ot == runBodyOwner_.end() ? nullEntity : entityOf(ot->second);
+        emitSignal(it->second, signal, oe.isValid() ? scene_.getName(oe) : std::string());
     }
 
     void stopGame() {
         if (playState_ == PlayState::Stopped) return;
         runScripts_.clear();
+        runFlows_.clear();
         // Remove script-created nodes, restore everything else.
         for (std::uint64_t uid : runCreated_) {
             Entity e = entityOf(uid);

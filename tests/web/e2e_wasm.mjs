@@ -292,6 +292,17 @@ globalThis.fetch = realFetch;
   const wg = ed.command('mat.wgsl', { id: m0.id });
   ok(wg.ok && /fn /.test(wg.wgsl), 'mat.wgsl from C++ MaterialNodes');
   ok(ed.command('mat.layer.remove', { id: m0.id, layerId: add.layerId }).ok, 'mat.layer.remove');
+  {
+    // Draw record slot 23 = 1 + index of the node's material in snapshot().materials.
+    const mesh = ed.snapshot().nodes.find((n) => n.type === 'StaticBody3D' || n.type === 'RigidBody3D');
+    const ap = mesh ? ed.command('mat.apply', { id: m0.id, nodeId: mesh.id }) : { error: 'no mesh node' };
+    ok(ap.ok, 'mat.apply to a mesh node ' + (ap.error || ''));
+    const mats = ed.snapshot().materials;
+    const fr = ed.render(640, 360);
+    let slot = 0;
+    for (let i = 0; i < fr.drawCount; i++) slot = Math.max(slot, fr.draws[i * 24 + 23]);
+    ok(slot > 0 && mats[slot - 1] && mats[slot - 1].id === m0.id, 'draw record carries the material slot (' + slot + ')');
+  }
   const nm = ed.command('mat.new', { name: 'Tmp', preset: 'brushed_steel' });
   ok(nm.ok && nm.id && ed.snapshot().materials.find((m) => m.id === nm.id).preset === 'brushed_steel', 'mat.new returns id + preset');
   ok(ed.command('mat.delete', { id: nm.id }).ok && !ed.snapshot().materials.some((m) => m.id === nm.id), 'mat.delete');
@@ -313,6 +324,54 @@ globalThis.fetch = realFetch;
   ok(ed.command('mat.source.clear', { id: srcMat.id }).ok && !ed.snapshot().materials.find((m) => m.id === srcMat.id).source, 'mat.source.clear');
   const fsw = ed.command('fs.write', { path: 'res://materials/materialcraft/e2e.mcraft', base64: 'UEsDBA==' });
   ok(fsw.ok && ed.command('fs.read', { path: 'res://materials/materialcraft/e2e.mcraft', base64: true }).base64 === 'UEsDBA==', 'fs.read base64');
+}
+// ---- FM Flow (Orchestrator-style blueprint) through the real wasm ----
+{
+  ok(ed.command('mode.flow').ok && ed.snapshot().mode === 'flow', 'mode.flow accepted (was "unknown mode")');
+  const cat = ed.command('flow.catalog');
+  ok(cat.ok && cat.catalog.nodes.length >= 100 && cat.catalog.categories.length >= 10, 'flow catalog: ' + (cat.catalog ? cat.catalog.nodes.length : 0) + ' nodes');
+  ok(ed.command('flow.new', { preset: 'Empty', path: 'res://e2e.flow' }).ok, 'flow.new');
+  const ev = ed.command('flow.add', { type: 'OnReady', x: 0, y: 0 }).id;
+  const loop = ed.command('flow.add', { type: 'ForLoop', x: 200, y: 0 }).id;
+  const pr = ed.command('flow.add', { type: 'ExecPrint', x: 400, y: 0 }).id;
+  ok(ev > 0 && loop > 0 && pr > 0, 'flow.add');
+  ok(ed.command('flow.connect', { from: ev, fromPin: 0, to: loop, toPin: 0 }).ok, 'exec wire');
+  ok(ed.command('flow.connect', { from: loop, fromPin: 0, to: pr, toPin: 0 }).ok, 'loop body wire');
+  ok(!ed.command('flow.connect', { from: ev, fromPin: 0, to: pr, toPin: 1 }).ok, 'exec -> data refused');
+  ok(ed.command('flow.set', { id: loop, pin: 'last', value: 2 }).ok, 'flow.set');
+  const run = ed.command('flow.run', { event: 'Ready' });
+  ok(run.ok && run.trace && run.trace[String(pr)] === 3, 'flow.run traces 3 loop iterations');
+  const grp = ed.command('flow.group.collapse', { ids: [loop, pr], name: 'Body' });
+  ok(grp.ok && grp.flow.groups.some((g) => g.name === 'Body'), 'node group collapse');
+  const run2 = ed.command('flow.run', { event: 'Ready' });
+  ok(run2.ok && run2.log.length === run.log.length, 'grouped graph runs the same');
+  ok(ed.command('flow.group.expand', { id: grp.id }).ok, 'node group expand');
+  ok(ed.command('flow.undo').ok && ed.command('flow.state').flow.canRedo, 'flow undo/redo');
+  ok(ed.command('flow.save', { path: 'res://e2e.flow' }).ok && ed.command('fs.read', { path: 'res://e2e.flow' }).ok, 'flow.save writes the file');
+  ed.command('mode.3d');
+}
+// ---- FM Layered PBR: C++ presets / masks / variation ----
+{
+  const snap = ed.snapshot();
+  ok(['ceramic_tiles', 'oak_planks', 'cobblestone_path', 'rusty_iron', 'cliff_rock', 'denim_fabric', 'sci_fi_hex'].every((p) => snap.materialPresets.includes(p)), 'new layered presets in snapshot');
+  ok(['tiles', 'planks', 'hexagons', 'cracks', 'rock', 'rust', 'cobblestone', 'fabric'].every((p) => snap.materialPatterns.includes(p)), 'new layered patterns in snapshot');
+  ok(snap.materialMasks.includes('height') && snap.materialMasks.includes('edge_wear'), 'masks in snapshot');
+  const m = ed.command('mat.new', { name: 'E2E Tiles' });
+  ok(ed.command('mat.preset', { id: m.id, preset: 'ceramic_tiles' }).ok, 'mat.preset ceramic_tiles');
+  const lm = ed.snapshot().materials.find((x) => x.id === m.id);
+  ok(lm.layers.length >= 2 && lm.layers[0].pattern === 'tiles', 'preset layers');
+  ok(ed.command('mat.layer.update', { id: m.id, layerId: lm.layers[0].id, patch: { variation: 0.75 } }).ok, 'variation patch');
+  ok(Math.abs(ed.snapshot().materials.find((x) => x.id === m.id).layers[0].variation - 0.75) < 1e-6, 'variation stored');
+  const t0 = performance.now();
+  const b = ed.materialBake(m.id, 256);
+  const ms = performance.now() - t0;
+  ok(b.size === 256 && b.albedo.length === 256 * 256 * 4 && b.normal.length === 256 * 256 * 4, '256px C++ viewport bake (' + ms.toFixed(0) + ' ms)');
+  let seam = 0, inner = 0;
+  for (let y = 0; y < 256; y++) {
+    seam += Math.abs(b.albedo[(y * 256 + 255) * 4] - b.albedo[(y * 256) * 4]);
+    inner += Math.abs(b.albedo[(y * 256 + 128) * 4] - b.albedo[(y * 256 + 127) * 4]);
+  }
+  ok(seam <= inner * 2.5 + 512, 'bake tiles seamlessly (seam ' + seam + ' vs inner ' + inner + ')');
 }
 // strict errors
 ok(!ed.command('node.create', { type: 'Nope' }).ok, 'strict type');

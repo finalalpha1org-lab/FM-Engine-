@@ -41,6 +41,8 @@
   const PRESET_LABELS = {
     clean_pbr: 'Standard', mossy_brick: 'Brick', brushed_steel: 'Steel',
     aged_wood: 'Wood', volcanic_rock: 'Basalt', painted_metal: 'Painted',
+    ceramic_tiles: 'Tiles', oak_planks: 'Planks', cobblestone_path: 'Cobble',
+    rusty_iron: 'Rust', cliff_rock: 'Rock', denim_fabric: 'Fabric', sci_fi_hex: 'Sci-fi',
   };
   const toHex = (c) => '#' + (c || [0.8, 0.8, 0.8]).slice(0, 3).map((x) => Math.max(0, Math.min(255, Math.round(x * 255))).toString(16).padStart(2, '0')).join('');
   const fromHex = (s) => [1, 3, 5].map((i) => parseInt(s.slice(i, i + 2), 16) / 255);
@@ -602,7 +604,7 @@ void main() {
         if (!m) return;
         selectedLayerIdx = m.layers.length;
         delete customPaintedMaps[m.id];
-        api.cmd('mat.layer.add', { id: m.id, name: 'Wear ' + (m.layers.length + 1), pattern: 'fbm', maskType: 'edge_wear', opacity: 0.45 });
+        api.cmd('mat.layer.add', { id: m.id, name: 'Wear ' + (m.layers.length + 1), pattern: 'grunge', maskType: 'edge_wear', opacity: 0.6, variation: 0.3 });
       },
     });
     refs.layerList = h('div', { class: 'mc-layers' });
@@ -618,6 +620,13 @@ void main() {
     refs.lRough = makeSliderRow('Roughness', 0.05, 1, 0.02, (v) => patchSelLayer({ roughness: v }));
     refs.lMetal = makeSliderRow('Metallic', 0, 1, 0.02, (v) => patchSelLayer({ metallic: v }));
     refs.lHeight = makeSliderRow('Height', 0, 1, 0.02, (v) => patchSelLayer({ height: v }));
+    // Anti-repetition: per-tile/plank/stone colour, roughness and height jitter plus macro variation.
+    refs.lVariation = makeSliderRow('Variation', 0, 1, 0.02, (v) => patchSelLayer({ variation: v }));
+    refs.lMaskThr = makeSliderRow('Mask amount', 0, 1, 0.02, (v) => patchSelLayer({ maskThreshold: v }));
+    refs.lReseed = h('button', {
+      type: 'button', text: 'New random seed', 'aria-label': 'Randomize layer seed',
+      onclick: () => patchSelLayer({ seed: 1 + Math.floor(Math.random() * 99999) }),
+    });
 
     refs.layersPane = h('div', { class: 'mc-pane' },
       h('div', { class: 'mc-hdr' },
@@ -636,7 +645,10 @@ void main() {
         refs.lScale.lbl, refs.lScale.row,
         refs.lRough.lbl, refs.lRough.row,
         refs.lMetal.lbl, refs.lMetal.row,
-        refs.lHeight.lbl, refs.lHeight.row
+        refs.lHeight.lbl, refs.lHeight.row,
+        refs.lVariation.lbl, refs.lVariation.row,
+        refs.lMaskThr.lbl, refs.lMaskThr.row,
+        h('label', { text: 'Seed' }), refs.lReseed
       )
     );
 
@@ -769,7 +781,7 @@ void main() {
           const g = getGraphFor(mat);
           cachedMaps = GE.evaluateGraph(g, 96, { includePreviews: false });
         } else {
-          cachedMaps = api.bake ? api.bake(mat.id, 96) : helpers.synthesizeMaterialMaps(mat, 96);
+          cachedMaps = api.bake ? api.bake(mat.id, 192) : helpers.synthesizeMaterialMaps(mat, 96);
         }
         lastSynthKey = k;
         if (previewGL) previewGL.uploadMaps(cachedMaps, k);
@@ -1000,7 +1012,7 @@ void main() {
       if (pKey !== presetRowKey) {
         presetRowKey = pKey;
         refs.presetsBox.replaceChildren(
-          ...(helpers.MATERIAL_PRESETS || Object.keys(PRESET_LABELS)).map((pid) =>
+          ...(snap.materialPresets || helpers.MATERIAL_PRESETS || Object.keys(PRESET_LABELS)).map((pid) =>
             h('button', {
               class: mat.preset === pid ? 'on' : '',
               text: PRESET_LABELS[pid] || pid,
@@ -1086,8 +1098,9 @@ void main() {
         if (!refs.lBlend.options.length) {
           refs.lBlend.replaceChildren(...helpers.BLEND_MODES.map((bm) => h('option', { value: bm, text: bm })));
         }
-        if (!refs.lMask.options.length) {
-          refs.lMask.replaceChildren(...helpers.MASK_TYPES.map((mk) => h('option', { value: mk, text: mk })));
+        const masks = snap.materialMasks || helpers.MASK_TYPES;
+        if (refs.lMask.options.length !== masks.length) {
+          refs.lMask.replaceChildren(...masks.map((mk) => h('option', { value: mk, text: mk })));
         }
         if (document.activeElement !== refs.lName && (boundLayerId !== selLayer.id || refs.lName.value !== selLayer.name)) {
           refs.lName.value = selLayer.name || '';
@@ -1101,6 +1114,8 @@ void main() {
         refs.lRough.set(selLayer.roughness ?? 0.5);
         refs.lMetal.set(selLayer.metallic ?? 0);
         refs.lHeight.set(selLayer.height ?? 0.5);
+        refs.lVariation.set(selLayer.variation ?? 0);
+        refs.lMaskThr.set(selLayer.maskThreshold ?? 0.5);
         boundLayerId = selLayer.id;
       }
 

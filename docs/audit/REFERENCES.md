@@ -78,3 +78,11 @@ pointed to on that date (12-character prefix).
 | Render pipeline | [Unity SRP fundamentals (6.5)](https://docs.unity3d.com/6000.5/Documentation/Manual/scriptable-render-pipeline-introduction.html) | Thin scriptable layer; render-pipeline asset and instance; commands deferred until Submit |
 | ECS | [Unity Entities archetypes (6.4)](https://docs.unity3d.com/Packages/com.unity.entities@6.4/manual/concepts-archetypes.html) | 16 KiB chunks per archetype, tightly packed arrays, swap-remove |
 | Asset pipeline | [Unity Asset Database contents (6000.2)](https://docs.unity3d.com/6000.2/Documentation/Manual/asset-database-contents.html) | Source asset to cached artifact; GUID in sidecar metadata; dependency-tracked reimport |
+
+## Design-only references (no code copied)
+
+| Area | Source | Licence | What FM took (behaviour only) |
+|---|---|---|---|
+| FM Flow blueprints | [Godot Orchestrator](https://github.com/CraterCrash/godot-orchestrator) | Apache-2.0 | Exec (white) wires step imperatively; data wires are pure and pulled lazily when an exec node needs an input; node groups collapse to a reusable function-like node |
+| Node-editor UX | [Rete.js](https://github.com/retejs/rete), [LiteGraph.js](https://github.com/jagenjo/litegraph.js), [BaklavaJS](https://github.com/newcat/baklavajs), [React Flow](https://github.com/xyflow/xyflow), [imgui-node-editor](https://github.com/thedmd/imgui-node-editor), [QtNodes](https://github.com/paceholder/nodeeditor) | MIT | Drag-wire-into-space quick add, palette search, box select, frame-all, pinch zoom |
+| FM Layered PBR | Microfacet BRDF (GGX/Trowbridge-Reitz, height-correlated Smith, Schlick Fresnel), Karis analytic env-BRDF; periodic gradient/value noise and Worley cells | published papers | Tileable integer-period noise, relief-driven edge/cavity masks, per-cell anti-repetition variation |

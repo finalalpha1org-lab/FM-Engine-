@@ -191,9 +191,6 @@ jobs:
           npm install --no-save --no-package-lock jsdom@24 fake-indexeddb@6
           node tests/web/ui_smoke.cjs
 
-      - name: Node graph + TextureCraft stack UI test (jsdom, real Wasm)
-        run: node tests/web/mc_node_editor_test.cjs
-
       - name: Craft exports -> FM materials (zip/PBR maps -> C++ material planes, real Wasm)
         run: node --test tests/craft_link.test.mjs
 

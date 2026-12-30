@@ -25,7 +25,7 @@ mkdir -p "$OUT/obj" "$OUT/bin" "$OUT/log"
 
 TESTS=("$@")
 if [ ${#TESTS[@]} -eq 0 ]; then
-    TESTS=(web_editor_test json_test
+    TESTS=(web_editor_test web_flow_test layered_material_test json_test
            studio_test studio_selection_test studio_actions_test studio_viewport_test
            classdb_test script_server_test
            animation_test gltf_animation_test audio_mixer_test

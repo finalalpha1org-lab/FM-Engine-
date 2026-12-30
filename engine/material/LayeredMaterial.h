@@ -40,11 +40,12 @@ namespace fm {
 
 enum class MaterialMaskType {
     None = 0,
-    EdgeWear,
-    CavityDirt,
-    Slope,
-    Noise,
+    EdgeWear,    // convex curvature of the height below (+ breakup noise)
+    CavityDirt,  // concave curvature / crevices of the height below
+    Slope,       // steepness of the height below (gradient magnitude)
+    Noise,       // tileable fBm
     Checker,
+    Height,      // the height below (peaks)
 };
 
 inline const char* maskTypeName(MaterialMaskType t) {
@@ -55,6 +56,7 @@ inline const char* maskTypeName(MaterialMaskType t) {
         case MaterialMaskType::Slope:      return "slope";
         case MaterialMaskType::Noise:      return "noise";
         case MaterialMaskType::Checker:    return "checker";
+        case MaterialMaskType::Height:     return "height";
     }
     return "none";
 }
@@ -65,6 +67,7 @@ inline MaterialMaskType maskTypeFromName(const std::string& s) {
     if (s == "slope")       return MaterialMaskType::Slope;
     if (s == "noise")       return MaterialMaskType::Noise;
     if (s == "checker")     return MaterialMaskType::Checker;
+    if (s == "height")      return MaterialMaskType::Height;
     return MaterialMaskType::None;
 }
 
@@ -97,7 +100,105 @@ struct MaterialLayer {
     bool maskInvert = false;
     float maskThreshold = 0.45f;
     float maskContrast = 2.0f;
+
+    // Breaks visible repetition: per-cell (brick / tile / plank / stone) and
+    // low-frequency macro variation of colour, roughness and height (0 = off).
+    // Ignored by the "solid" pattern.
+    float variation = 0.3f;
 };
+
+// ----------------------------------------------------------------------------
+// Tileable noise for the layer bake. Every lattice is wrapped with an integer
+// period, so a baked map tiles without seams (Material Maker / Substance
+// "tileable" generators work the same way). Pure functions of (x, y, seed).
+// ----------------------------------------------------------------------------
+namespace matnoise {
+inline std::uint32_t hash3(int x, int y, std::uint32_t seed) {
+    std::uint32_t h = std::uint32_t(x) * 0x8da6b343u ^ std::uint32_t(y) * 0xd8163841u ^ (seed + 0x9e3779b9u) * 0xcb1ab31fu;
+    h ^= h >> 13; h *= 0x5bd1e995u; h ^= h >> 15;
+    return h;
+}
+inline float rand01(int x, int y, std::uint32_t seed) { return float(hash3(x, y, seed) & 0xffffffu) / float(0x1000000); }
+inline int wrapi(int v, int p) { return p <= 0 ? v : ((v % p) + p) % p; }
+inline float fade(float t) { return t * t * t * (t * (t * 6.0f - 15.0f) + 10.0f); }
+// Value noise in [0,1], period (px, py) lattice cells.
+inline float value(float x, float y, int px, int py, std::uint32_t seed) {
+    const float fx = std::floor(x), fy = std::floor(y);
+    const int ix = int(fx), iy = int(fy);
+    const float tx = fade(x - fx), ty = fade(y - fy);
+    const int x0 = wrapi(ix, px), x1 = wrapi(ix + 1, px), y0 = wrapi(iy, py), y1 = wrapi(iy + 1, py);
+    const float a = rand01(x0, y0, seed), b = rand01(x1, y0, seed), c = rand01(x0, y1, seed), d = rand01(x1, y1, seed);
+    return (a + (b - a) * tx) + ((c + (d - c) * tx) - (a + (b - a) * tx)) * ty;
+}
+// Gradient (Perlin) noise in about [-1,1] with period (px, py).
+inline float perlin(float x, float y, int px, int py, std::uint32_t seed) {
+    const float fx = std::floor(x), fy = std::floor(y);
+    const int ix = int(fx), iy = int(fy);
+    const float rx = x - fx, ry = y - fy;
+    auto g = [&](int cx, int cy, float dx, float dy) {
+        const std::uint32_t hh = hash3(wrapi(cx, px), wrapi(cy, py), seed);
+        const float ang = float(hh & 0xffffu) * (6.2831853f / 65536.0f);
+        return std::cos(ang) * dx + std::sin(ang) * dy;
+    };
+    const float n00 = g(ix, iy, rx, ry), n10 = g(ix + 1, iy, rx - 1, ry);
+    const float n01 = g(ix, iy + 1, rx, ry - 1), n11 = g(ix + 1, iy + 1, rx - 1, ry - 1);
+    const float tx = fade(rx), ty = fade(ry);
+    const float a = n00 + (n10 - n00) * tx, b = n01 + (n11 - n01) * tx;
+    return (a + (b - a) * ty) * 1.41421356f;
+}
+// fBm in [0,1]: `period` cells at the base octave, doubling each octave.
+inline float fbm(float x, float y, int period, int octaves, std::uint32_t seed, float gain = 0.5f) {
+    float sum = 0.0f, amp = 0.5f, norm = 0.0f;
+    int p = std::max(1, period);
+    for (int o = 0; o < std::max(1, octaves); ++o) {
+        sum += perlin(x, y, p, p, seed + std::uint32_t(o) * 1013u) * amp;
+        norm += amp;
+        x *= 2.0f; y *= 2.0f; p *= 2; amp *= gain;
+    }
+    return fm::clamp(0.5f + 0.5f * sum / norm * 1.6f, 0.0f, 1.0f);
+}
+// Ridged multifractal in [0,1] (rock, cracks in stone).
+inline float ridged(float x, float y, int period, int octaves, std::uint32_t seed) {
+    float sum = 0.0f, amp = 0.5f, norm = 0.0f, prev = 1.0f;
+    int p = std::max(1, period);
+    for (int o = 0; o < std::max(1, octaves); ++o) {
+        float n = 1.0f - std::fabs(perlin(x, y, p, p, seed + std::uint32_t(o) * 7919u));
+        n *= n;
+        sum += n * amp * prev;
+        prev = n;
+        norm += amp;
+        x *= 2.0f; y *= 2.0f; p *= 2; amp *= 0.5f;
+    }
+    return fm::clamp(sum / norm, 0.0f, 1.0f);
+}
+struct Cells { float f1 = 1.0f, f2 = 1.0f; float id = 0.0f; };
+// Worley / Voronoi with period (p, p): distances to the nearest two feature points + cell id.
+inline Cells voronoi(float x, float y, int p, std::uint32_t seed, float jitter = 0.9f) {
+    const int ix = int(std::floor(x)), iy = int(std::floor(y));
+    Cells c;
+    for (int dy = -1; dy <= 1; ++dy)
+        for (int dx = -1; dx <= 1; ++dx) {
+            const int cx = ix + dx, cy = iy + dy;
+            const int wx = wrapi(cx, p), wy = wrapi(cy, p);
+            const float ox = 0.5f + (rand01(wx, wy, seed) - 0.5f) * jitter;
+            const float oy = 0.5f + (rand01(wx, wy, seed ^ 0x51ed27u) - 0.5f) * jitter;
+            const float ddx = float(cx) + ox - x, ddy = float(cy) + oy - y;
+            const float d = std::sqrt(ddx * ddx + ddy * ddy);
+            if (d < c.f1) { c.f2 = c.f1; c.f1 = d; c.id = rand01(wx, wy, seed ^ 0xa511e9u); }
+            else if (d < c.f2) c.f2 = d;
+        }
+    return c;
+}
+inline float sstep(float a, float b, float x) {
+    const float t = fm::clamp((x - a) / (b - a), 0.0f, 1.0f);
+    return t * t * (3.0f - 2.0f * t);
+}
+} // namespace matnoise
+
+// One pattern sample: the 0..1 value (accent -> base colour, low -> high) and
+// a 0..1 id of the cell it belongs to (brick, tile, plank, stone), used for
+// per-cell variation. Patterns without cells report a smooth noise there.
+struct PatternSample { float value = 1.0f; float cell = 0.5f; };
 
 // Channel maps authored outside the layer stack: a MaterialCraft node graph cooked by the
 // MaterialCraft bridge (tools/materialcraft-bridge), or maps painted in TextureCraft. The source
@@ -188,7 +289,8 @@ public:
     static const std::vector<std::string>& patternNames() {
         static const std::vector<std::string> names = {
             "solid", "fbm", "voronoi", "brick", "wood", "scratches", "marble", "weave",
-            "checker", "stripes", "ripples", "grunge"};
+            "checker", "stripes", "ripples", "grunge",
+            "tiles", "planks", "hexagons", "cracks", "rock", "rust", "cobblestone", "fabric"};
         return names;
     }
     static bool isKnownPattern(const std::string& p) {
@@ -247,7 +349,8 @@ public:
     // TextureCraft / MaterialCraft smart material presets
     static const std::vector<std::string>& presetNames() {
         static const std::vector<std::string> names = {
-            "clean_pbr", "mossy_brick", "brushed_steel", "aged_wood", "volcanic_rock", "painted_metal"};
+            "clean_pbr", "mossy_brick", "brushed_steel", "aged_wood", "volcanic_rock", "painted_metal",
+            "ceramic_tiles", "oak_planks", "cobblestone_path", "rusty_iron", "cliff_rock", "denim_fabric", "sci_fi_hex"};
         return names;
     }
 
@@ -367,6 +470,76 @@ public:
             l2.maskType = MaterialMaskType::EdgeWear; l2.maskInvert = true; l2.maskThreshold = 0.34f;
             addLayer(std::move(l1));
             addLayer(std::move(l2));
+        } else if (presetName == "ceramic_tiles") {
+            name = "Ceramic Tiles"; category = "Interior";
+            MaterialLayer l1; l1.id = "layer_1"; l1.name = "Glazed Tiles"; l1.pattern = "tiles";
+            l1.baseColor = Vec4(0.86f, 0.87f, 0.84f, 1.0f); l1.accentColor = Vec4(0.42f, 0.41f, 0.38f, 1.0f);
+            l1.roughness = 0.18f; l1.height = 0.7f; l1.uvScale = 4.0f; l1.normalStrength = 2.2f; l1.variation = 0.18f;
+            MaterialLayer l2; l2.id = "layer_2"; l2.name = "Grout Dirt"; l2.pattern = "fbm"; l2.blendMode = MaterialBlendMode::Multiply;
+            l2.opacity = 0.7f; l2.baseColor = Vec4(0.62f, 0.58f, 0.52f, 1.0f); l2.accentColor = Vec4(0.35f, 0.32f, 0.28f, 1.0f);
+            l2.roughness = 0.85f; l2.height = 0.3f; l2.maskType = MaterialMaskType::CavityDirt; l2.maskThreshold = 0.3f; l2.maskContrast = 3.0f;
+            addLayer(std::move(l1)); addLayer(std::move(l2));
+        } else if (presetName == "oak_planks") {
+            name = "Oak Floor Planks"; category = "Wood";
+            MaterialLayer l1; l1.id = "layer_1"; l1.name = "Oak Planks"; l1.pattern = "planks";
+            l1.baseColor = Vec4(0.62f, 0.42f, 0.24f, 1.0f); l1.accentColor = Vec4(0.36f, 0.22f, 0.11f, 1.0f);
+            l1.roughness = 0.55f; l1.height = 0.6f; l1.uvScale = 4.0f; l1.normalStrength = 1.6f; l1.variation = 0.45f;
+            MaterialLayer l2; l2.id = "layer_2"; l2.name = "Satin Varnish"; l2.pattern = "scratches"; l2.blendMode = MaterialBlendMode::Overlay;
+            l2.opacity = 0.35f; l2.baseColor = Vec4(0.7f, 0.6f, 0.5f, 1.0f); l2.accentColor = Vec4(0.5f, 0.42f, 0.34f, 1.0f);
+            l2.roughness = 0.3f; l2.height = 0.62f; l2.uvScale = 3.0f;
+            addLayer(std::move(l1)); addLayer(std::move(l2));
+        } else if (presetName == "cobblestone_path") {
+            name = "Cobblestone Path"; category = "Nature";
+            MaterialLayer l1; l1.id = "layer_1"; l1.name = "Stones"; l1.pattern = "cobblestone";
+            l1.baseColor = Vec4(0.52f, 0.5f, 0.47f, 1.0f); l1.accentColor = Vec4(0.2f, 0.18f, 0.16f, 1.0f);
+            l1.roughness = 0.78f; l1.height = 0.75f; l1.uvScale = 3.0f; l1.normalStrength = 3.0f; l1.variation = 0.5f;
+            MaterialLayer l2; l2.id = "layer_2"; l2.name = "Moss in Gaps"; l2.pattern = "fbm"; l2.blendMode = MaterialBlendMode::Normal;
+            l2.opacity = 0.85f; l2.baseColor = Vec4(0.24f, 0.36f, 0.14f, 1.0f); l2.accentColor = Vec4(0.12f, 0.2f, 0.08f, 1.0f);
+            l2.roughness = 0.92f; l2.height = 0.35f; l2.maskType = MaterialMaskType::CavityDirt; l2.maskThreshold = 0.42f; l2.maskContrast = 3.5f; l2.seed = 9;
+            MaterialLayer l3; l3.id = "layer_3"; l3.name = "Worn Tops"; l3.pattern = "fbm"; l3.blendMode = MaterialBlendMode::Screen;
+            l3.opacity = 0.35f; l3.baseColor = Vec4(0.7f, 0.68f, 0.64f, 1.0f); l3.accentColor = Vec4(0.55f, 0.53f, 0.5f, 1.0f);
+            l3.roughness = 0.6f; l3.height = 0.75f; l3.maskType = MaterialMaskType::EdgeWear; l3.maskThreshold = 0.5f;
+            addLayer(std::move(l1)); addLayer(std::move(l2)); addLayer(std::move(l3));
+        } else if (presetName == "rusty_iron") {
+            name = "Rusty Iron"; category = "Metal";
+            MaterialLayer l1; l1.id = "layer_1"; l1.name = "Iron"; l1.pattern = "scratches";
+            l1.baseColor = Vec4(0.56f, 0.57f, 0.58f, 1.0f); l1.accentColor = Vec4(0.4f, 0.41f, 0.43f, 1.0f);
+            l1.metallic = 0.95f; l1.roughness = 0.38f; l1.height = 0.5f; l1.uvScale = 5.0f;
+            MaterialLayer l2; l2.id = "layer_2"; l2.name = "Rust"; l2.pattern = "rust"; l2.blendMode = MaterialBlendMode::HeightBlend;
+            l2.opacity = 1.0f; l2.baseColor = Vec4(0.55f, 0.24f, 0.09f, 1.0f); l2.accentColor = Vec4(0.25f, 0.1f, 0.04f, 1.0f);
+            l2.metallic = 0.05f; l2.roughness = 0.9f; l2.height = 0.62f; l2.uvScale = 2.0f; l2.normalStrength = 2.4f;
+            l2.maskType = MaterialMaskType::Noise; l2.maskThreshold = 0.46f; l2.maskContrast = 4.0f; l2.seed = 5;
+            addLayer(std::move(l1)); addLayer(std::move(l2));
+        } else if (presetName == "cliff_rock") {
+            name = "Cliff Rock"; category = "Nature";
+            MaterialLayer l1; l1.id = "layer_1"; l1.name = "Rock"; l1.pattern = "rock";
+            l1.baseColor = Vec4(0.55f, 0.52f, 0.48f, 1.0f); l1.accentColor = Vec4(0.24f, 0.22f, 0.2f, 1.0f);
+            l1.roughness = 0.85f; l1.height = 0.7f; l1.uvScale = 2.0f; l1.normalStrength = 3.2f; l1.octaves = 6; l1.variation = 0.4f;
+            MaterialLayer l2; l2.id = "layer_2"; l2.name = "Cracks"; l2.pattern = "cracks"; l2.blendMode = MaterialBlendMode::Multiply;
+            l2.opacity = 0.8f; l2.baseColor = Vec4(1, 1, 1, 1); l2.accentColor = Vec4(0.25f, 0.23f, 0.21f, 1.0f);
+            l2.roughness = 0.9f; l2.height = 0.55f; l2.uvScale = 3.0f;
+            MaterialLayer l3; l3.id = "layer_3"; l3.name = "Lichen"; l3.pattern = "grunge"; l3.blendMode = MaterialBlendMode::Normal;
+            l3.opacity = 0.7f; l3.baseColor = Vec4(0.6f, 0.58f, 0.32f, 1.0f); l3.accentColor = Vec4(0.38f, 0.38f, 0.2f, 1.0f);
+            l3.roughness = 0.95f; l3.height = 0.72f; l3.maskType = MaterialMaskType::Height; l3.maskThreshold = 0.62f; l3.maskContrast = 5.0f;
+            addLayer(std::move(l1)); addLayer(std::move(l2)); addLayer(std::move(l3));
+        } else if (presetName == "denim_fabric") {
+            name = "Denim"; category = "Fabric";
+            MaterialLayer l1; l1.id = "layer_1"; l1.name = "Twill"; l1.pattern = "fabric";
+            l1.baseColor = Vec4(0.24f, 0.33f, 0.52f, 1.0f); l1.accentColor = Vec4(0.12f, 0.17f, 0.3f, 1.0f);
+            l1.roughness = 0.9f; l1.height = 0.55f; l1.uvScale = 16.0f; l1.normalStrength = 1.4f; l1.variation = 0.2f;
+            MaterialLayer l2; l2.id = "layer_2"; l2.name = "Fade"; l2.pattern = "fbm"; l2.blendMode = MaterialBlendMode::Screen;
+            l2.opacity = 0.4f; l2.baseColor = Vec4(0.6f, 0.66f, 0.78f, 1.0f); l2.accentColor = Vec4(0.2f, 0.24f, 0.32f, 1.0f);
+            l2.roughness = 0.9f; l2.height = 0.55f; l2.uvScale = 1.0f;
+            addLayer(std::move(l1)); addLayer(std::move(l2));
+        } else if (presetName == "sci_fi_hex") {
+            name = "Sci-Fi Hex Panels"; category = "Smart Material";
+            MaterialLayer l1; l1.id = "layer_1"; l1.name = "Hex Plates"; l1.pattern = "hexagons";
+            l1.baseColor = Vec4(0.42f, 0.45f, 0.5f, 1.0f); l1.accentColor = Vec4(0.08f, 0.09f, 0.11f, 1.0f);
+            l1.metallic = 0.85f; l1.roughness = 0.34f; l1.height = 0.7f; l1.uvScale = 5.0f; l1.normalStrength = 2.6f; l1.variation = 0.35f;
+            MaterialLayer l2; l2.id = "layer_2"; l2.name = "Edge Wear"; l2.pattern = "solid"; l2.blendMode = MaterialBlendMode::Normal;
+            l2.opacity = 0.8f; l2.baseColor = Vec4(0.78f, 0.8f, 0.84f, 1.0f); l2.metallic = 1.0f; l2.roughness = 0.2f; l2.height = 0.7f;
+            l2.maskType = MaterialMaskType::EdgeWear; l2.maskThreshold = 0.55f; l2.maskContrast = 4.0f;
+            addLayer(std::move(l1)); addLayer(std::move(l2));
         } else {
             name = "Standard PBR";
             category = "Basic";
@@ -452,14 +625,17 @@ public:
             MaterialLayer layer = srcLayer;
             layer.uvScale *= globalUv;
             normalWeight = std::max(normalWeight, layer.normalStrength);
+            const std::vector<float> maskF = firstApplied ? maskField(layer, accHeight, w, h) : std::vector<float>(nPix, 1.0f);
+            const float var = layer.pattern == "solid" ? 0.0f : fm::clamp(layer.variation, 0.0f, 1.0f);
             for (int y = 0; y < h; ++y) {
                 for (int x = 0; x < w; ++x) {
                     const float u = (float(x) + 0.5f) / float(w);
                     const float v = (float(y) + 0.5f) / float(h);
                     const std::size_t idx = std::size_t(y) * std::size_t(w) + std::size_t(x);
 
-                    float pat = samplePattern(layer, u, v);
-                    float mask = sampleMask(layer, u, v, accHeight[idx]);
+                    const PatternSample ps = samplePatternEx(layer, u, v);
+                    const float pat = ps.value;
+                    float mask = maskF[idx];
                     float alpha = fm::clamp(layer.opacity * mask, 0.0f, 1.0f);
 
                     Vec4 layerCol(
@@ -472,6 +648,19 @@ public:
                     float layerR = fm::clamp(layer.roughness + (1.0f - pat) * 0.08f, 0.04f, 1.0f);
                     float layerM = fm::clamp(layer.metallic, 0.0f, 1.0f);
                     float layerAO = fm::clamp(layer.ao * (0.82f + 0.18f * pat), 0.0f, 1.0f);
+                    if (var > 0.0f) {
+                        // Anti-repetition: one low-frequency field across the whole map (it does
+                        // not repeat with the pattern) plus a random offset per cell.
+                        const float macro = matnoise::fbm(u * 2.0f, v * 2.0f, 2, 3, layer.seed ^ 0xbeefu) - 0.5f;
+                        const float cell = ps.cell - 0.5f;
+                        const float k = 1.0f + var * (macro * 0.55f + cell * 0.4f);
+                        const float hueShift = var * cell * 0.06f;
+                        layerCol = Vec4(fm::clamp(layerCol.x * k * (1.0f + hueShift), 0.0f, 1.0f),
+                                        fm::clamp(layerCol.y * k, 0.0f, 1.0f),
+                                        fm::clamp(layerCol.z * k * (1.0f - hueShift), 0.0f, 1.0f), 1.0f);
+                        layerR = fm::clamp(layerR + var * (macro * 0.18f + cell * 0.12f), 0.04f, 1.0f);
+                        layerH = fm::clamp(layerH + var * cell * 0.06f * pat, 0.0f, 1.0f);
+                    }
 
                     if (!firstApplied) {
                         accCol[idx] = layerCol;
@@ -498,6 +687,10 @@ public:
         }
 
         normalWeight *= std::max(0.0f, normalStrength);
+        // Height differences between neighbouring texels shrink as the map grows:
+        // scale the Sobel kernel so a material looks the same at 64 and 1024 px.
+        const float texelK = std::max(0.25f, float(w) / 256.0f);
+        normalWeight *= texelK;
         const float aoK = fm::clamp(aoStrength, 0.0f, 2.0f);
         // Write final RGBA8 / L8 buffers + accumulate summary stats + compute Sobel Normal map
         double sumR = 0, sumG = 0, sumB = 0, sumM = 0, sumRough = 0, sumAO = 0;
@@ -637,6 +830,7 @@ public:
                 {"maskInvert", JsonValue::makeBool(l.maskInvert)},
                 {"maskThreshold", JsonValue::makeNumber(l.maskThreshold)},
                 {"maskContrast", JsonValue::makeNumber(l.maskContrast)},
+                {"variation", JsonValue::makeNumber(l.variation)},
             }));
         }
         return JsonValue::makeObject({
@@ -770,6 +964,7 @@ public:
                     if (auto* p = item.find("octaves")) if (p->type() == JsonValue::Type::Number) l.octaves = std::max(1, int(p->asNumber()));
                     s("maskType", mt); l.maskType = maskTypeFromName(mt);
                     b("maskInvert", l.maskInvert); f("maskThreshold", l.maskThreshold); f("maskContrast", l.maskContrast);
+                    if (item.find("variation")) f("variation", l.variation); else l.variation = 0.0f;  // older files: unchanged look
                     if (l.id.rfind("layer_", 0) == 0) {
                         int n = std::atoi(l.id.c_str() + 6);
                         if (n >= out.nextLayerUid_) out.nextLayerUid_ = n + 1;
@@ -785,95 +980,272 @@ private:
     std::vector<MaterialLayer> layers_;
     int nextLayerUid_ = 1;
 
-    static float samplePattern(const MaterialLayer& l, float u, float v) {
-        const float ang = l.uvRotationDeg * 0.0174532925f;
-        const float ca = std::cos(ang), sa = std::sin(ang);
-        const float ru = (u - 0.5f) * ca - (v - 0.5f) * sa + 0.5f;
-        const float rv = (u - 0.5f) * sa + (v - 0.5f) * ca + 0.5f;
-        const float su = ru * l.uvScale;
-        const float sv = rv * l.uvScale;
+    static float samplePattern(const MaterialLayer& l, float u, float v) { return samplePatternEx(l, u, v).value; }
 
-        if (l.pattern == "solid") {
-            return 1.0f;
-        }
-        if (l.pattern == "brick") {
-            float fy = sv * 2.0f;
-            int row = int(std::floor(fy));
-            float fx = su + ((row & 1) ? 0.5f : 0.0f);
-            float bx = fx - std::floor(fx);
-            float by = fy - std::floor(fy);
-            bool mortar = (bx < 0.07f || bx > 0.93f || by < 0.11f || by > 0.89f);
-            float grain = noise::fbm2D(su * 2.0f, sv * 2.0f, 3, l.seed) * 0.18f;
-            return mortar ? 0.12f : fm::clamp(0.75f + grain, 0.0f, 1.0f);
-        }
-        if (l.pattern == "wood") {
-            float wobble = noise::fbm2D(su * 0.8f, sv * 2.5f, 3, l.seed) * 2.4f;
-            float ring = std::sin((su * 3.0f + wobble) * 6.283185f) * 0.5f + 0.5f;
-            return fm::clamp(0.3f + 0.7f * ring, 0.0f, 1.0f);
-        }
-        if (l.pattern == "scratches") {
-            float streak = noise::valueNoise2D(su * 0.6f, sv * 14.0f, l.seed);
-            float fine = noise::fbm2D(su * 3.0f, sv * 3.0f, 2, l.seed + 7);
-            return fm::clamp(streak * 0.75f + fine * 0.25f + 0.35f, 0.0f, 1.0f);
-        }
-        if (l.pattern == "voronoi") {
-            float f1 = noise::voronoiF1(su * 1.5f, sv * 1.5f, l.seed);
-            return fm::clamp(1.0f - f1 * 0.9f, 0.0f, 1.0f);
-        }
-        if (l.pattern == "marble") {
-            float n = noise::fbm2D(su, sv, std::max(1, l.octaves), l.seed);
-            return fm::clamp(std::abs(std::sin((su + n * 2.5f) * 3.1415926f)), 0.0f, 1.0f);
-        }
-        if (l.pattern == "weave") {
-            int ix = int(std::floor(su * 2.0f)), iy = int(std::floor(sv * 2.0f));
-            float wx = su * 2.0f - std::floor(su * 2.0f);
-            float wy = sv * 2.0f - std::floor(sv * 2.0f);
-            return ((ix + iy) & 1) ? (1.0f - std::abs(wx - 0.5f) * 1.6f) : (1.0f - std::abs(wy - 0.5f) * 1.6f);
-        }
-        if (l.pattern == "checker") {
-            int cx = int(std::floor(su)) & 1, cy = int(std::floor(sv)) & 1;
-            return (cx ^ cy) ? 0.85f : 0.15f;
-        }
-        if (l.pattern == "stripes") {
-            float t = su - std::floor(su);
-            return fm::clamp(0.5f + 0.5f * std::cos(t * 6.283185f), 0.0f, 1.0f);
-        }
-        if (l.pattern == "ripples") {
-            float du = su - std::floor(su) - 0.5f, dv = sv - std::floor(sv) - 0.5f;
-            float r = std::sqrt(du * du + dv * dv);
-            return fm::clamp(0.5f + 0.5f * std::sin(r * 40.0f), 0.0f, 1.0f);
-        }
-        if (l.pattern == "grunge") {
-            float a = noise::fbm2D(su * 1.7f, sv * 1.7f, std::max(2, l.octaves), l.seed) * 0.5f + 0.5f;
-            float b = noise::voronoiF1(su * 3.0f, sv * 3.0f, l.seed + 13);
-            return fm::clamp(a * 0.7f + (1.0f - b) * 0.3f, 0.0f, 1.0f);
-        }
-        // default fbm
-        float f = noise::fbm2D(su, sv, std::max(1, l.octaves), l.seed);
-        return fm::clamp(f * 0.5f + 0.5f, 0.0f, 1.0f);
+    // Integer lattice period for a layer: patterns repeat exactly `period`
+    // times across the baked map, so the map tiles without seams.
+    static int patternPeriod(const MaterialLayer& l, bool even = false) {
+        int p = std::max(1, int(std::lround(l.uvScale)));
+        if (even && (p & 1)) ++p;
+        return p;
     }
 
-    static float sampleMask(const MaterialLayer& l, float u, float v, float baseHeight) {
-        if (l.maskType == MaterialMaskType::None) return 1.0f;
-        float val = 1.0f;
-        if (l.maskType == MaterialMaskType::EdgeWear) {
-            float edgeDist = std::min(std::min(u, 1.0f - u), std::min(v, 1.0f - v));
-            float wear = fm::clamp(1.0f - edgeDist * 4.5f, 0.0f, 1.0f);
-            float chip = noise::fbm2D(u * 9.0f, v * 9.0f, 3, l.seed) * 0.5f + 0.5f;
-            val = fm::clamp((wear * 0.65f + chip * 0.35f - l.maskThreshold) * l.maskContrast + 0.5f, 0.0f, 1.0f);
-        } else if (l.maskType == MaterialMaskType::CavityDirt) {
-            val = fm::clamp((1.0f - baseHeight - l.maskThreshold) * l.maskContrast + 0.5f, 0.0f, 1.0f);
-        } else if (l.maskType == MaterialMaskType::Slope) {
-            val = fm::clamp((v - l.maskThreshold) * l.maskContrast + 0.5f, 0.0f, 1.0f);
-        } else if (l.maskType == MaterialMaskType::Checker) {
-            int cx = int(std::floor(u * l.uvScale)) & 1;
-            int cy = int(std::floor(v * l.uvScale)) & 1;
-            val = (cx ^ cy) ? 1.0f : 0.0f;
-        } else {
-            float n = noise::fbm2D(u * l.uvScale, v * l.uvScale, 4, l.seed) * 0.5f + 0.5f;
-            val = fm::clamp((n - l.maskThreshold) * l.maskContrast + 0.5f, 0.0f, 1.0f);
+    static PatternSample samplePatternEx(const MaterialLayer& l, float u, float v) {
+        using namespace matnoise;
+        const std::string& pat = l.pattern;
+        const bool evenGrid = pat == "checker" || pat == "weave" || pat == "brick" || pat == "planks" || pat == "hexagons" || pat == "fabric";
+        const int P = patternPeriod(l, evenGrid);
+        // Rotation keeps the period only for multiples of 90 degrees; other angles trade seams for direction.
+        float ru = u, rv = v;
+        const float ang = l.uvRotationDeg * 0.0174532925f;
+        if (std::fabs(l.uvRotationDeg) > 0.01f) {
+            const float ca = std::cos(ang), sa = std::sin(ang);
+            ru = (u - 0.5f) * ca - (v - 0.5f) * sa + 0.5f;
+            rv = (u - 0.5f) * sa + (v - 0.5f) * ca + 0.5f;
         }
-        return l.maskInvert ? (1.0f - val) : val;
+        const float su = ru * float(P), sv = rv * float(P);
+        const std::uint32_t sd = l.seed;
+        const int oct = std::max(1, std::min(8, l.octaves));
+        PatternSample r;
+        r.cell = fbm(ru * 2.0f, rv * 2.0f, 2, 2, sd ^ 0x77u);
+
+        if (pat == "solid") { r.value = 1.0f; return r; }
+        if (pat == "brick") {
+            // 2 rows per unit, staggered; soft bevelled edges for real normals.
+            const float fy = sv * 2.0f;
+            const int row = int(std::floor(fy));
+            const float fx = su + ((row & 1) ? 0.5f : 0.0f);
+            const int col = int(std::floor(fx));
+            const float bx = fx - float(col), by = fy - float(row);
+            const float edge = std::min(std::min(bx, 1.0f - bx) * 2.0f, std::min(by, 1.0f - by)) ;
+            const float bevel = sstep(0.03f, 0.11f, edge);
+            const float grain = fbm(su * 4.0f, sv * 4.0f, P * 4, 3, sd) - 0.5f;
+            r.cell = rand01(wrapi(col, P), wrapi(row, 2 * P), sd);
+            r.value = fm::clamp(0.12f + (0.68f + grain * 0.3f) * bevel, 0.0f, 1.0f);
+            return r;
+        }
+        if (pat == "tiles") {
+            const int cx = int(std::floor(su)), cy = int(std::floor(sv));
+            const float tx = su - float(cx), ty = sv - float(cy);
+            const float edge = std::min(std::min(tx, 1.0f - tx), std::min(ty, 1.0f - ty));
+            const float bevel = sstep(0.025f, 0.08f, edge);
+            const float glaze = fbm(su * 3.0f, sv * 3.0f, P * 3, 2, sd) - 0.5f;
+            r.cell = rand01(wrapi(cx, P), wrapi(cy, P), sd);
+            r.value = fm::clamp(0.1f + (0.82f + glaze * 0.12f) * bevel, 0.0f, 1.0f);
+            return r;
+        }
+        if (pat == "planks") {
+            // planks run along u; 4 per unit across, staggered ends.
+            const float fy = sv * 4.0f;
+            const int row = int(std::floor(fy));
+            const float off = rand01(wrapi(row, 4 * P), 7, sd);
+            const float fx = su * 0.5f + off;
+            const int col = int(std::floor(fx));
+            const float bx = fx - float(col), by = fy - float(row);
+            const float gap = std::min(std::min(bx, 1.0f - bx) * 4.0f, std::min(by, 1.0f - by));
+            const float seam = sstep(0.02f, 0.07f, gap);
+            const float id = rand01(wrapi(col, std::max(1, P / 2)), wrapi(row, 4 * P), sd ^ 0x1234u);
+            const float wob = fbm(su * 1.0f, sv * 8.0f, P, 3, sd + std::uint32_t(id * 97.0f)) * 3.0f;
+            const float rings = 0.5f + 0.5f * std::sin((sv * 24.0f + wob + id * 10.0f) * 3.1415926f);
+            r.cell = id;
+            r.value = fm::clamp(0.08f + (0.45f + 0.5f * rings) * seam, 0.0f, 1.0f);
+            return r;
+        }
+        if (pat == "wood") {
+            const float wobble = fbm(su * 1.0f, sv * 3.0f, P, 3, sd) * 2.4f;
+            const float ring = std::sin((su * 3.0f + wobble) * 6.283185f) * 0.5f + 0.5f;
+            const float fibre = fbm(su * 2.0f, sv * 32.0f, P * 2, 2, sd + 5u);
+            r.value = fm::clamp(0.25f + 0.6f * ring + 0.15f * fibre, 0.0f, 1.0f);
+            return r;
+        }
+        if (pat == "scratches") {
+            const float streak = value(su * 1.0f, sv * 16.0f, P, P * 16, sd);
+            const float fine = fbm(su * 3.0f, sv * 3.0f, P * 3, 2, sd + 7u);
+            const float lines = 1.0f - sstep(0.0f, 0.04f, std::fabs(value(su * 2.0f, sv * 48.0f, P * 2, P * 48, sd + 3u) - 0.5f));
+            r.value = fm::clamp(streak * 0.6f + fine * 0.25f + 0.3f - lines * 0.25f, 0.0f, 1.0f);
+            return r;
+        }
+        if (pat == "voronoi") {
+            const Cells c = voronoi(su * 2.0f, sv * 2.0f, P * 2, sd);
+            r.cell = c.id;
+            r.value = fm::clamp(1.0f - c.f1 * 0.9f, 0.0f, 1.0f);
+            return r;
+        }
+        if (pat == "cobblestone") {
+            const Cells c = voronoi(su, sv, P, sd, 0.75f);
+            const float edge = c.f2 - c.f1;
+            const float dome = sstep(0.02f, 0.35f, edge);
+            const float surf = fbm(su * 4.0f, sv * 4.0f, P * 4, 3, sd + 11u) - 0.5f;
+            r.cell = c.id;
+            r.value = fm::clamp(0.08f + (0.7f + surf * 0.3f) * dome, 0.0f, 1.0f);
+            return r;
+        }
+        if (pat == "cracks") {
+            const Cells c = voronoi(su, sv, P, sd);
+            const float crack = 1.0f - sstep(0.0f, 0.05f + 0.03f * fbm(su * 4.0f, sv * 4.0f, P * 4, 2, sd), c.f2 - c.f1);
+            r.cell = c.id;
+            r.value = fm::clamp(1.0f - crack, 0.0f, 1.0f);
+            return r;
+        }
+        if (pat == "hexagons") {
+            // Hex lattice that is periodic in the unit square: Nx columns, Ny (even) rows.
+            const float rowH = 0.8660254f;
+            const int Nx = 2 * P;
+            int Ny = std::max(2, int(std::lround(float(Nx) / rowH)));
+            if (Ny & 1) ++Ny;
+            const float hx = ru * float(Nx), hy = rv * float(Ny) * rowH;
+            const int j0 = int(std::floor(hy / rowH));
+            float d1 = 1e9f, d2 = 1e9f;
+            int bi = 0, bj = 0;
+            for (int j = j0 - 1; j <= j0 + 1; ++j) {
+                const float off = (wrapi(j, Ny) & 1) ? 0.5f : 0.0f;
+                const int i0 = int(std::floor(hx - off));
+                for (int i = i0 - 1; i <= i0 + 1; ++i) {
+                    const float cx = float(i) + 0.5f + off, cy = float(j) * rowH + rowH * 0.5f;
+                    const float d = std::sqrt((hx - cx) * (hx - cx) + (hy - cy) * (hy - cy));
+                    if (d < d1) { d2 = d1; d1 = d; bi = i; bj = j; } else if (d < d2) d2 = d;
+                }
+            }
+            const float bevel = sstep(0.03f, 0.12f, d2 - d1);
+            r.cell = rand01(wrapi(bi, Nx), wrapi(bj, Ny), sd);
+            r.value = fm::clamp(0.1f + 0.85f * bevel, 0.0f, 1.0f);
+            return r;
+        }
+        if (pat == "rock") {
+            const float rdg = ridged(su, sv, P, oct, sd);
+            const float base = fbm(su * 0.5f, sv * 0.5f, std::max(1, P / 2), 3, sd + 3u);
+            r.value = fm::clamp(rdg * 0.7f + base * 0.3f, 0.0f, 1.0f);
+            return r;
+        }
+        if (pat == "rust") {
+            const float blotch = fbm(su, sv, P, oct, sd);
+            const float pits = voronoi(su * 6.0f, sv * 6.0f, P * 6, sd + 1u).f1;
+            r.value = fm::clamp(blotch * 0.8f + sstep(0.0f, 0.5f, pits) * 0.2f, 0.0f, 1.0f);
+            return r;
+        }
+        if (pat == "fabric") {
+            // twill: diagonal over-under threads
+            const float t = su * 2.0f, w = sv * 2.0f;
+            const int ix = int(std::floor(t)), iy = int(std::floor(w));
+            const bool over = ((ix + iy) & 3) < 2;
+            const float ft = t - float(ix), fw = w - float(iy);
+            const float thread = over ? std::sin(ft * 3.1415926f) : std::sin(fw * 3.1415926f);
+            const float fuzz = value(su * 24.0f, sv * 24.0f, P * 24, P * 24, sd) * 0.15f;
+            r.value = fm::clamp(0.2f + 0.65f * thread + fuzz, 0.0f, 1.0f);
+            return r;
+        }
+        if (pat == "marble") {
+            const float n = fbm(su, sv, P, oct, sd);
+            r.value = fm::clamp(std::fabs(std::sin((su + n * 2.5f) * 3.1415926f)), 0.0f, 1.0f);
+            return r;
+        }
+        if (pat == "weave") {
+            const int ix = int(std::floor(su * 2.0f)), iy = int(std::floor(sv * 2.0f));
+            const float wx = su * 2.0f - std::floor(su * 2.0f);
+            const float wy = sv * 2.0f - std::floor(sv * 2.0f);
+            r.value = ((ix + iy) & 1) ? (1.0f - std::fabs(wx - 0.5f) * 1.6f) : (1.0f - std::fabs(wy - 0.5f) * 1.6f);
+            return r;
+        }
+        if (pat == "checker") {
+            const int cx = int(std::floor(su)) & 1, cy = int(std::floor(sv)) & 1;
+            r.value = (cx ^ cy) ? 0.85f : 0.15f;
+            return r;
+        }
+        if (pat == "stripes") {
+            const float t = su - std::floor(su);
+            r.value = fm::clamp(0.5f + 0.5f * std::cos(t * 6.283185f), 0.0f, 1.0f);
+            return r;
+        }
+        if (pat == "ripples") {
+            const float du = su - std::floor(su) - 0.5f, dv = sv - std::floor(sv) - 0.5f;
+            const float rad = std::sqrt(du * du + dv * dv);
+            r.value = fm::clamp(0.5f + 0.5f * std::sin(rad * 40.0f), 0.0f, 1.0f);
+            return r;
+        }
+        if (pat == "grunge") {
+            const float a2 = fbm(su * 2.0f, sv * 2.0f, P * 2, std::max(2, oct), sd);
+            const float b2 = voronoi(su * 3.0f, sv * 3.0f, P * 3, sd + 13u).f1;
+            r.value = fm::clamp(a2 * 0.7f + (1.0f - b2) * 0.3f, 0.0f, 1.0f);
+            return r;
+        }
+        // default: fbm
+        r.value = fbm(su, sv, P, oct, sd);
+        return r;
+    }
+
+    // Per-pixel mask of one layer over the whole map. Edge wear / cavity /
+    // slope / height read the height accumulated by the layers below
+    // (curvature = height - blurred height), so wear follows real relief
+    // instead of UV borders.
+    static std::vector<float> maskField(const MaterialLayer& l, const std::vector<float>& h, int w, int hgt) {
+        const std::size_t n = std::size_t(w) * std::size_t(hgt);
+        std::vector<float> m(n, 1.0f);
+        if (l.maskType == MaterialMaskType::None) return m;
+        auto at = [&](const std::vector<float>& f, int x, int y) {
+            x = ((x % w) + w) % w; y = ((y % hgt) + hgt) % hgt;
+            return f[std::size_t(y) * std::size_t(w) + std::size_t(x)];
+        };
+        std::vector<float> blur;
+        const bool needCurv = l.maskType == MaterialMaskType::EdgeWear || l.maskType == MaterialMaskType::CavityDirt;
+        if (needCurv) {
+            const int rad = std::max(1, w / 96);
+            std::vector<float> tmp(n);
+            blur.assign(n, 0.0f);
+            for (int y = 0; y < hgt; ++y)
+                for (int x = 0; x < w; ++x) {
+                    float s2 = 0.0f;
+                    for (int k = -rad; k <= rad; ++k) s2 += at(h, x + k, y);
+                    tmp[std::size_t(y) * w + x] = s2 / float(2 * rad + 1);
+                }
+            for (int y = 0; y < hgt; ++y)
+                for (int x = 0; x < w; ++x) {
+                    float s2 = 0.0f;
+                    for (int k = -rad; k <= rad; ++k) s2 += at(tmp, x, y + k);
+                    blur[std::size_t(y) * w + x] = s2 / float(2 * rad + 1);
+                }
+        }
+        const int P = patternPeriod(l);
+        const float gradK = float(w) / 64.0f;
+        for (int y = 0; y < hgt; ++y)
+            for (int x = 0; x < w; ++x) {
+                const std::size_t i = std::size_t(y) * std::size_t(w) + std::size_t(x);
+                const float u = (float(x) + 0.5f) / float(w), v = (float(y) + 0.5f) / float(hgt);
+                float val = 1.0f;
+                switch (l.maskType) {
+                case MaterialMaskType::EdgeWear: {
+                    const float curv = (h[i] - blur[i]) * 10.0f;
+                    const float chip = matnoise::fbm(u * 8.0f, v * 8.0f, 8, 3, l.seed);
+                    val = fm::clamp((curv * 0.8f + chip * 0.35f + 0.15f - l.maskThreshold) * l.maskContrast + 0.5f, 0.0f, 1.0f);
+                    break;
+                }
+                case MaterialMaskType::CavityDirt: {
+                    const float cav = (blur[i] - h[i]) * 10.0f + (0.5f - h[i]) * 0.6f;
+                    const float grime = matnoise::fbm(u * 6.0f, v * 6.0f, 6, 3, l.seed + 3u);
+                    val = fm::clamp((cav + grime * 0.25f + 0.4f - l.maskThreshold) * l.maskContrast + 0.5f, 0.0f, 1.0f);
+                    break;
+                }
+                case MaterialMaskType::Slope: {
+                    const float gx = (at(h, x + 1, y) - at(h, x - 1, y)) * gradK, gy = (at(h, x, y + 1) - at(h, x, y - 1)) * gradK;
+                    val = fm::clamp((std::sqrt(gx * gx + gy * gy) - l.maskThreshold) * l.maskContrast + 0.5f, 0.0f, 1.0f);
+                    break;
+                }
+                case MaterialMaskType::Height:
+                    val = fm::clamp((h[i] - l.maskThreshold) * l.maskContrast + 0.5f, 0.0f, 1.0f);
+                    break;
+                case MaterialMaskType::Checker: {
+                    const int cx = int(std::floor(u * float(P))) & 1, cy = int(std::floor(v * float(P))) & 1;
+                    val = (cx ^ cy) ? 1.0f : 0.0f;
+                    break;
+                }
+                default: {
+                    const float nz = matnoise::fbm(u * float(P), v * float(P), P, 4, l.seed);
+                    val = fm::clamp((nz - l.maskThreshold) * l.maskContrast + 0.5f, 0.0f, 1.0f);
+                    break;
+                }
+                }
+                m[i] = l.maskInvert ? 1.0f - val : val;
+            }
+        return m;
     }
 
     static Vec4 blendColor(const Vec4& dst, const Vec4& src, MaterialBlendMode mode, float alpha) {
