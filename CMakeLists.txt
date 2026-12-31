@@ -1349,14 +1349,45 @@ set(FM_WEB_RUNTIME_INCLUDES
     engine/rendering engine/animation engine/editor engine/debug engine/media
     engine/asset engine/scripting engine/rhi shared third_party)
 find_package(Threads REQUIRED)
+
+# ---- Physics backends ---------------------------------------------------------
+# fm::physics::PhysicsWorld always has the built-in "fm" solver. FM_ENABLE_JOLT
+# adds Jolt Physics (third_party/Jolt, v5.7.0, MIT) as the "jolt" backend, which
+# is the default for new projects when it is compiled in. With it OFF every
+# target still builds, and a project that asks for "jolt" fails to Run with an
+# explicit error (no silent switch). Same switch as web-preview/build-wasm.sh
+# and tools/ci/web_cpp_tests.sh (FM_ENABLE_JOLT=0|1).
+option(FM_ENABLE_JOLT "Build the Jolt Physics backend (third_party/Jolt)" ON)
+add_library(fm_physics_backends INTERFACE)
+if(FM_ENABLE_JOLT)
+    file(GLOB_RECURSE FM_JOLT_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/third_party/Jolt/*.cpp)
+    # GPU compute back ends (DX12/Vulkan/Metal) and the debug renderer are not used.
+    list(FILTER FM_JOLT_SOURCES EXCLUDE REGEX "/third_party/Jolt/(Compute/(DX12|VK|MTL)|Renderer)/")
+    add_library(fm_jolt STATIC ${FM_JOLT_SOURCES})
+    target_include_directories(fm_jolt PUBLIC ${CMAKE_SOURCE_DIR}/third_party)
+    target_link_libraries(fm_jolt PUBLIC Threads::Threads)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(fm_jolt PRIVATE -fno-strict-aliasing -w)
+    endif()
+    target_compile_definitions(fm_physics_backends INTERFACE FM_ENABLE_JOLT=1)
+    target_link_libraries(fm_physics_backends INTERFACE fm_jolt)
+    message(STATUS "FM Engine: Jolt Physics backend ON (${CMAKE_SOURCE_DIR}/third_party/Jolt)")
+else()
+    message(STATUS "FM Engine: Jolt Physics backend OFF (FM_ENABLE_JOLT=OFF)")
+endif()
+if(FM_ENABLE_JOLT)
+    list(APPEND FM_WEB_RUNTIME_SOURCES engine/physics/Backends/JoltPhysicsBackend.cpp)
+endif()
+
 # Compiled once, linked into every web runtime test.
 add_library(fm_web_runtime_objs OBJECT ${FM_WEB_RUNTIME_SOURCES})
 target_include_directories(fm_web_runtime_objs PRIVATE ${FM_WEB_RUNTIME_INCLUDES})
+target_link_libraries(fm_web_runtime_objs PRIVATE fm_physics_backends)
 fm_test_flags(fm_web_runtime_objs -g -fsanitize=address,undefined -fno-omit-frame-pointer)
 function(fm_add_web_test name)
     add_executable(${name} tests/${name}.cpp $<TARGET_OBJECTS:fm_web_runtime_objs>)
     target_include_directories(${name} PRIVATE ${FM_WEB_RUNTIME_INCLUDES})
-    target_link_libraries(${name} PRIVATE Threads::Threads)
+    target_link_libraries(${name} PRIVATE Threads::Threads fm_physics_backends)
     fm_test_flags(${name} -g -fsanitize=address,undefined -fno-omit-frame-pointer)
     fm_test_link_sanitizers(${name})
     # Tests read repo files by relative path; the fuzz budget keeps CTest fast
@@ -1368,6 +1399,7 @@ endfunction()
 # Phase 1 / A-01: untrusted input must never trap the Wasm module.
 fm_add_web_test(number_parse_test)       # number literals: no std::stof / stoll throws
 fm_add_web_test(editor_fuzz_test)        # WebEditorHost command / JSON fuzz
+fm_add_web_test(physics_backends_test)   # every compiled-in physics backend, same scenarios
 fm_add_web_test(wasm_abi_fuzz_test)      # every web_main.cpp C export
 fm_add_web_test(asset_loader_fuzz_test)  # PNG / JPEG (stb_image) / BMP / TGA / glTF / GLB
 
@@ -1572,7 +1604,7 @@ fm_test_link_sanitizers(flow_pin_ui_test)
 
 # PC & Web Project Manager, starter templates, and WorldEnvironment host sync.
 add_executable(project_manager_test tests/project_manager_test.cpp)
-target_link_libraries(project_manager_test PRIVATE FMEngineCore)
+target_link_libraries(project_manager_test PRIVATE FMEngineCore fm_physics_backends)
 fm_test_flags(project_manager_test -fsanitize=address,undefined -fno-omit-frame-pointer -g)
 fm_test_link_sanitizers(project_manager_test)
 

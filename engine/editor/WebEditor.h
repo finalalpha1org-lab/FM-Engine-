@@ -36,6 +36,7 @@
 #include "Viewport.h"
 #include "FlowDocument.h"
 #include "../material/LayeredMaterial.h"
+#include "../physics/api/PhysicsWorld.h"
 #include "../rendering/PrimitiveMeshes.h"
 #include "../rendering/SPHFluid3D.h"
 #include "../rendering/OceanFFT.h"
@@ -1530,6 +1531,7 @@ public:
         for (const auto& m : session_.assetRegistry().listAssets()) session_.assetRegistry().unregisterAsset(m.id);
         settings_ = ProjectSettings();
         settings_.name = name.empty() ? std::string("New Project") : name;
+        settings_.physicsBackend = physics::PhysicsWorld::defaultBackend();
         recent_.clear();
         scenePath_.clear();
         dirs_.insert("res://");
@@ -1621,6 +1623,7 @@ public:
             return false;
         }
         projectNew("");
+        settings_.physicsBackend = "fm";  // legacy files have no physics/3d/backend key
         readSettings(root);
         if (auto* r = root.find("recent"))
             if (r->type() == JsonValue::Type::Array)
@@ -2349,7 +2352,13 @@ public:
         w.kv("scripts", int(runScripts_.size())).kv("undo", static_cast<unsigned long long>(scene_.undoCount()));
         w.endObject();
         w.kv("profiler", session_.formatProfiler());
-        w.kv("physicsDebug", runWorld_ ? std::string("bodies: ") + std::to_string(runWorld_->bodyCount()) : std::string("not running"));
+        w.kv("physicsDebug", runWorld_ ? runWorld_->backend().displayName() + ", bodies: " + std::to_string(runWorld_->bodyCount()) : std::string("not running"));
+        w.key("physicsBackends").beginArray();
+        for (const auto& b : physics::PhysicsWorld::availableBackends())
+            w.beginObject().kv("id", b.id).kv("name", b.displayName).kv("description", b.description).endObject();
+        w.endArray();
+        w.kv("physicsBackendDefault", physics::PhysicsWorld::defaultBackend());
+        w.kv("physicsBackendActive", runWorld_ ? std::string(runWorld_->backend().id()) : std::string());
         w.key("environment").raw(env_.toJson());
         w.key("giSummary").beginObject()
          .kv("baked", giSummary_.baked).kv("bounces", giSummary_.bounces).kv("sampleCount", giSummary_.sampleCount)
@@ -2455,6 +2464,10 @@ private:
         std::string mainScene;
         float gravity = 9.8f;
         int physicsFps = 60;
+        // physics::PhysicsWorld backend id. Projects saved before this setting
+        // existed load as "fm" (what they always ran on). New projects get
+        // physics::PhysicsWorld::defaultBackend().
+        std::string physicsBackend = "fm";
         Vec3 clearColor{0.17f, 0.18f, 0.21f};
     };
 
@@ -2549,14 +2562,13 @@ private:
 
     // run
     PlayState playState_ = PlayState::Stopped;
-    std::unique_ptr<PhysicsWorld> runWorld_;
+    std::unique_ptr<physics::PhysicsWorld> runWorld_;
     std::unordered_map<std::uint64_t, std::uint32_t> runBodies_;     // uid -> body
     std::unordered_map<std::uint32_t, std::uint64_t> runBodyOwner_;  // body -> uid
     std::unordered_map<std::uint64_t, Vec3> runVelocity_;            // non-body velocity
     std::vector<RunScript> runScripts_;
     std::unordered_map<std::uint64_t, PlayBackup> playBackup_;
     std::vector<std::uint64_t> runCreated_;
-    std::set<std::pair<std::uint32_t, std::uint32_t>> contacts_, contactsNow_;
     float runTime_ = 0.0f, physicsAccum_ = 0.0f;
     std::set<int> keys_;
     FlowDocument flow_;
@@ -2879,6 +2891,7 @@ private:
         w.key("settings").beginObject();
         w.kv("application/config/name", settings_.name).kv("application/run/main_scene", settings_.mainScene);
         w.kv("physics/3d/default_gravity", settings_.gravity).kv("physics/common/physics_ticks_per_second", settings_.physicsFps);
+        w.kv("physics/3d/backend", settings_.physicsBackend);
         w.key("rendering/environment/default_clear_color").vec3(settings_.clearColor);
         w.endObject();
     }
@@ -2888,6 +2901,15 @@ private:
         if (!s || s->type() != JsonValue::Type::Object) return;
         for (const auto& [k, v] : s->asObject()) {
             std::string err;
+            if (k == "physics/3d/backend" && v.type() == JsonValue::Type::String &&
+                !physics::PhysicsWorld::isAvailable(v.asString() == "fm-ref" ? "fm" : v.asString())) {
+                // Keep the project's choice instead of silently switching solvers
+                // (saving must not rewrite it). Run reports that it is missing.
+                settings_.physicsBackend = v.asString();
+                log("warning", "physics", "project uses physics backend '" + v.asString() +
+                    "', which is not compiled into this build; Run will fail until another backend is chosen in Project Settings");
+                continue;
+            }
             setSetting(k, v, err);
         }
     }
@@ -2912,6 +2934,21 @@ private:
         double d = 0;
         if (key == "physics/3d/default_gravity") { if (!number(-1000, 1000, d)) return false; settings_.gravity = float(d); return true; }
         if (key == "physics/common/physics_ticks_per_second") { if (!number(10, 240, d)) return false; settings_.physicsFps = int(d); return true; }
+        if (key == "physics/3d/backend") {
+            if (v.type() != JsonValue::Type::String) { err = key + " expects a backend id string"; return false; }
+            std::string id = v.asString();
+            if (id == "fm-ref") id = "fm";  // id used by older web UIs
+            if (!physics::PhysicsWorld::isAvailable(id)) {
+                std::string list;
+                for (const auto& b : physics::PhysicsWorld::availableBackends()) list += (list.empty() ? "" : ", ") + b.id;
+                err = "physics backend '" + v.asString() + "' is not available in this build (available: " + list + ")";
+                return false;
+            }
+            if (id != settings_.physicsBackend && playState_ != PlayState::Stopped)
+                log("info", "physics", "physics backend '" + id + "' takes effect the next time the scene is run");
+            settings_.physicsBackend = id;
+            return true;
+        }
         if (key == "rendering/environment/default_clear_color") {
             if (v.type() != JsonValue::Type::Array || v.asArray().size() < 3) { err = key + " expects [r,g,b]"; return false; }
             const auto& a = v.asArray();
@@ -3087,12 +3124,14 @@ private:
         // Runtime physics state (PhysicsInspector-style) while playing.
         auto b = runBodies_.find(d.uid);
         if (runWorld_ && b != runBodies_.end()) {
-            if (const RigidBody* rb = runWorld_->body(b->second)) {
+            physics::BodyState rb;
+            if (runWorld_->backend().getState(b->second, rb)) {
                 w.key("runtime").beginObject();
                 w.kv("body", static_cast<unsigned long long>(b->second));
-                w.key("velocity").vec3(rb->velocity);
-                w.key("angularVelocity").vec3(rb->angularVelocity);
-                w.kv("sleeping", rb->sleeping);
+                w.kv("backend", std::string(runWorld_->backend().id()));
+                w.key("velocity").vec3(rb.linearVelocity);
+                w.key("angularVelocity").vec3(rb.angularVelocity);
+                w.kv("sleeping", rb.sleeping);
                 w.endObject();
             }
         }
@@ -4353,8 +4392,7 @@ private:
             if (!e.isValid()) { missing(n); return; }
             auto it = ed_.runBodies_.find(ed_.uidOf(e));
             if (ed_.runWorld_ && it != ed_.runBodies_.end())
-                if (RigidBody* b = ed_.runWorld_->body(it->second))
-                    if (b->isDynamic()) { b->velocity += v * b->invMass; b->wake(); return; }
+                if (ed_.runWorld_->backend().addImpulse(it->second, v)) return;
             log("warning", "Apply Impulse: '" + ed_.scene_.getName(e) + "' has no rigid body");
         }
         std::string spawn(const std::string& type, const std::string& name) override {
@@ -4800,7 +4838,6 @@ private:
 
     // ---- runtime ----
     bool startGame(std::string& err) {
-        (void)err;
         playBackup_.clear();
         runCreated_.clear();
         runBodies_.clear();
@@ -4808,16 +4845,22 @@ private:
         runVelocity_.clear();
         runScripts_.clear();
         runFlows_.clear();
-        contacts_.clear();
+        {
+            physics::WorldSettings ws;
+            ws.gravity = Vec3(0.0f, -settings_.gravity, 0.0f);
+            std::string perr;
+            runWorld_ = physics::PhysicsWorld::create(settings_.physicsBackend, ws, perr);
+            if (!runWorld_) {
+                // No silent fallback to another solver: the run does not start.
+                err = "cannot run: " + perr;
+                log("error", "physics", err);
+                return false;
+            }
+        }
         for (const auto& [e, d] : nodes_) {
             if (!scene_.isAlive(e)) continue;
             playBackup_[d.uid] = PlayBackup{scene_.getTransform(e), d, d.visible};
         }
-        runWorld_ = std::make_unique<PhysicsWorld>();
-        runWorld_->setGravity(Vec3(0.0f, -settings_.gravity, 0.0f));
-        runWorld_->onContact = [this](RigidBody& a, RigidBody& b, const Contact&) {
-            contactsNow_.insert({std::min(a.id, b.id), std::max(a.id, b.id)});
-        };
         for (auto& [e, d] : nodes_) {
             if (!scene_.isAlive(e) || d.body == "none") continue;
             createRuntimeBody(e, d);
@@ -4826,7 +4869,7 @@ private:
         runTime_ = 0.0f;
         physicsAccum_ = 0.0f;
         log("info", "editor", "running scene \"" + sceneTitle() + "\" (" + std::to_string(nodes_.size()) + " nodes, " +
-                                  std::to_string(runBodies_.size()) + " bodies)");
+                                  std::to_string(runBodies_.size()) + " bodies, " + runWorld_->backend().displayName() + ")");
         // Scripts: run the top level once (Godot _ready order: children first).
         std::vector<std::uint64_t> order;
         HierarchyView hv(&scene_);
@@ -4862,27 +4905,33 @@ private:
     void createRuntimeBody(const Entity& e, const NodeData& d) {
         Transform wt = transformFromMatrix(scene_.worldMatrix(e));
         Vec3 s(std::fabs(wt.scale.x), std::fabs(wt.scale.y), std::fabs(wt.scale.z));
-        Collider c;
+        physics::BodyDesc bd;
+        physics::ShapeDesc& c = bd.shape;
         if (d.mesh == "sphere" || d.mesh == "quadsphere" || d.mesh == "torus" || d.mesh.empty()) {
-            c.type = Collider::Type::Sphere;
+            c.type = physics::ShapeDesc::Type::Sphere;
             c.radius = 0.5f * std::max({s.x, s.y, s.z});
         } else if (d.mesh == "cylinder" || d.mesh == "capsule" || d.mesh == "cone") {
-            c.type = Collider::Type::Cylinder;
-            c.cylRadius = 0.5f * std::max(s.x, s.z);
-            c.cylHalfHeight = 0.5f * s.y;
+            c.type = physics::ShapeDesc::Type::Cylinder;
+            c.radius = 0.5f * std::max(s.x, s.z);
+            c.halfHeight = 0.5f * s.y;
         } else if (d.mesh == "plane" || d.mesh == "quad" || d.mesh == "triangle" || d.mesh == "circle" || d.mesh == "polygon" || d.mesh == "star" || d.mesh == "diamond") {
-            c.type = Collider::Type::Box;
+            c.type = physics::ShapeDesc::Type::Box;
             c.halfExtents = d.mesh == "plane" ? Vec3(0.5f * s.x, 0.05f, 0.5f * s.z) : Vec3(0.5f * s.x, 0.5f * s.y, 0.05f);
         } else {
-            c.type = Collider::Type::Box;
+            c.type = physics::ShapeDesc::Type::Box;
             c.halfExtents = Vec3(0.5f * s.x, 0.5f * s.y, 0.5f * s.z);
         }
-        bool isStatic = d.body == "static";
-        std::uint32_t id = runWorld_->createBody(c, wt.position, isStatic ? 0.0f : d.mass, isStatic);
-        if (RigidBody* b = runWorld_->body(id)) {
-            b->orientation = wt.rotation;
-            b->restitution = d.restitution;
-            b->friction = d.friction;
+        bd.motion = d.body == "static" ? physics::MotionType::Static : physics::MotionType::Dynamic;
+        bd.position = wt.position;
+        bd.rotation = wt.rotation;
+        bd.mass = d.mass;
+        bd.restitution = d.restitution;
+        bd.friction = d.friction;
+        std::string perr;
+        const physics::BodyId id = runWorld_->backend().createBody(bd, perr);
+        if (id == physics::kInvalidBody) {
+            log("error", "physics", scene_.getName(e) + ": " + perr);
+            return;
         }
         runBodies_[d.uid] = id;
         runBodyOwner_[id] = d.uid;
@@ -4917,8 +4966,7 @@ private:
         in.registerFunction("impulse", [this, self, arg](const std::vector<ScriptValue>& a) {
             auto it = runBodies_.find(self);
             if (runWorld_ && it != runBodies_.end())
-                if (RigidBody* b = runWorld_->body(it->second))
-                    if (b->isDynamic()) { b->velocity += Vec3(arg(a, 0), arg(a, 1), arg(a, 2)) * b->invMass; b->wake(); }
+                runWorld_->backend().addImpulse(it->second, Vec3(arg(a, 0), arg(a, 1), arg(a, 2)));
             return ScriptValue(0.0f);
         });
         auto pos = [this, self](int i) {
@@ -4954,12 +5002,8 @@ private:
         auto it = runBodies_.find(uid);
         if (!runWorld_ || it == runBodies_.end()) return;
         Entity e = entityOf(uid);
-        if (RigidBody* b = runWorld_->body(it->second)) {
-            Transform wt = transformFromMatrix(scene_.worldMatrix(e));
-            b->position = wt.position;
-            b->orientation = wt.rotation;
-            b->wake();
-        }
+        Transform wt = transformFromMatrix(scene_.worldMatrix(e));
+        runWorld_->backend().setTransform(it->second, wt.position, wt.rotation, true);
     }
 
     Entity runtimeCreateNode(const std::string& name) {
@@ -4988,9 +5032,8 @@ private:
         else if (prop == "rotation") { t.rotation = quatFromEulerYXZ(v); syncBodyFromTransform(uid); }
         else if (prop == "velocity") {
             auto it = runBodies_.find(uid);
-            RigidBody* b = (runWorld_ && it != runBodies_.end()) ? runWorld_->body(it->second) : nullptr;
-            if (b && b->isDynamic()) { b->velocity = v; b->wake(); }
-            else runVelocity_[uid] = v;
+            if (!(runWorld_ && it != runBodies_.end() && runWorld_->backend().setLinearVelocity(it->second, v)))
+                runVelocity_[uid] = v;
         }
     }
 
@@ -5026,21 +5069,16 @@ private:
         physicsAccum_ += dt;
         int steps = 0;
         while (physicsAccum_ >= fixed && steps < 8) {
-            contactsNow_.clear();
-            runWorld_->step(fixed);
-            // Contact pairs between two sleeping bodies are skipped by the
-            // solver; keep them so a resting stack does not "exit".
-            for (const auto& p : contacts_) {
-                const RigidBody* a = runWorld_->body(p.first);
-                const RigidBody* b = runWorld_->body(p.second);
-                if (a && b && a->sleeping && b->sleeping) contactsNow_.insert(p);
+            // Contact begin/end events come from physics::CollisionSystem (it keeps
+            // pairs between two sleeping bodies, so a resting stack does not "exit").
+            // The events are copied because scripts may destroy bodies from a handler.
+            const std::vector<physics::CollisionSystem::Event> events = runWorld_->step(fixed);
+            for (const auto& ev : events) {
+                const char* sig = ev.entered ? "body_entered" : "body_exited";
+                emitBody(ev.a, ev.b, sig);
+                emitBody(ev.b, ev.a, sig);
             }
-            for (const auto& p : contactsNow_)
-                if (!contacts_.count(p)) { emitBody(p.first, p.second, "body_entered"); emitBody(p.second, p.first, "body_entered"); }
-            for (const auto& p : contacts_)
-                if (!contactsNow_.count(p)) { emitBody(p.first, p.second, "body_exited"); emitBody(p.second, p.first, "body_exited"); }
             fireFlows("PhysicsProcess", "", fixed);
-            contacts_ = contactsNow_;
             physicsAccum_ -= fixed;
             ++steps;
         }
@@ -5048,15 +5086,15 @@ private:
         // Bodies -> transforms (world -> parent-local).
         for (const auto& [uid, id] : runBodies_) {
             Entity e = entityOf(uid);
-            const RigidBody* b = runWorld_->body(id);
-            if (!e.isValid() || !b || !b->isDynamic()) continue;
+            physics::BodyState bs;
+            if (!e.isValid() || !runWorld_->backend().getState(id, bs) || bs.motion != physics::MotionType::Dynamic) continue;
             Entity parent = scene_.getHierarchy(e).parent;
             Mat4 parentWorld = (parent.isValid() && scene_.isAlive(parent)) ? scene_.worldMatrix(parent) : Mat4::identity();
             Transform& t = scene_.getTransform(e);
             Transform wt = transformFromMatrix(scene_.worldMatrix(e));
             Transform nw;
-            nw.position = b->position;
-            nw.rotation = b->orientation;
+            nw.position = bs.position;
+            nw.rotation = bs.rotation;
             nw.scale = wt.scale;
             Transform local = transformFromMatrix(parentWorld.inverse() * nw.toMatrix());
             t.position = local.position;
@@ -5111,7 +5149,6 @@ private:
         runBodies_.clear();
         runBodyOwner_.clear();
         runVelocity_.clear();
-        contacts_.clear();
         runWorld_.reset();
         playState_ = PlayState::Stopped;
         keys_.clear();

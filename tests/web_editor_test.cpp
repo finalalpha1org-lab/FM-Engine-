@@ -18,6 +18,7 @@
 #include "rhi/webgl2/WebGL2CommandStream.h"
 
 #include <cmath>
+#include <algorithm>
 #include <cstdio>
 #include <string>
 
@@ -290,6 +291,82 @@ int main() {
         CHECK(h.cameraBuffer()[52] == 640.0f, "camera buffer viewport size");
         CHECK(h.meshCount() >= 6 && h.mesh(0)->vertexCount() == 36, "mesh library from C++");
         run("tool.select");
+    }
+
+    // ---- physics backend selection (Project Settings > physics/3d/backend) ----------------
+    {
+        JsonValue s = parse(h.snapshot());
+        const auto& list = s.find("physicsBackends")->asArray();
+        std::vector<std::string> ids;
+        for (const auto& b : list) ids.push_back(b.find("id")->asString());
+        CHECK(std::find(ids.begin(), ids.end(), "fm") != ids.end(), "fm backend always listed");
+#if defined(FM_ENABLE_JOLT) && FM_ENABLE_JOLT
+        CHECK(std::find(ids.begin(), ids.end(), "jolt") != ids.end(), "jolt listed when FM_ENABLE_JOLT=1");
+        CHECK(s.find("physicsBackendDefault")->asString() == "jolt", "new projects default to jolt");
+#else
+        CHECK(std::find(ids.begin(), ids.end(), "jolt") == ids.end(), "jolt not listed when FM_ENABLE_JOLT=0");
+        CHECK(s.find("physicsBackendDefault")->asString() == "fm", "new projects default to fm without Jolt");
+        {
+            auto r = run("project.set", "{\"key\":\"physics/3d/backend\",\"value\":\"jolt\"}");
+            CHECK(!ok(r) && errOf(r).find("not available in this build") != std::string::npos, "jolt rejected without FM_ENABLE_JOLT");
+        }
+#endif
+        CHECK(s.find("project")->find("settings")->find("physics/3d/backend")->asString() == s.find("physicsBackendDefault")->asString(),
+              "project uses the default backend");
+        {
+            auto r = run("project.set", "{\"key\":\"physics/3d/backend\",\"value\":\"rapier\"}");
+            CHECK(!ok(r) && errOf(r).find("available: ") != std::string::npos, "unknown backend rejected with the list");
+        }
+        CHECK(!ok(run("project.set", "{\"key\":\"physics/3d/backend\",\"value\":3}")), "backend id must be a string");
+        CHECK(ok(run("project.set", "{\"key\":\"physics/3d/backend\",\"value\":\"fm-ref\"}")), "legacy fm-ref id accepted");
+        CHECK(parse(h.snapshot()).find("project")->find("settings")->find("physics/3d/backend")->asString() == "fm", "fm-ref maps to fm");
+
+        // Every compiled-in backend really runs the scene: the ball falls and the
+        // snapshot names the solver that is active.
+        for (const auto& id : ids) {
+            CHECK(ok(run("project.set", "{\"key\":\"physics/3d/backend\",\"value\":\"" + id + "\"}")), "select backend");
+            float y0 = h.scene().getTransform(h.entityOf(ball)).position.y;
+            CHECK(ok(run("game.play_current")), "play with selected backend");
+            JsonValue ps = parse(h.snapshot());
+            CHECK(ps.find("physicsBackendActive")->asString() == id, "snapshot names the active backend");
+            for (int i = 0; i < 30; ++i) h.tick(1.0f / 60.0f);
+            float y1 = h.scene().getTransform(h.entityOf(ball)).position.y;
+            std::printf("  backend %s: ball y %.3f -> %.3f\n", id.c_str(), y0, y1);
+            CHECK(y1 < y0 - 0.5f, "ball falls with the selected backend");
+            CHECK(ok(run("game.stop")), "stop");
+            CHECK(h.scene().getTransform(h.entityOf(ball)).position.y == y0, "stop restores the edited pose");
+            CHECK(parse(h.snapshot()).find("physicsBackendActive")->asString().empty(), "no active backend after stop");
+        }
+
+        // The choice is saved with the project. A project that asks for a backend
+        // this build lacks keeps that choice, and Run fails with the reason (no
+        // silent switch to another solver).
+        {
+            std::string proj = h.projectExport();
+            WebEditorHost h2;
+            std::string err;
+            CHECK(h2.projectImport(proj, err), "import");
+            CHECK(parse(h2.snapshot()).find("project")->find("settings")->find("physics/3d/backend")->asString() == ids.back(), "backend restored");
+            const std::string key = "\"physics/3d/backend\":\"" + ids.back() + "\"";
+            std::size_t at = proj.find(key);
+            CHECK(at != std::string::npos, "backend key in project file");
+            if (at != std::string::npos) {
+                // Edit the JSON payload and re-pack it (the container has a size and a CRC32).
+                const std::string absent = "bullet";
+                std::string payload, perr;
+                CHECK(fm::web::unpackContainer(proj, fm::web::kProjectMagic, "test", payload, perr), "unpack project");
+                std::size_t pat = payload.find(key);
+                if (pat != std::string::npos) payload.replace(pat, key.size(), "\"physics/3d/backend\":\"" + absent + "\"");
+                std::string missing = fm::web::packContainer(fm::web::kProjectMagic, payload);
+                WebEditorHost h3;
+                CHECK(h3.projectImport(missing, err), "project with missing backend still opens");
+                CHECK(parse(h3.snapshot()).find("project")->find("settings")->find("physics/3d/backend")->asString() == absent, "choice kept");
+                auto r = h3.executeCommand("game.play_current", "{}");
+                CHECK(!ok(r) && errOf(r).find("'" + absent + "'") != std::string::npos, "run fails naming the missing backend");
+                std::printf("  missing backend run error: %s\n", errOf(r).c_str());
+            }
+        }
+        run("project.set", "{\"key\":\"physics/3d/backend\",\"value\":\"" + s.find("physicsBackendDefault")->asString() + "\"}");
     }
 
     // ---- play: physics, scripts, signals, stop -------------------------------------------

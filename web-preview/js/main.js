@@ -273,6 +273,25 @@
     }
   }
 
+
+  // Physics backend <select>s list what the C++ runtime was compiled with
+  // (snapshot().physicsBackends: "fm" always, "jolt" when FM_ENABLE_JOLT=1).
+  // No hard-coded options, so the UI never offers a backend that does not exist.
+  function fillPhysicsSelect(sel, snap, value) {
+    if (!sel || !snap || !Array.isArray(snap.physicsBackends)) return;
+    const ids = snap.physicsBackends.map((b) => b.id).join(',');
+    const known = snap.physicsBackends.some((b) => b.id === value);
+    const key = ids + (known ? '' : '|' + value);
+    if (sel.dataset.backends !== key) {
+      const opts = snap.physicsBackends.map((b) => h('option', { value: b.id, title: b.description }, b.name));
+      // A project may ask for a backend this build lacks (e.g. "jolt" with
+      // FM_ENABLE_JOLT=0). Show that instead of pretending it is another one.
+      if (!known && value) opts.push(h('option', { value, disabled: true }, value + ' (not in this build)'));
+      sel.replaceChildren(...opts);
+      sel.dataset.backends = key;
+    }
+    sel.value = value;
+  }
   function openNewProjectDialog() {
     return new Promise((resolve) => {
       const dlg = $('dlg-newproj');
@@ -285,7 +304,8 @@
       let picked = tpls[1] ? tpls[1].id : tpls[0].id;
       nameIn.value = 'New Game Project';
       renSel.value = ed && ed.isJsFallback ? 'three' : 'fm-rhi';
-      phySel.value = 'jolt';
+      const snap0 = ed.snapshot();
+      fillPhysicsSelect(phySel, snap0, snap0.physicsBackendDefault);
       err.textContent = '';
 
       const drawCards = () => {
@@ -333,8 +353,12 @@
     if (ed.projectNewWithTemplate) {
       ed.projectNewWithTemplate(spec.name, spec.templateId, { renderer: spec.renderer, physics: spec.physics });
     } else {
-      ed.command('project.new_template', { name: spec.name, templateId: spec.templateId });
+      const made = ed.command('project.new_template', { name: spec.name, templateId: spec.templateId });
+      if (!made.ok) { toast('Cannot create project: ' + made.error); return; }
+      const phy = ed.command('project.set', { key: 'physics/3d/backend', value: spec.physics });
+      if (!phy.ok) toast('Physics backend: ' + phy.error);
     }
+    spec.physics = ed.snapshot().project.settings['physics/3d/backend'] || spec.physics;
     const id = newId();
     const rec = {
       id,
@@ -362,7 +386,7 @@
       name: s.project.name || file.name,
       templateId: (s.project.settings && s.project.settings['application/config/template']) || 'empty_3d',
       renderer: (s.project.settings && s.project.settings['rendering/backend']) || 'three',
-      physics: (s.project.settings && s.project.settings['physics/3d/backend']) || 'jolt',
+      physics: (s.project.settings && s.project.settings['physics/3d/backend']) || '',
       starred: false,
       modified: Date.now(),
       bytes,
@@ -380,9 +404,10 @@
     const tplId = rec.templateId || (s.project.settings && s.project.settings['application/config/template']) || 'empty_3d';
     const tpl = pmTemplates().find((t) => t.id === tplId);
     const renBackend = rec.renderer || (s.project.settings && s.project.settings['rendering/backend']) || (ed.isJsFallback ? 'three' : 'fm-rhi');
-    const phyBackend = rec.physics || (s.project.settings && s.project.settings['physics/3d/backend']) || 'jolt';
     ed.command('project.set', { key: 'rendering/backend', value: renBackend });
-    ed.command('project.set', { key: 'physics/3d/backend', value: phyBackend });
+    // physics/3d/backend comes from the project file itself (C++ validates it on
+    // load). The Project Manager record is only a cache and may hold stale ids
+    // ("rapier") written by the old JS engine, so it is not applied.
     if (tpl && tpl.mode && !run) ed.command('mode.' + tpl.mode);
 
     project = {
@@ -390,7 +415,7 @@
       name: rec.name,
       templateId: tplId,
       renderer: renBackend,
-      physics: phyBackend,
+      physics: (s.project.settings && s.project.settings['physics/3d/backend']) || '',
       starred: !!rec.starred,
     };
     ui.script = null;
@@ -447,7 +472,7 @@
     const bytes = ed.projectExport();
     project.name = s.project.name || project.name;
     project.renderer = (s.project.settings && s.project.settings['rendering/backend']) || project.renderer || 'three';
-    project.physics = (s.project.settings && s.project.settings['physics/3d/backend']) || project.physics || 'jolt';
+    project.physics = (s.project.settings && s.project.settings['physics/3d/backend']) || project.physics || '';
     await Store.put({
       id: project.id,
       name: project.name,
@@ -652,7 +677,9 @@
       }
     }
     if ($('sel-physics') && snap.project && snap.project.settings['physics/3d/backend']) {
-      $('sel-physics').value = snap.project.settings['physics/3d/backend'];
+      fillPhysicsSelect($('sel-physics'), snap, snap.project.settings['physics/3d/backend']);
+      const active = snap.physicsBackendActive;
+      $('sel-physics').title = '3D physics backend' + (active ? ' (running: ' + active + ')' : '');
     }
     for (const b of document.querySelectorAll('[data-qpanel]')) {
       b.classList.toggle('on', shown(b.dataset.qpanel));
@@ -2591,7 +2618,7 @@
         name: newName,
         templateId: rec.templateId || 'empty_3d',
         renderer: rec.renderer || 'three',
-        physics: rec.physics || 'jolt',
+        physics: rec.physics || '',
         starred: false,
         modified: Date.now(),
         bytes: ed.projectExport(),
@@ -2652,6 +2679,8 @@
       cmd('project.set', { key: 'rendering/backend', value: val });
       switchRenderer(val);
     });
+    // A rejected id is reported by C++ (toast) and refresh() puts the select back
+    // to the project's real value. A change while running applies on the next run.
     $('sel-physics').addEventListener('change', (e) => cmd('project.set', { key: 'physics/3d/backend', value: e.target.value }));
     $('anim-clip').addEventListener('change', (e) => cmd('anim.select', { index: Number(e.target.value) }));
     $('anim-new').addEventListener('click', async () => {

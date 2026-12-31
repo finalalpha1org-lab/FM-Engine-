@@ -756,9 +756,7 @@
           <option value="babylon">Babylon.js</option>
         </select>
         <select id="sel-physics" title="3D physics backend" style="padding:2px 4px;font-size:12px">
-          <option value="jolt">Jolt</option>
-          <option value="rapier">Rapier</option>
-          <option value="fm-ref">FM Ref</option>
+          <!-- filled from the C++ snapshot (physicsBackends) -->
         </select>
         <div class="grow"></div>
         <span class="dim" id="vp-hint"></span>
@@ -909,9 +907,7 @@
     </div>
     <div class="prop"><label for="np-physics">Physics Engine</label>
       <select id="np-physics">
-        <option value="jolt">Jolt Physics WASM</option>
-        <option value="rapier">Rapier 3D WASM</option>
-        <option value="fm-ref">FM Reference Physics</option>
+        <!-- filled from the C++ snapshot (physicsBackends) -->
       </select>
     </div>
     <div class="derr" id="np-err"></div>

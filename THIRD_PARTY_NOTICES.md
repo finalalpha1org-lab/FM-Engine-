@@ -61,6 +61,24 @@ FM Engine includes built-in **Texture Paint** and **Material Nodes** tools direc
 | `third_party/craft-fonts` | craft-fonts (fonts the two UIs embed) | `c1db6d1a8ed7` | SIL Open Font License 1.1 per family (`fonts/*/OFL.txt`) |
 | `third_party/webview` | webview/webview (fm_editor's window) | 0.12.0 `3ab4b5d72243` | MIT (Copyright (c) 2017 Serge Zaitsev, (c) 2022 Steffen André Langnes) |
 
+
+### Vendored source (copied into the repository, compiled into the engine)
+
+| Path | Project | Version | Licence |
+|---|---|---|---|
+| `third_party/Jolt` | Jolt Physics (Jorrit Rouwe), `Jolt/` directory of the release | v5.7.0 (tarball sha256 `9a0a405f2375dc4bd9f72486c56e1cbc7794c6a62e42fc48fadea45dfc93dacc`) | MIT — Copyright 2021 Jorrit Rouwe (`third_party/Jolt/LICENSE`) |
+
+- Jolt is the optional `"jolt"` backend of FM's physics API (`engine/physics/api/`,
+  `engine/physics/Backends/JoltPhysicsBackend.cpp`). It is compiled when `FM_ENABLE_JOLT` is on
+  (default: CMake option, `web-preview/build-wasm.sh`, `tools/ci/web_cpp_tests.sh`). With it off,
+  no Jolt code is built or shipped.
+- FM changes to the upstream files: `Jolt/Core/Core.h` also selects `JPH_PLATFORM_WASM` for
+  `__wasi__` (marked `// FM Engine: WASI`). The single-threaded WASI shims are FM's own headers
+  in `web-preview/wasi/`, force-included only for the Wasm build. `Jolt/Compute/{DX12,VK,MTL}` and
+  `Jolt/Renderer` are vendored but not compiled.
+- Any binary that contains Jolt (the web editor module and Jolt-enabled desktop builds) must carry
+  the MIT notice in `third_party/Jolt/LICENSE`.
+
 - `tools/build-craft-apps.sh` builds the unmodified MaterialCraft / TextureCraft desktop apps and
   CLIs (`cargo build --release --locked`, their own `Cargo.lock`) into `MaterialCraft/` and
   `TextureCraft/` beside `fm_editor`. Each folder's `docs/` carries the project's `README.md`,

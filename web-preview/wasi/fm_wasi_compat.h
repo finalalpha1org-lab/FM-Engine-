@@ -48,6 +48,11 @@ private:
     bool owns_ = false;
 };
 template <class M> struct shared_lock : unique_lock<M> { using unique_lock<M>::unique_lock; };
+// Inherited constructors do not take part in class template argument deduction,
+// so `std::shared_lock lock(m);` needs explicit guides (as with the real one).
+template <class M> shared_lock(M&) -> shared_lock<M>;
+template <class M> shared_lock(M&, defer_lock_t) -> shared_lock<M>;
+template <class M> shared_lock(M&, adopt_lock_t) -> shared_lock<M>;
 template <class... M> struct scoped_lock {
     explicit scoped_lock(M&...) {}
 };

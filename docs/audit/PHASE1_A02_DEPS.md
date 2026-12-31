@@ -44,7 +44,7 @@ No other HTML page, the player (`js/player.js`), the desktop shell or the export
 references `engine-core.js`, `FMJsEngine`, Three.js, Babylon.js, Rapier or the npm
 Jolt build.
 
-## 3. The renderer and physics selectors do nothing in the C++ editor
+## 3. The renderer and physics selectors did nothing in the C++ editor (physics: fixed in section 5)
 
 Probed against the built `fm_editor.wasm` (ABI 5) through the real loader:
 
@@ -75,14 +75,73 @@ backends that C++ can actually drive.
 | `engine/physics/BulletBackend.h` | `-DFM_ENABLE_BULLET` stub adapter. Bullet is never vendored or linked. Used only by `tests/lua_bullet_stub_test.cpp`. |
 | `third_party/` | no Jolt source |
 
-## 5. Plan for the remaining A-02 work
+## 5. Jolt Physics integration (done, A-02 step 2)
 
-1. **Jolt as an optional built-in C++ backend** (user decision: keep Jolt). Source in
+### Layout
+
+| Path | Role |
+|---|---|
+| `third_party/Jolt/` | Jolt Physics v5.7.0, the `Jolt/` directory plus `LICENSE` (MIT). One upstream edit: `Core/Core.h` also selects `JPH_PLATFORM_WASM` for `__wasi__`. |
+| `engine/physics/api/PhysicsBackend.h` | `fm::physics::PhysicsBackend`, the interface each solver implements (bodies, shapes, step, raycast, contact pairs) |
+| `engine/physics/api/CollisionSystem.h` | per-step contact pairs -> `body_entered` / `body_exited` events, the same for every backend |
+| `engine/physics/api/PhysicsWorld.h` | facade: `availableBackends()`, `defaultBackend()`, `create(id)` (no silent fallback), `step()`, `PhysicsBody` handle |
+| `engine/physics/Backends/FMPhysicsBackend.h` | `"fm"`: the existing `fm::PhysicsWorld`, always compiled |
+| `engine/physics/Backends/JoltPhysicsBackend.{h,cpp}` | `"jolt"`: only with `FM_ENABLE_JOLT=1`; thread pool on desktop, single-threaded job system on the Web |
+
+`IPhysicsWorld` was not extended: its `body(id)` returns `fm::RigidBody*`, which only the
+FM solver can provide.
+
+### Switch: `FM_ENABLE_JOLT` (default 1 / ON)
+
+| Build | How | Without Jolt |
+|---|---|---|
+| CMake | `option(FM_ENABLE_JOLT ON)` -> `fm_jolt` static library + `fm_physics_backends` interface target | `-DFM_ENABLE_JOLT=OFF` |
+| Wasm | `web-preview/build-wasm.sh` (zig objects cached in `wasm/obj/jolt/`; `JobSystemThreadPool.cpp`, `Compute/{DX12,VK,MTL}`, `Renderer/` not compiled) | `FM_ENABLE_JOLT=0` |
+| ASan tests | `tools/ci/web_cpp_tests.sh` (Jolt built once by `tools/ci/build_jolt.sh`) | `FM_ENABLE_JOLT=0` |
+| CI | `web-preview.yml` `cpp-tests` matrix `jolt: [1, 0]` | |
+
+### Project setting `physics/3d/backend`
+
+- New projects use `defaultBackend()`: `jolt` when compiled in, otherwise `fm`.
+- Older project files have no key and load as `fm`, so their behaviour does not change.
+- `fm-ref` is an alias of `fm`. Unknown or not-compiled ids are rejected with the list of
+  available backends.
+- A project file that names a backend the build lacks keeps that choice, logs a warning,
+  and **Run fails** with `cannot run: …`. FM never switches solver silently.
+- Both selectors (New Project, viewport toolbar) are filled from
+  `snapshot().physicsBackends`. Rapier is no longer offered.
+
+### Bugs found and fixed while testing both backends on the same scenarios
+
+1. **FM boxes fell through the floor** unless they sat above the floor's centre
+   (pre-existing, `fm::PhysicsWorld`). `obbOBB` put the contact point at the midpoint of
+   the two box centres. With an offset that lever arm is off-normal, so each impulse spun
+   the box until it tipped through. It now uses the centroid of the corners inside the
+   other box. The same function tested `a2 x b2` twice and never `a2 x b1`; fixed.
+   Probe at x = 1, 2, 3, -5, 5: before, y ≈ -16 after 2 s; after, y = 0.489. The 400-box
+   pile went from 396 bodies below the floor to 41 (a dense 4-layer pile in a 10×10 area
+   still loses some bodies with the FM solver, but none with Jolt).
+2. **False `body_exited`** when an FM body fell asleep on a static floor. Pairs were kept
+   only if both bodies slept; static bodies now count as at rest.
+3. **`step(dt <= 0)` / NaN dt, non-finite impulse/velocity/position** in the FM backend
+   moved time backwards or produced NaN; they are now rejected.
+4. Jolt backend: members allocated before `RegisterDefaultAllocator()` (segfault); the
+   object-vs-broadphase table built before the layers were configured (nothing collided);
+   8 MB temp allocator without fallback (abort on the 400-body pile); Jolt's default
+   `max(a,b)` restitution made a box bounce off a bouncy floor, unlike FM's `min` rule.
+   Jolt now uses FM's `min` combine rule for friction and restitution.
+
+FM physics regression check (unchanged failures before/after): `physics_correctness_test`
+30/2, `physics_stability_test` 23/1 (the same pre-existing "force cleared on wake" checks),
+`physics_hardening_test` all pass, `physics_cone_joint_test` 27/0, `physics_backend_test` 50/0.
+
+## 6. Plan for the remaining A-02 work
+
+1. *(done, section 5)* **Jolt as an optional built-in C++ backend** (user decision: keep Jolt). Source in
    `third_party/Jolt/` (MIT, pinned release). Behind `FM_ENABLE_JOLT` (CMake option,
    and a `build-wasm.sh` switch); everything must build and pass with it off. Expose it
    through the FM physics API (`PhysicsBackend` interface, `PhysicsWorld`,
-   `PhysicsBody`, `CollisionSystem`, `Backends/JoltPhysicsBackend`), reusing
-   `IPhysicsWorld` instead of adding a second parallel interface. Add the C++ project
+   `PhysicsBody`, `CollisionSystem`, `Backends/JoltPhysicsBackend`). Add the C++ project
    setting `physics/3d/backend`, with values from C++ (`fm`, plus `jolt` only when
    compiled in), and a Project Settings selector fed from that list. Test separately
    on native and Wasm.

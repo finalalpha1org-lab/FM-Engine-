@@ -100,6 +100,29 @@ f = ed.render(1280, 720); ok(f.camera[51] === 2, 'game camera mode');
 ok(ed.command('game.stop').ok, 'stop');
 ok(Math.abs(ed.snapshot().inspector.position[1] - 3) < 1e-5, 'restored after stop');
 const log = ed.drainLog(); ok(Array.isArray(log) && log.length > 0, 'log lines ' + log.length);
+// physics backends inside the real Wasm module (FM_ENABLE_JOLT decides the list)
+{
+  const ps = ed.snapshot();
+  const ids = ps.physicsBackends.map((b) => b.id);
+  const expectJolt = process.env.FM_ENABLE_JOLT !== '0';
+  ok(ids.includes('fm'), 'fm backend in wasm: ' + ids.join(','));
+  ok(ids.includes('jolt') === expectJolt, (expectJolt ? 'jolt compiled into wasm' : 'no jolt in wasm') + ': ' + ids.join(','));
+  ok(ps.physicsBackendDefault === (expectJolt ? 'jolt' : 'fm'), 'default backend ' + ps.physicsBackendDefault);
+  const bad = ed.command('project.set', { key: 'physics/3d/backend', value: 'rapier' });
+  ok(!bad.ok && /not available in this build/.test(bad.error), 'rapier rejected: ' + bad.error);
+  for (const id of ids) {
+    ok(ed.command('project.set', { key: 'physics/3d/backend', value: id }).ok, 'select ' + id);
+    ok(ed.command('game.play').ok, 'play with ' + id);
+    ok(ed.snapshot().physicsBackendActive === id, 'active backend ' + ed.snapshot().physicsBackendActive);
+    for (let i = 0; i < 180; i++) ed.tick(1 / 60);
+    ed.command('node.select', { id: ballId });
+    const p = ed.snapshot().inspector.position;
+    console.log('  wasm backend ' + id + ': ball y after 3 s = ' + p[1].toFixed(3) + ', ' + ed.snapshot().physicsDebug);
+    ok(Number.isFinite(p[1]) && p[1] < 2.0, id + ': ball fell ' + p[1]);
+    ok(ed.command('game.stop').ok, 'stop ' + id);
+  }
+  ed.command('project.set', { key: 'physics/3d/backend', value: ps.physicsBackendDefault });
+}
 // legacy ABI still works
 const x = ed.x; ok(x.fm_engine_get_entity_count() === 5, 'legacy entity count');
 // ============================ ABI v2 ======================================

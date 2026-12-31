@@ -626,7 +626,7 @@ inline bool obbOBB(const fm::Vec3& ca, const fm::Quat& qa, const fm::Vec3& ha,
     if (!testAxis(a1.cross(b0)) || !testAxis(a1.cross(b1)) ||
         !testAxis(a1.cross(b2)))
         return false;
-    if (!testAxis(a2.cross(b0)) || !testAxis(a2.cross(b2)) ||
+    if (!testAxis(a2.cross(b0)) || !testAxis(a2.cross(b1)) ||
         !testAxis(a2.cross(b2)))
         return false;
 
@@ -634,11 +634,33 @@ inline bool obbOBB(const fm::Vec3& ca, const fm::Quat& qa, const fm::Vec3& ha,
     float sign = bestAxis.dot(dc) >= 0.0f ? 1.0f : -1.0f;
     out.normal = bestAxis * sign;
     out.depth = minOverlap;
-    // Contact point: midpoint of the two box centers. For the common
-    // face-to-face (stacking) case this lies on the normal axis, so the
-    // contact-relative vector is parallel to the normal and contributes no
-    // spurious torque. (Exact manifold clipping is a later sub-step.)
-    out.point = (ca + cb) * 0.5f;
+    // Contact point: centroid of the corners of each box that lie inside the
+    // other box. For a box resting on a larger box (a floor), these are the
+    // box's bottom corners, so the point is the centre of its bottom face,
+    // directly below its centre of mass, and adds no spurious torque. The
+    // old midpoint of the two centres was only correct when the box sat
+    // above the floor's centre. Anywhere else the lever arm was off-normal:
+    // each contact impulse spun the box until it tipped through the floor.
+    // Edge-edge contacts have no corner inside; they keep the midpoint.
+    {
+        const fm::Vec3 ax[3] = {a0, a1, a2}, bx[3] = {b0, b1, b2};
+        auto inside = [](const fm::Vec3& p, const fm::Vec3& c, const fm::Vec3* axes, const fm::Vec3& h) {
+            const fm::Vec3 d = p - c;
+            const float tol = 1e-4f;
+            return std::abs(d.dot(axes[0])) <= h.x + tol && std::abs(d.dot(axes[1])) <= h.y + tol &&
+                   std::abs(d.dot(axes[2])) <= h.z + tol;
+        };
+        fm::Vec3 sum(0, 0, 0);
+        int count = 0;
+        for (int i = 0; i < 8; ++i) {
+            const float sx = (i & 1) ? 1.0f : -1.0f, sy = (i & 2) ? 1.0f : -1.0f, sz = (i & 4) ? 1.0f : -1.0f;
+            const fm::Vec3 pa = ca + a0 * (sx * ha.x) + a1 * (sy * ha.y) + a2 * (sz * ha.z);
+            if (inside(pa, cb, bx, hb)) { sum += pa; ++count; }
+            const fm::Vec3 pb = cb + b0 * (sx * hb.x) + b1 * (sy * hb.y) + b2 * (sz * hb.z);
+            if (inside(pb, ca, ax, ha)) { sum += pb; ++count; }
+        }
+        out.point = count > 0 ? sum / float(count) : (ca + cb) * 0.5f;
+    }
     return true;
 }
 
