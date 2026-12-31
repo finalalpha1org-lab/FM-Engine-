@@ -932,179 +932,191 @@ inline const char* nodeTypeGroup(const std::string& type) {
 
 // Built-in signals per class (Godot 4.x + real FM engine/ callback names), inherited down the chain.
 inline std::vector<std::string> nodeSignals(const std::string& type) {
+    // One row per class: the first row naming t wins, exactly like the if / else-if chain
+    // it replaces (168 links, past MSVC's block nesting limit: error C1061). Unused slots are null.
+    struct SignalRow { const char* types[8]; const char* signals[9]; };
+    static const SignalRow kSignals[] = {
+        {{"Node"}, {"ready", "renamed", "child_entered_tree", "child_exiting_tree", "child_order_changed", "tree_entered", "tree_exiting", "process_frame"}},
+        {{"Timer"}, {"timeout"}},
+        {{"SignalBus"}, {"signal_dispatched"}},
+        {{"EventQueueNode"}, {"event_queued", "event_processed"}},
+        {{"ResourcePreloader"}, {"resource_loaded", "preload_completed"}},
+        {{"InputMapNode"}, {"action_pressed", "action_released", "mapping_changed"}},
+        {{"GamepadNode"}, {"joy_connected", "joy_disconnected", "button_pressed", "axis_changed"}},
+        {{"TouchGestureNode"}, {"swipe", "pinch", "double_tap", "long_press"}},
+        {{"ReplayRecorderNode"}, {"recording_started", "recording_stopped", "playback_finished"}},
+        {{"SceneManager"}, {"scene_state_changed", "scene_loaded", "scene_unloaded", "stream_completed"}},
+        {{"SaveGameNode", "CloudSaveNode"}, {"save_completed", "load_completed", "save_failed"}},
+        {{"LocalizationNode"}, {"locale_changed"}},
+        {{"HTTPRequest"}, {"request_completed", "request_failed", "progress_changed"}},
+        {{"HTTPClient"}, {"connected", "response_received", "request_failed"}},
+        {{"TCPServer", "UDPServer"}, {"client_connected", "packet_received"}},
+        {{"PacketPeer"}, {"packet_received", "connection_changed"}},
+        {{"MultiplayerAPI"}, {"connected_to_server", "connection_failed", "peer_connected", "peer_disconnected", "server_disconnected"}},
+        {{"WebSocketClient"}, {"connected", "disconnected", "message_received", "error_occurred"}},
+        {{"WebSocketServer"}, {"client_connected", "client_disconnected", "message_received"}},
+        {{"WebRTCPeerNode"}, {"peer_ready", "data_received", "connection_failed"}},
+        {{"MultiplayerSpawner"}, {"spawned", "despawned"}},
+        {{"MultiplayerSynchronizer"}, {"synchronized", "delta_synchronized", "state_updated"}},
+        {{"DedicatedServerNode"}, {"peer_connected", "peer_disconnected", "server_started", "server_stopped"}},
+        {{"LobbyNode"}, {"lobby_created", "player_joined", "player_left", "lobby_ready"}},
+        {{"MatchmakingNode"}, {"match_found", "queue_cancelled", "match_failed"}},
+        {{"VoiceChatNode"}, {"speaking_started", "speaking_stopped", "muted_changed"}},
+        {{"LeaderboardNode"}, {"scores_loaded", "score_submitted"}},
+        {{"AnimationPlayer"}, {"animation_started", "animation_finished", "animation_changed", "finished"}},
+        {{"AnimationTree"}, {"state_changed", "transition_started", "transition_finished", "animation_finished"}},
+        {{"Tween"}, {"started", "step_finished", "loop_finished", "finished"}},
+        {{"CutscenePlayer", "TimelinePlayer", "SequencerNode"}, {"started", "stopped", "paused", "resumed", "finished", "track_fired", "time_changed"}},
+        {{"AnimationEventNode"}, {"event_fired"}},
+        {{"MotionMatcher"}, {"pose_matched"}},
+        {{"AudioStreamPlayer", "AudioStreamPlayer3D", "AudioStreamPlayer2D"}, {"started", "stopped", "paused", "resumed", "finished", "loop_finished", "clip_changed"}},
+        {{"MusicPlayer"}, {"state_changed", "track_started", "track_stopped", "transition_complete"}},
+        {{"AudioBusNode"}, {"volume_changed", "muted_changed"}},
+        {{"AudioEffectNode"}, {"parameter_changed", "bypass_changed"}},
+        {{"AudioEffectRecord"}, {"recording_started", "recording_stopped"}},
+        {{"AudioEffectCapture"}, {"buffer_ready"}},
+        {{"AudioSpectrumAnalyzer"}, {"beat_detected"}},
+        {{"VideoPlayer", "VideoStreamPlayer"}, {"playback_started", "playback_stopped", "finished"}},
+        {{"Viewport", "SubViewport", "SubViewport3D"}, {"size_changed", "gui_focus_changed"}},
+        {{"CanvasItem"}, {"draw", "visibility_changed", "item_rect_changed", "hidden"}},
+        {{"SceneTreeTimer"}, {"timeout"}},
+        {{"ResourceNode"}, {"changed", "setup_local_to_scene_requested"}},
+        {{"PerformanceMonitor"}, {"sample_updated"}},
+        {{"ConsoleNode"}, {"command_executed", "output_logged"}},
+        {{"EditorPluginNode"}, {"scene_changed", "selection_changed"}},
+        {{"FileAccessNode", "ConfigFileNode", "JSONStoreNode"}, {"file_loaded", "file_saved", "io_error"}},
+        {{"WorkerThreadPoolNode"}, {"task_completed", "task_failed"}},
+        {{"ExpressionNode"}, {"evaluated", "parse_error"}},
+        {{"UndoRedoNode"}, {"history_changed", "undone", "redone"}},
+        {{"AnalyticsNode"}, {"event_sent"}},
+        {{"CrashReporterNode"}, {"report_captured"}},
+        {{"ModLoaderNode"}, {"mod_loaded", "mod_unloaded"}},
+        {{"WorldEnvironment", "WeatherEnvironment", "ProceduralSkyNode", "PostProcessNode", "ShaderGlobalsNode"}, {"environment_changed"}},
+        {{"TimeOfDayNode"}, {"environment_changed", "dawn_started", "dusk_started", "day_changed"}},
+        {{"WorldPartition", "ProceduralWorld"}, {"cell_loaded", "cell_unloaded", "world_generated"}},
+        {{"SpawnerNode", "WaveSpawnerNode"}, {"entity_spawned", "wave_started", "wave_cleared"}},
+        {{"PoolManagerNode"}, {"pool_expanded", "item_acquired", "item_released"}},
+        {{"GameStateNode"}, {"game_state_changed", "match_started", "match_ended"}},
+        {{"DialogueNode"}, {"dialogue_started", "dialogue_ended", "text_changed", "branch_selected"}},
+        {{"QuestNode", "ObjectiveNode"}, {"quest_started", "quest_completed", "quest_failed", "objective_updated"}},
+        {{"CombatNode"}, {"damage_taken", "health_changed", "combo_changed", "hit_landed", "died"}},
+        {{"StatusEffectsNode"}, {"effect_applied", "effect_removed", "dot_damage", "regen_heal"}},
+        {{"StatsNode"}, {"stat_changed", "modifier_added", "modifier_removed"}},
+        {{"InventoryNode"}, {"item_added", "item_removed", "item_equipped", "inventory_changed"}},
+        {{"LootTableNode"}, {"loot_rolled"}},
+        {{"LootDropNode"}, {"picked_up", "expired"}},
+        {{"DamageDealerNode"}, {"damage_dealt"}},
+        {{"HurtboxNode"}, {"hit_received", "invulnerability_ended"}},
+        {{"ComboTrackerNode"}, {"combo_step", "combo_broken"}},
+        {{"ScoreManagerNode"}, {"score_changed", "high_score_beaten"}},
+        {{"CraftingNode"}, {"item_crafted", "recipe_unlocked"}},
+        {{"EconomyNode"}, {"balance_changed", "purchase_completed", "purchase_failed"}},
+        {{"SkillProgressionNode"}, {"xp_gained", "level_up", "skill_unlocked"}},
+        {{"FactionNode"}, {"reputation_changed"}},
+        {{"AchievementNode"}, {"achievement_unlocked", "progress_updated"}},
+        {{"ProjectileManagerNode"}, {"projectile_fired", "projectile_impact"}},
+        {{"StateMachineNode"}, {"state_entered", "state_exited", "transition_completed"}},
+        {{"BehaviorTreeNode"}, {"tick_completed", "node_succeeded", "node_failed"}},
+        {{"UtilityAINode", "GOAPAgentNode"}, {"plan_changed", "action_selected"}},
+        {{"SteeringControllerNode", "CrowdManagerNode"}, {"steering_updated"}},
+        {{"BlackboardNode"}, {"value_changed"}},
+        {{"AIPerceptionNode"}, {"target_sensed", "target_lost", "sound_heard"}},
+        {{"PathfinderNode"}, {"path_computed", "path_failed"}},
+        {{"Node3D", "Node2D"}, {"visibility_changed", "transform_changed"}},
+        {{"VisualInstance3D", "GeometryInstance3D"}, {"material_changed"}},
+        {{"CSGShape3D"}, {"csg_rebuilt"}},
+        {{"Light3D", "Light2D"}, {"light_changed"}},
+        {{"VisibleOnScreenNotifier3D", "VisibleOnScreenNotifier2D"}, {"screen_entered", "screen_exited"}},
+        {{"Checkpoint3D", "Checkpoint2D"}, {"checkpoint_reached"}},
+        {{"Portal3D"}, {"entity_teleported"}},
+        {{"LODGroup3D"}, {"lod_changed"}},
+        {{"GridMap"}, {"cell_changed", "map_rebuilt"}},
+        {{"CollisionObject3D", "CollisionObject2D"}, {"input_event", "mouse_entered", "mouse_exited"}},
+        {{"PhysicsBody3D", "PhysicsBody2D"}, {"body_entered", "body_exited"}},
+        {{"StaticBody3D", "StaticBody2D", "AnimatableBody3D", "AnimatableBody2D", "SoftBody3D", "Cloth3D", "SpringPlatform2D"}, {"body_entered", "body_exited", "input_event"}},
+        {{"RigidBody3D", "RigidBody2D"}, {"body_entered", "body_exited", "sleeping_state_changed", "input_event"}},
+        {{"CharacterBody3D", "CharacterBody2D"}, {"body_entered", "body_exited", "grounded_changed", "jumped"}},
+        {{"VehicleBody3D"}, {"body_entered", "body_exited", "wheel_slip_changed"}},
+        {{"Destructible3D"}, {"fractured", "piece_detached", "body_entered"}},
+        {{"Ragdoll3D"}, {"ragdoll_activated", "body_entered"}},
+        {{"Area3D", "Area2D"}, {"body_entered", "body_exited", "area_entered", "area_exited", "mouse_entered", "mouse_exited"}},
+        {{"Joint3D", "Joint2D"}, {"joint_broken"}},
+        {{"RayCast3D", "RayCast2D", "ShapeCast3D", "ShapeCast2D"}, {"hit_changed", "target_entered", "target_exited"}},
+        {{"Camera3D"}, {"current_changed", "shake_finished"}},
+        {{"CameraShake3D", "ScreenShake2D"}, {"shake_started", "shake_finished"}},
+        {{"Camera2D"}, {"current_changed", "zoom_changed"}},
+        {{"DirectionalLight3D", "PointLight3D", "SpotLight3D", "PointLight2D", "DirectionalLight2D"}, {"light_changed"}},
+        {{"GPUParticles3D", "CPUParticles3D", "CPUParticles2D", "GPUParticles2D"}, {"emission_started", "finished"}},
+        {{"Terrain3D"}, {"chunk_loaded", "height_changed"}},
+        {{"Path3D", "Path2D"}, {"curve_changed"}},
+        {{"PathFollow3D", "PathFollow2D"}, {"path_completed"}},
+        {{"NavigationRegion3D", "NavigationRegion2D"}, {"navigation_mesh_changed", "bake_finished"}},
+        {{"NavigationAgent3D", "NavigationAgent2D"}, {"target_reached", "path_changed", "navigation_finished", "velocity_computed", "link_reached"}},
+        {{"NavigationLink3D", "NavigationLink2D"}, {"link_traversed"}},
+        {{"Skeleton3D", "Skeleton2D"}, {"pose_updated"}},
+        {{"SkeletonModifier3D", "SkeletonModification2D"}, {"modification_processed"}},
+        {{"IKSolver3D"}, {"target_reached"}},
+        {{"BlendShape3D"}, {"weight_changed"}},
+        {{"AudioOcclusion3D"}, {"occlusion_changed"}},
+        {{"AudioReverbZone3D"}, {"zone_entered", "zone_exited"}},
+        {{"XROrigin3D"}, {"session_started", "session_ended"}},
+        {{"XRController3D"}, {"button_pressed", "button_released", "trigger_changed"}},
+        {{"XRAnchor3D"}, {"anchor_updated", "anchor_lost"}},
+        {{"OpenXRHand", "OpenXRFaceTracker"}, {"tracking_updated"}},
+        {{"Sprite2D", "Sprite3D"}, {"texture_changed"}},
+        {{"AnimatedSprite2D", "AnimatedSprite3D"}, {"animation_changed", "animation_finished", "frame_changed"}},
+        {{"TileMap2D"}, {"cell_changed", "map_rebuilt"}},
+        {{"TouchScreenButton"}, {"pressed", "released"}},
+        {{"TouchJoystick2D", "VirtualJoystickUI"}, {"axis_changed", "released"}},
+        {{"CanvasLayer"}, {"visibility_changed"}},
+        {{"Control"}, {"visibility_changed", "mouse_entered", "mouse_exited", "focus_entered", "focus_exited", "resized", "gui_input", "minimum_size_changed"}},
+        {{"BaseButton", "Button"}, {"pressed", "button_down", "button_up", "toggled"}},
+        {{"Range"}, {"value_changed", "changed"}},
+        {{"Container"}, {"sort_children"}},
+        {{"ColorPicker"}, {"color_changed", "preset_added", "preset_removed"}},
+        {{"CheckBox"}, {"toggled"}},
+        {{"HSlider", "VSlider", "Slider2D"}, {"value_changed", "drag_started", "drag_ended"}},
+        {{"HScrollBar", "VScrollBar", "SpinBox", "ProgressBar"}, {"value_changed"}},
+        {{"TabContainer"}, {"tab_changed", "tab_selected"}},
+        {{"SplitContainer"}, {"dragged"}},
+        {{"FoldableContainer"}, {"folding_changed"}},
+        {{"LineEdit"}, {"text_changed", "text_submitted"}},
+        {{"TextEdit"}, {"text_changed", "caret_changed"}},
+        {{"CodeEdit"}, {"breakpoint_toggled", "symbol_lookup"}},
+        {{"Label", "RichTextLabel"}, {"text_changed", "meta_clicked"}},
+        {{"OptionButton"}, {"item_selected", "item_focused"}},
+        {{"ColorPickerButton"}, {"color_changed", "popup_closed"}},
+        {{"ItemList"}, {"item_selected", "item_activated"}},
+        {{"Tree"}, {"item_selected", "item_collapsed", "item_activated"}},
+        {{"GraphEdit"}, {"connection_request", "disconnection_request", "node_selected"}},
+        {{"GraphNode"}, {"dragged", "resize_request", "close_request"}},
+        {{"CarouselContainer"}, {"slide_changed"}},
+        {{"ToastNotification", "Snackbar"}, {"shown", "dismissed", "action_clicked"}},
+        {{"KeybindButton"}, {"binding_changed"}},
+        {{"CurveEditor", "GradientEditor"}, {"curve_changed"}},
+        {{"TimelineControl"}, {"scrubbed", "keyframe_selected"}},
+        {{"DialogBoxUI"}, {"choice_selected", "dialogue_finished"}},
+        {{"InventoryGridUI"}, {"slot_clicked", "item_dropped"}},
+        {{"ChatBoxUI"}, {"message_submitted"}},
+        {{"Popup"}, {"about_to_popup", "popup_hide"}},
+        {{"PopupMenu"}, {"id_pressed", "index_pressed"}},
+        {{"Window"}, {"close_requested", "size_changed", "about_to_popup"}},
+        {{"AcceptDialog"}, {"confirmed"}},
+        {{"ConfirmationDialog"}, {"canceled"}},
+        {{"FileDialog"}, {"file_selected", "dir_selected"}},
+    };
     std::vector<std::string> out;
     std::vector<const NodeTypeInfo*> chain;
     for (const NodeTypeInfo* i = findNodeType(type); i; i = (*i->base ? findNodeType(i->base) : nullptr)) chain.push_back(i);
     for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
         std::string t = (*it)->type;
-        if (t == "Node") out.insert(out.end(), {"ready", "renamed", "child_entered_tree", "child_exiting_tree", "child_order_changed", "tree_entered", "tree_exiting", "process_frame"});
-        else if (t == "Timer") out.push_back("timeout");
-        else if (t == "SignalBus") out.push_back("signal_dispatched");
-        else if (t == "EventQueueNode") out.insert(out.end(), {"event_queued", "event_processed"});
-        else if (t == "ResourcePreloader") out.insert(out.end(), {"resource_loaded", "preload_completed"});
-        else if (t == "InputMapNode") out.insert(out.end(), {"action_pressed", "action_released", "mapping_changed"});
-        else if (t == "GamepadNode") out.insert(out.end(), {"joy_connected", "joy_disconnected", "button_pressed", "axis_changed"});
-        else if (t == "TouchGestureNode") out.insert(out.end(), {"swipe", "pinch", "double_tap", "long_press"});
-        else if (t == "ReplayRecorderNode") out.insert(out.end(), {"recording_started", "recording_stopped", "playback_finished"});
-        else if (t == "SceneManager") out.insert(out.end(), {"scene_state_changed", "scene_loaded", "scene_unloaded", "stream_completed"});
-        else if (t == "SaveGameNode" || t == "CloudSaveNode") out.insert(out.end(), {"save_completed", "load_completed", "save_failed"});
-        else if (t == "LocalizationNode") out.push_back("locale_changed");
-        else if (t == "HTTPRequest") out.insert(out.end(), {"request_completed", "request_failed", "progress_changed"});
-        else if (t == "HTTPClient") out.insert(out.end(), {"connected", "response_received", "request_failed"});
-        else if (t == "TCPServer" || t == "UDPServer") out.insert(out.end(), {"client_connected", "packet_received"});
-        else if (t == "PacketPeer") out.insert(out.end(), {"packet_received", "connection_changed"});
-        else if (t == "MultiplayerAPI") out.insert(out.end(), {"connected_to_server", "connection_failed", "peer_connected", "peer_disconnected", "server_disconnected"});
-        else if (t == "WebSocketClient") out.insert(out.end(), {"connected", "disconnected", "message_received", "error_occurred"});
-        else if (t == "WebSocketServer") out.insert(out.end(), {"client_connected", "client_disconnected", "message_received"});
-        else if (t == "WebRTCPeerNode") out.insert(out.end(), {"peer_ready", "data_received", "connection_failed"});
-        else if (t == "MultiplayerSpawner") out.insert(out.end(), {"spawned", "despawned"});
-        else if (t == "MultiplayerSynchronizer") out.insert(out.end(), {"synchronized", "delta_synchronized", "state_updated"});
-        else if (t == "DedicatedServerNode") out.insert(out.end(), {"peer_connected", "peer_disconnected", "server_started", "server_stopped"});
-        else if (t == "LobbyNode") out.insert(out.end(), {"lobby_created", "player_joined", "player_left", "lobby_ready"});
-        else if (t == "MatchmakingNode") out.insert(out.end(), {"match_found", "queue_cancelled", "match_failed"});
-        else if (t == "VoiceChatNode") out.insert(out.end(), {"speaking_started", "speaking_stopped", "muted_changed"});
-        else if (t == "LeaderboardNode") out.insert(out.end(), {"scores_loaded", "score_submitted"});
-        else if (t == "AnimationPlayer") out.insert(out.end(), {"animation_started", "animation_finished", "animation_changed", "finished"});
-        else if (t == "AnimationTree") out.insert(out.end(), {"state_changed", "transition_started", "transition_finished", "animation_finished"});
-        else if (t == "Tween") out.insert(out.end(), {"started", "step_finished", "loop_finished", "finished"});
-        else if (t == "CutscenePlayer" || t == "TimelinePlayer" || t == "SequencerNode") out.insert(out.end(), {"started", "stopped", "paused", "resumed", "finished", "track_fired", "time_changed"});
-        else if (t == "AnimationEventNode") out.push_back("event_fired");
-        else if (t == "MotionMatcher") out.push_back("pose_matched");
-        else if (t == "AudioStreamPlayer" || t == "AudioStreamPlayer3D" || t == "AudioStreamPlayer2D") out.insert(out.end(), {"started", "stopped", "paused", "resumed", "finished", "loop_finished", "clip_changed"});
-        else if (t == "MusicPlayer") out.insert(out.end(), {"state_changed", "track_started", "track_stopped", "transition_complete"});
-        else if (t == "AudioBusNode") out.insert(out.end(), {"volume_changed", "muted_changed"});
-        else if (t == "AudioEffectNode") out.insert(out.end(), {"parameter_changed", "bypass_changed"});
-        else if (t == "AudioEffectRecord") out.insert(out.end(), {"recording_started", "recording_stopped"});
-        else if (t == "AudioEffectCapture") out.push_back("buffer_ready");
-        else if (t == "AudioSpectrumAnalyzer") out.push_back("beat_detected");
-        else if (t == "VideoPlayer" || t == "VideoStreamPlayer") out.insert(out.end(), {"playback_started", "playback_stopped", "finished"});
-        else if (t == "Viewport" || t == "SubViewport" || t == "SubViewport3D") out.insert(out.end(), {"size_changed", "gui_focus_changed"});
-        else if (t == "CanvasItem") out.insert(out.end(), {"draw", "visibility_changed", "item_rect_changed", "hidden"});
-        else if (t == "SceneTreeTimer") out.push_back("timeout");
-        else if (t == "ResourceNode") out.insert(out.end(), {"changed", "setup_local_to_scene_requested"});
-        else if (t == "PerformanceMonitor") out.push_back("sample_updated");
-        else if (t == "ConsoleNode") out.insert(out.end(), {"command_executed", "output_logged"});
-        else if (t == "EditorPluginNode") out.insert(out.end(), {"scene_changed", "selection_changed"});
-        else if (t == "FileAccessNode" || t == "ConfigFileNode" || t == "JSONStoreNode") out.insert(out.end(), {"file_loaded", "file_saved", "io_error"});
-        else if (t == "WorkerThreadPoolNode") out.insert(out.end(), {"task_completed", "task_failed"});
-        else if (t == "ExpressionNode") out.insert(out.end(), {"evaluated", "parse_error"});
-        else if (t == "UndoRedoNode") out.insert(out.end(), {"history_changed", "undone", "redone"});
-        else if (t == "AnalyticsNode") out.push_back("event_sent");
-        else if (t == "CrashReporterNode") out.push_back("report_captured");
-        else if (t == "ModLoaderNode") out.insert(out.end(), {"mod_loaded", "mod_unloaded"});
-        else if (t == "WorldEnvironment" || t == "WeatherEnvironment" || t == "ProceduralSkyNode" || t == "PostProcessNode" || t == "ShaderGlobalsNode") out.push_back("environment_changed");
-        else if (t == "TimeOfDayNode") out.insert(out.end(), {"environment_changed", "dawn_started", "dusk_started", "day_changed"});
-        else if (t == "WorldPartition" || t == "ProceduralWorld") out.insert(out.end(), {"cell_loaded", "cell_unloaded", "world_generated"});
-        else if (t == "SpawnerNode" || t == "WaveSpawnerNode") out.insert(out.end(), {"entity_spawned", "wave_started", "wave_cleared"});
-        else if (t == "PoolManagerNode") out.insert(out.end(), {"pool_expanded", "item_acquired", "item_released"});
-        else if (t == "GameStateNode") out.insert(out.end(), {"game_state_changed", "match_started", "match_ended"});
-        else if (t == "DialogueNode") out.insert(out.end(), {"dialogue_started", "dialogue_ended", "text_changed", "branch_selected"});
-        else if (t == "QuestNode" || t == "ObjectiveNode") out.insert(out.end(), {"quest_started", "quest_completed", "quest_failed", "objective_updated"});
-        else if (t == "CombatNode") out.insert(out.end(), {"damage_taken", "health_changed", "combo_changed", "hit_landed", "died"});
-        else if (t == "StatusEffectsNode") out.insert(out.end(), {"effect_applied", "effect_removed", "dot_damage", "regen_heal"});
-        else if (t == "StatsNode") out.insert(out.end(), {"stat_changed", "modifier_added", "modifier_removed"});
-        else if (t == "InventoryNode") out.insert(out.end(), {"item_added", "item_removed", "item_equipped", "inventory_changed"});
-        else if (t == "LootTableNode") out.push_back("loot_rolled");
-        else if (t == "LootDropNode") out.insert(out.end(), {"picked_up", "expired"});
-        else if (t == "DamageDealerNode") out.push_back("damage_dealt");
-        else if (t == "HurtboxNode") out.insert(out.end(), {"hit_received", "invulnerability_ended"});
-        else if (t == "ComboTrackerNode") out.insert(out.end(), {"combo_step", "combo_broken"});
-        else if (t == "ScoreManagerNode") out.insert(out.end(), {"score_changed", "high_score_beaten"});
-        else if (t == "CraftingNode") out.insert(out.end(), {"item_crafted", "recipe_unlocked"});
-        else if (t == "EconomyNode") out.insert(out.end(), {"balance_changed", "purchase_completed", "purchase_failed"});
-        else if (t == "SkillProgressionNode") out.insert(out.end(), {"xp_gained", "level_up", "skill_unlocked"});
-        else if (t == "FactionNode") out.push_back("reputation_changed");
-        else if (t == "AchievementNode") out.insert(out.end(), {"achievement_unlocked", "progress_updated"});
-        else if (t == "ProjectileManagerNode") out.insert(out.end(), {"projectile_fired", "projectile_impact"});
-        else if (t == "StateMachineNode") out.insert(out.end(), {"state_entered", "state_exited", "transition_completed"});
-        else if (t == "BehaviorTreeNode") out.insert(out.end(), {"tick_completed", "node_succeeded", "node_failed"});
-        else if (t == "UtilityAINode" || t == "GOAPAgentNode") out.insert(out.end(), {"plan_changed", "action_selected"});
-        else if (t == "SteeringControllerNode" || t == "CrowdManagerNode") out.push_back("steering_updated");
-        else if (t == "BlackboardNode") out.push_back("value_changed");
-        else if (t == "AIPerceptionNode") out.insert(out.end(), {"target_sensed", "target_lost", "sound_heard"});
-        else if (t == "PathfinderNode") out.insert(out.end(), {"path_computed", "path_failed"});
-        else if (t == "Node3D" || t == "Node2D") out.insert(out.end(), {"visibility_changed", "transform_changed"});
-        else if (t == "VisualInstance3D" || t == "GeometryInstance3D") out.push_back("material_changed");
-        else if (t == "CSGShape3D") out.push_back("csg_rebuilt");
-        else if (t == "Light3D" || t == "Light2D") out.push_back("light_changed");
-        else if (t == "VisibleOnScreenNotifier3D" || t == "VisibleOnScreenNotifier2D") out.insert(out.end(), {"screen_entered", "screen_exited"});
-        else if (t == "Checkpoint3D" || t == "Checkpoint2D") out.push_back("checkpoint_reached");
-        else if (t == "Portal3D") out.push_back("entity_teleported");
-        else if (t == "LODGroup3D") out.push_back("lod_changed");
-        else if (t == "GridMap") out.insert(out.end(), {"cell_changed", "map_rebuilt"});
-        else if (t == "CollisionObject3D" || t == "CollisionObject2D") out.insert(out.end(), {"input_event", "mouse_entered", "mouse_exited"});
-        else if (t == "PhysicsBody3D" || t == "PhysicsBody2D") out.insert(out.end(), {"body_entered", "body_exited"});
-        else if (t == "StaticBody3D" || t == "StaticBody2D" || t == "AnimatableBody3D" || t == "AnimatableBody2D" || t == "SoftBody3D" || t == "Cloth3D" || t == "SpringPlatform2D") out.insert(out.end(), {"body_entered", "body_exited", "input_event"});
-        else if (t == "RigidBody3D" || t == "RigidBody2D") out.insert(out.end(), {"body_entered", "body_exited", "sleeping_state_changed", "input_event"});
-        else if (t == "CharacterBody3D" || t == "CharacterBody2D") out.insert(out.end(), {"body_entered", "body_exited", "grounded_changed", "jumped"});
-        else if (t == "VehicleBody3D") out.insert(out.end(), {"body_entered", "body_exited", "wheel_slip_changed"});
-        else if (t == "Destructible3D") out.insert(out.end(), {"fractured", "piece_detached", "body_entered"});
-        else if (t == "Ragdoll3D") out.insert(out.end(), {"ragdoll_activated", "body_entered"});
-        else if (t == "Area3D" || t == "Area2D") out.insert(out.end(), {"body_entered", "body_exited", "area_entered", "area_exited", "mouse_entered", "mouse_exited"});
-        else if (t == "Joint3D" || t == "Joint2D") out.push_back("joint_broken");
-        else if (t == "RayCast3D" || t == "RayCast2D" || t == "ShapeCast3D" || t == "ShapeCast2D") out.insert(out.end(), {"hit_changed", "target_entered", "target_exited"});
-        else if (t == "Camera3D") out.insert(out.end(), {"current_changed", "shake_finished"});
-        else if (t == "CameraShake3D" || t == "ScreenShake2D") out.insert(out.end(), {"shake_started", "shake_finished"});
-        else if (t == "Camera2D") out.insert(out.end(), {"current_changed", "zoom_changed"});
-        else if (t == "DirectionalLight3D" || t == "PointLight3D" || t == "SpotLight3D" || t == "PointLight2D" || t == "DirectionalLight2D") out.push_back("light_changed");
-        else if (t == "GPUParticles3D" || t == "CPUParticles3D" || t == "CPUParticles2D" || t == "GPUParticles2D") out.insert(out.end(), {"emission_started", "finished"});
-        else if (t == "Terrain3D") out.insert(out.end(), {"chunk_loaded", "height_changed"});
-        else if (t == "Path3D" || t == "Path2D") out.push_back("curve_changed");
-        else if (t == "PathFollow3D" || t == "PathFollow2D") out.push_back("path_completed");
-        else if (t == "NavigationRegion3D" || t == "NavigationRegion2D") out.insert(out.end(), {"navigation_mesh_changed", "bake_finished"});
-        else if (t == "NavigationAgent3D" || t == "NavigationAgent2D") out.insert(out.end(), {"target_reached", "path_changed", "navigation_finished", "velocity_computed", "link_reached"});
-        else if (t == "NavigationLink3D" || t == "NavigationLink2D") out.push_back("link_traversed");
-        else if (t == "Skeleton3D" || t == "Skeleton2D") out.push_back("pose_updated");
-        else if (t == "SkeletonModifier3D" || t == "SkeletonModification2D") out.push_back("modification_processed");
-        else if (t == "IKSolver3D") out.push_back("target_reached");
-        else if (t == "BlendShape3D") out.push_back("weight_changed");
-        else if (t == "AudioOcclusion3D") out.push_back("occlusion_changed");
-        else if (t == "AudioReverbZone3D") out.insert(out.end(), {"zone_entered", "zone_exited"});
-        else if (t == "XROrigin3D") out.insert(out.end(), {"session_started", "session_ended"});
-        else if (t == "XRController3D") out.insert(out.end(), {"button_pressed", "button_released", "trigger_changed"});
-        else if (t == "XRAnchor3D") out.insert(out.end(), {"anchor_updated", "anchor_lost"});
-        else if (t == "OpenXRHand" || t == "OpenXRFaceTracker") out.push_back("tracking_updated");
-        else if (t == "Sprite2D" || t == "Sprite3D") out.push_back("texture_changed");
-        else if (t == "AnimatedSprite2D" || t == "AnimatedSprite3D") out.insert(out.end(), {"animation_changed", "animation_finished", "frame_changed"});
-        else if (t == "TileMap2D") out.insert(out.end(), {"cell_changed", "map_rebuilt"});
-        else if (t == "TouchScreenButton") out.insert(out.end(), {"pressed", "released"});
-        else if (t == "TouchJoystick2D" || t == "VirtualJoystickUI") out.insert(out.end(), {"axis_changed", "released"});
-        else if (t == "CanvasLayer") out.push_back("visibility_changed");
-        else if (t == "Control") out.insert(out.end(), {"visibility_changed", "mouse_entered", "mouse_exited", "focus_entered", "focus_exited", "resized", "gui_input", "minimum_size_changed"});
-        else if (t == "BaseButton" || t == "Button") out.insert(out.end(), {"pressed", "button_down", "button_up", "toggled"});
-        else if (t == "Range") out.insert(out.end(), {"value_changed", "changed"});
-        else if (t == "Container") out.push_back("sort_children");
-        else if (t == "ColorPicker") out.insert(out.end(), {"color_changed", "preset_added", "preset_removed"});
-        else if (t == "CheckBox") out.push_back("toggled");
-        else if (t == "HSlider" || t == "VSlider" || t == "Slider2D") out.insert(out.end(), {"value_changed", "drag_started", "drag_ended"});
-        else if (t == "HScrollBar" || t == "VScrollBar" || t == "SpinBox" || t == "ProgressBar") out.push_back("value_changed");
-        else if (t == "TabContainer") out.insert(out.end(), {"tab_changed", "tab_selected"});
-        else if (t == "SplitContainer") out.push_back("dragged");
-        else if (t == "FoldableContainer") out.push_back("folding_changed");
-        else if (t == "LineEdit") out.insert(out.end(), {"text_changed", "text_submitted"});
-        else if (t == "TextEdit") out.insert(out.end(), {"text_changed", "caret_changed"});
-        else if (t == "CodeEdit") out.insert(out.end(), {"breakpoint_toggled", "symbol_lookup"});
-        else if (t == "Label" || t == "RichTextLabel") out.insert(out.end(), {"text_changed", "meta_clicked"});
-        else if (t == "OptionButton") out.insert(out.end(), {"item_selected", "item_focused"});
-        else if (t == "ColorPickerButton") out.insert(out.end(), {"color_changed", "popup_closed"});
-        else if (t == "ItemList") out.insert(out.end(), {"item_selected", "item_activated"});
-        else if (t == "Tree") out.insert(out.end(), {"item_selected", "item_collapsed", "item_activated"});
-        else if (t == "GraphEdit") out.insert(out.end(), {"connection_request", "disconnection_request", "node_selected"});
-        else if (t == "GraphNode") out.insert(out.end(), {"dragged", "resize_request", "close_request"});
-        else if (t == "CarouselContainer") out.push_back("slide_changed");
-        else if (t == "ToastNotification" || t == "Snackbar") out.insert(out.end(), {"shown", "dismissed", "action_clicked"});
-        else if (t == "KeybindButton") out.push_back("binding_changed");
-        else if (t == "CurveEditor" || t == "GradientEditor") out.push_back("curve_changed");
-        else if (t == "TimelineControl") out.insert(out.end(), {"scrubbed", "keyframe_selected"});
-        else if (t == "DialogBoxUI") out.insert(out.end(), {"choice_selected", "dialogue_finished"});
-        else if (t == "InventoryGridUI") out.insert(out.end(), {"slot_clicked", "item_dropped"});
-        else if (t == "ChatBoxUI") out.push_back("message_submitted");
-        else if (t == "Popup") out.insert(out.end(), {"about_to_popup", "popup_hide"});
-        else if (t == "PopupMenu") out.insert(out.end(), {"id_pressed", "index_pressed"});
-        else if (t == "Window") out.insert(out.end(), {"close_requested", "size_changed", "about_to_popup"});
-        else if (t == "AcceptDialog") out.push_back("confirmed");
-        else if (t == "ConfirmationDialog") out.push_back("canceled");
-        else if (t == "FileDialog") out.insert(out.end(), {"file_selected", "dir_selected"});
+        for (const SignalRow& row : kSignals) {
+            bool match = false;
+            for (const char* const* ty = row.types; *ty && !match; ++ty) match = (t == *ty);
+            if (!match) continue;
+            for (const char* const* s = row.signals; *s; ++s) out.push_back(*s);
+            break;
+        }
     }
     return out;
 }
