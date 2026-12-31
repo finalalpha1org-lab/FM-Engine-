@@ -40,6 +40,7 @@
 
   function create(hostEl, api) {
     let bridge = null, bridgeError = '', loading = false;
+    let builtinFallback = null;
     let session = null;          // MaterialCraft session.inspect result
     let catalog = [];            // library.list
     let byDef = new Map();
@@ -479,11 +480,27 @@
     function render() {
       if (hostEl.hidden) return;
       if (!bridge) {
+        if (!loading && bridgeError && typeof api.createBuiltinFallback === 'function') {
+          if (!builtinFallback) {
+            builtinFallback = api.createBuiltinFallback();
+            if (builtinFallback && builtinFallback.el) msg.replaceChildren(builtinFallback.el);
+          }
+          hostEl.classList.add('mcn-fallback');
+          fill(bar,
+            el('span', { class: 'mcn-title', text: 'MaterialCraft Node Graph' }),
+            el('span', { class: 'craft-ver mono', text: 'Built-in · 36 Nodes' }),
+            el('span', { class: 'grow' }),
+            el('button', { text: 'Retry WASM', title: 'Check for optional external MaterialCraft WASM bridge', onclick: () => { bridgeError = ''; ensureBridge(); } }));
+          msg.hidden = false;
+          if (builtinFallback && builtinFallback.onShow) builtinFallback.onShow();
+          return;
+        }
+        hostEl.classList.remove('mcn-fallback');
         fill(bar, el('span', { class: 'mcn-title', text: 'MaterialCraft node graph (built in)' }));
         fill(lib); fill(props); layer.replaceChildren(); wires.replaceChildren();
         msg.hidden = false;
         fill(msg, loading
-          ? el('div', { class: 'craft-missing', text: 'Loading the MaterialCraft engine (wasm)…' })
+          ? el('div', { class: 'craft-missing', text: 'Loading the MaterialCraft engine…' })
           : el('div', { class: 'craft-missing' },
             el('h3', { text: 'The MaterialCraft engine is not available in this build' }),
             el('p', { class: 'mono', text: bridgeError }),
@@ -492,6 +509,7 @@
             el('button', { text: 'Retry', onclick: () => { bridgeError = ''; ensureBridge(); } })));
         return;
       }
+      hostEl.classList.remove('mcn-fallback');
       msg.hidden = true;
       renderBar(); renderLib(); renderGraph(); renderProps(); renderTc();
     }
@@ -503,6 +521,10 @@
       get texturecraft() { return tc; },
       // exposed for tests
       _state: () => ({ session, selected, docPath, view }),
+      dispose() {
+        if (builtinFallback && typeof builtinFallback.dispose === 'function') builtinFallback.dispose();
+        builtinFallback = null;
+      },
     };
   }
 

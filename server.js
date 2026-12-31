@@ -19,6 +19,24 @@ app.get('/api/health', (_req, res) => {
   });
 });
 
+function craftAppHasWasm(appDir) {
+  try {
+    const dir = path.join(WEB_ROOT, 'craft', appDir);
+    if (!fs.existsSync(dir)) return false;
+    return fs.readdirSync(dir).some((f) => f.endsWith('.wasm'));
+  } catch (_) {
+    return false;
+  }
+}
+
+app.get('/api/craft-status', (_req, res) => {
+  res.json({
+    ok: true,
+    texturecraft: craftAppHasWasm('texturecraft'),
+    materialcraft: craftAppHasWasm('materialcraft'),
+  });
+});
+
 // Serve the existing web-preview editor UI and JS modules directly.
 app.use(express.static(WEB_ROOT, {
   etag: false,
@@ -40,8 +58,8 @@ app.use(express.static(WEB_ROOT, {
   },
 }));
 
-// Never return HTML fallback for missing JS/CSS/vendor/craft asset files (prevents MIME type errors).
-app.get(['/vendor/*', '/js/*', '/craft/*', '*.js', '*.mjs', '*.css', '*.wasm', '*.ttf', '*.hdr'], (_req, res) => {
+// Never return HTML fallback for missing JS/CSS/vendor/craft/wasm asset files (prevents MIME type and JSON parse errors).
+app.get(['/vendor/*', '/js/*', '/craft/*', '/wasm/*', '*.js', '*.mjs', '*.css', '*.wasm', '*.ttf', '*.hdr'], (_req, res) => {
   res.status(404).type('text/plain').send('Asset not found');
 });
 

@@ -17,6 +17,7 @@ EaseType,2,engine/animation/AnimationPlayer.h engine/animation/Tween.h
 Engine,2,engine/core/Engine.h engine/physics/VehiclePhysics.h
 Entity,2,engine/ecs/ECS.h engine/ecs/Entity.h
 EntityHash,2,engine/ecs/ECS.h engine/ecs/Entity.h
+Entry,2,engine/core/DirAccess.h engine/material/MaterialCraftBridge.h
 Fragment,2,engine/physics/ChaosPhysics.h engine/physics/RagdollDestruction.h
 JobSystem,2,engine/core/JobSystem.h engine/core/ThreadPool.h
 Joint,2,engine/physics/Constraints.h engine/physics/Constraints3D.h

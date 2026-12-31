@@ -57,26 +57,30 @@
 
   // ---- Brush Presets (storytold/texturecraft crates/paint/src/presets.rs) ----
   const BRUSH_PRESETS = [
-    { id: 'basic_hard', label: 'Hard',      cat: 'Basic',   alpha: 'round',   hardness: 0.95, flow: 1.00, spacing: 0.12, followPath: false, jSize: 0.00, jAngle: 0.00, jPos: 0.00 },
-    { id: 'basic_soft', label: 'Soft',      cat: 'Basic',   alpha: 'round',   hardness: 0.00, flow: 0.60, spacing: 0.12, followPath: false, jSize: 0.00, jAngle: 0.00, jPos: 0.00 },
-    { id: 'airbrush',   label: 'Airbrush',  cat: 'Basic',   alpha: 'round',   hardness: 0.00, flow: 0.12, spacing: 0.04, followPath: false, jSize: 0.00, jAngle: 0.00, jPos: 0.00 },
-    { id: 'square',     label: 'Square',    cat: 'Basic',   alpha: 'square',  hardness: 0.90, flow: 1.00, spacing: 0.12, followPath: true,  jSize: 0.00, jAngle: 0.00, jPos: 0.00 },
-    { id: 'dots',       label: 'Dots',      cat: 'Basic',   alpha: 'round',   hardness: 0.90, flow: 1.00, spacing: 1.60, followPath: false, jSize: 0.00, jAngle: 0.00, jPos: 0.00 },
-    { id: 'dry_brush',  label: 'Dry Brush', cat: 'Wear',    alpha: 'streaks', hardness: 0.45, flow: 0.50, spacing: 0.04, followPath: true,  jSize: 0.00, jAngle: 0.00, jPos: 0.00 },
-    { id: 'chalk',      label: 'Chalk',     cat: 'Wear',    alpha: 'grunge',  hardness: 0.50, flow: 0.70, spacing: 0.15, followPath: false, jSize: 0.00, jAngle: 1.00, jPos: 0.00 },
-    { id: 'spray',      label: 'Spray',     cat: 'Wear',    alpha: 'spray',   hardness: 0.30, flow: 0.85, spacing: 0.30, followPath: false, jSize: 0.30, jAngle: 1.00, jPos: 0.00 },
-    { id: 'grunge',     label: 'Grunge',    cat: 'Wear',    alpha: 'grunge',  hardness: 0.30, flow: 0.85, spacing: 0.40, followPath: false, jSize: 0.40, jAngle: 1.00, jPos: 0.00 },
-    { id: 'splatter',   label: 'Splatter',  cat: 'Wear',    alpha: 'spray',   hardness: 0.70, flow: 0.90, spacing: 1.20, followPath: false, jSize: 0.50, jAngle: 1.00, jPos: 1.50 },
-    { id: 'scratches',  label: 'Scratches', cat: 'Wear',    alpha: 'streaks', hardness: 0.80, flow: 0.85, spacing: 0.50, followPath: true,  jSize: 0.00, jAngle: 0.10, jPos: 0.00 },
-    { id: 'chips',      label: 'Chips',     cat: 'Wear',    alpha: 'grunge',  hardness: 0.85, flow: 0.95, spacing: 0.80, followPath: false, jSize: 0.50, jAngle: 1.00, jPos: 1.00 },
-    { id: 'cracks',     label: 'Cracks',    cat: 'Wear',    alpha: 'streaks', hardness: 0.85, flow: 0.90, spacing: 0.90, followPath: false, jSize: 0.00, jAngle: 1.00, jPos: 0.00 },
-    { id: 'stars',      label: 'Stars',     cat: 'Details', alpha: 'star',    hardness: 0.85, flow: 0.95, spacing: 1.50, followPath: false, jSize: 0.60, jAngle: 1.00, jPos: 2.00 },
-    { id: 'stitches',   label: 'Stitches',  cat: 'Details', alpha: 'square',  hardness: 0.90, flow: 0.95, spacing: 0.90, followPath: true,  jSize: 0.00, jAngle: 0.00, jPos: 0.00 },
-    { id: 'rivets',     label: 'Rivets',    cat: 'Details', alpha: 'round',   hardness: 0.92, flow: 1.00, spacing: 2.00, followPath: false, jSize: 0.00, jAngle: 0.00, jPos: 0.00 },
-    { id: 'fur',        label: 'Fur',       cat: 'Details', alpha: 'streaks', hardness: 0.50, flow: 0.70, spacing: 0.30, followPath: true,  jSize: 0.00, jAngle: 0.15, jPos: 0.00 },
+    { id: 'basic_hard', label: 'Hard',      cat: 'Basic',   alpha: 'round',    hardness: 0.95, flow: 1.00, spacing: 0.12, followPath: false, jSize: 0.00, jAngle: 0.00, jFlow: 0.00, jPos: 0.00 },
+    { id: 'basic_soft', label: 'Soft',      cat: 'Basic',   alpha: 'round',    hardness: 0.00, flow: 0.60, spacing: 0.12, followPath: false, jSize: 0.00, jAngle: 0.00, jFlow: 0.00, jPos: 0.00 },
+    { id: 'airbrush',   label: 'Airbrush',  cat: 'Basic',   alpha: 'round',    hardness: 0.00, flow: 0.12, spacing: 0.04, followPath: false, jSize: 0.00, jAngle: 0.00, jFlow: 0.00, jPos: 0.00 },
+    { id: 'square',     label: 'Square',    cat: 'Basic',   alpha: 'square',   hardness: 0.90, flow: 1.00, spacing: 0.12, followPath: true,  jSize: 0.00, jAngle: 0.00, jFlow: 0.00, jPos: 0.00 },
+    { id: 'dots',       label: 'Dots',      cat: 'Basic',   alpha: 'round',    hardness: 0.90, flow: 1.00, spacing: 1.60, followPath: false, jSize: 0.00, jAngle: 0.00, jFlow: 0.00, jPos: 0.00 },
+    { id: 'dry_brush',  label: 'Dry Brush', cat: 'Wear',    alpha: 'streaks',  hardness: 0.45, flow: 0.50, spacing: 0.04, followPath: true,  jSize: 0.00, jAngle: 0.00, jFlow: 0.15, jPos: 0.00 },
+    { id: 'chalk',      label: 'Chalk',     cat: 'Wear',    alpha: 'chalk',    hardness: 0.50, flow: 0.70, spacing: 0.15, followPath: false, jSize: 0.00, jAngle: 1.00, jFlow: 0.12, jPos: 0.00 },
+    { id: 'spray',      label: 'Spray',     cat: 'Wear',    alpha: 'spray',    hardness: 0.30, flow: 0.85, spacing: 0.30, followPath: false, jSize: 0.30, jAngle: 1.00, jFlow: 0.15, jPos: 0.00 },
+    { id: 'grunge',     label: 'Grunge',    cat: 'Wear',    alpha: 'grunge',   hardness: 0.30, flow: 0.85, spacing: 0.40, followPath: false, jSize: 0.40, jAngle: 1.00, jFlow: 0.20, jPos: 0.00 },
+    { id: 'splatter',   label: 'Splatter',  cat: 'Wear',    alpha: 'splatter', hardness: 0.70, flow: 0.90, spacing: 1.20, followPath: false, jSize: 0.50, jAngle: 1.00, jFlow: 0.15, jPos: 1.50 },
+    { id: 'scratches',  label: 'Scratches', cat: 'Wear',    alpha: 'streaks',  hardness: 0.80, flow: 0.85, spacing: 0.50, followPath: true,  jSize: 0.00, jAngle: 0.10, jFlow: 0.10, jPos: 0.00 },
+    { id: 'chips',      label: 'Chips',     cat: 'Wear',    alpha: 'grunge',   hardness: 0.85, flow: 0.95, spacing: 0.80, followPath: false, jSize: 0.50, jAngle: 1.00, jFlow: 0.10, jPos: 1.00 },
+    { id: 'cracks',     label: 'Cracks',    cat: 'Wear',    alpha: 'cracks',   hardness: 0.85, flow: 0.90, spacing: 0.90, followPath: false, jSize: 0.00, jAngle: 1.00, jFlow: 0.08, jPos: 0.00 },
+    { id: 'stars',      label: 'Stars',     cat: 'Details', alpha: 'star',     hardness: 0.85, flow: 0.95, spacing: 1.50, followPath: false, jSize: 0.60, jAngle: 1.00, jFlow: 0.10, jPos: 2.00 },
+    { id: 'stitches',   label: 'Stitches',  cat: 'Details', alpha: 'square',   hardness: 0.90, flow: 0.95, spacing: 0.90, followPath: true,  jSize: 0.00, jAngle: 0.00, jFlow: 0.05, jPos: 0.00 },
+    { id: 'rivets',     label: 'Rivets',    cat: 'Details', alpha: 'ring',     hardness: 0.92, flow: 1.00, spacing: 2.00, followPath: false, jSize: 0.00, jAngle: 0.00, jFlow: 0.00, jPos: 0.00 },
+    { id: 'fur',        label: 'Fur',       cat: 'Details', alpha: 'brushes',  hardness: 0.50, flow: 0.70, spacing: 0.30, followPath: true,  jSize: 0.00, jAngle: 0.15, jFlow: 0.15, jPos: 0.00 },
   ];
 
-  const ALPHA_SHAPES = ['round', 'square', 'spray', 'grunge', 'cloud', 'star', 'streaks'];
+  const ALPHA_SHAPES = [
+    'round', 'square', 'spray', 'grunge', 'cloud', 'star', 'streaks',
+    'diamond', 'hexagon', 'cross', 'ring', 'triangle', 'speckle', 'splatter',
+    'brushes', 'fabric', 'bark', 'marble', 'cracks', 'chalk', 'stipple',
+  ];
   const SWATCHES = ['#f1f5f9', '#d64545', '#e88b35', '#e4c443', '#4fb36a', '#3b95e0', '#8b63e3', '#525b6c', '#1c2026'];
 
   // Visual Material Assets Shelf (matching TextureCraft screenshot)
@@ -149,36 +153,118 @@
     }
     return norm > 0 ? sum / norm : 0;
   }
-  function sampleBrushAlpha(alpha, lx, ly, hardness, seed) {
+  function combineCoverage(prev, dab, mode = 'normal') {
+    const p = clamp(prev, 0, 1), d = clamp(dab, 0, 1);
+    if (mode === 'lighten') return Math.max(p, d);
+    if (mode === 'add') return clamp(p + d, 0, 1);
+    return clamp(p + d * (1 - p), 0, 1);
+  }
+  function sampleBrushAlpha(alpha, lx, ly, hardness, seed, invert = false, contrast = 0) {
     const r = Math.hypot(lx, ly);
     const h0 = Math.min(clamp(hardness, 0, 1), 0.999);
     const fall = (d) => 1 - smoothstep(h0, 1, d);
+    let m = 0;
     switch (alpha) {
-      case 'square': return fall(Math.max(Math.abs(lx), Math.abs(ly)));
+      case 'square': m = fall(Math.max(Math.abs(lx), Math.abs(ly))); break;
       case 'spray': {
         const n = brushValueNoise3(lx * 14, ly * 14, seed * 0.37, seed);
-        return fall(r) * (n > 0.72 ? 1 : 0);
+        m = fall(r) * (n > 0.72 ? 1 : 0);
+        break;
       }
       case 'grunge': {
         const n = brushFbm3(lx * 2.5 + seed * 0.13, ly * 2.5, 0.5, 5, seed);
-        return fall(r) * clamp((n - 0.42) * 5, 0, 1);
+        m = fall(r) * clamp((n - 0.42) * 5, 0, 1);
+        break;
       }
       case 'cloud': {
         const n = brushFbm3(lx * 1.8, ly * 1.8, seed * 0.21, 4, seed);
-        return fall(r) * clamp(n, 0, 1);
+        m = fall(r) * clamp(n, 0, 1);
+        break;
       }
       case 'star': {
         const a = Math.atan2(ly, lx);
         const k = Math.abs(Math.cos(a * 2.5));
-        return fall(r / (0.45 + 0.55 * k * k));
+        m = fall(r / (0.45 + 0.55 * k * k));
+        break;
       }
       case 'streaks': {
         const n = brushValueNoise3(lx * 0.8, ly * 18, seed * 0.7, seed);
-        return fall(r) * clamp((n - 0.35) * 3, 0, 1);
+        m = fall(r) * clamp((n - 0.35) * 3, 0, 1);
+        break;
+      }
+      case 'diamond': m = fall(Math.abs(lx) + Math.abs(ly)); break;
+      case 'hexagon': {
+        const px = Math.abs(lx), py = Math.abs(ly);
+        m = fall(Math.max(px * 0.8660254 + py * 0.5, py));
+        break;
+      }
+      case 'cross': {
+        const d = Math.min(Math.abs(lx), Math.abs(ly));
+        m = fall(r) * (1 - smoothstep(0.20, 0.36, d));
+        break;
+      }
+      case 'ring': m = fall(Math.abs(r - 0.68) / 0.26); break;
+      case 'triangle': {
+        const px = Math.abs(lx), py = ly + 0.22;
+        m = fall(Math.max(px * 0.8660254 + py * 0.5, -py) * 1.35);
+        break;
+      }
+      case 'speckle': {
+        const n = brushValueNoise3(lx * 22, ly * 22, seed * 0.19, seed);
+        m = fall(r) * clamp((n - 0.62) * 6, 0, 1);
+        break;
+      }
+      case 'splatter': {
+        const n1 = brushFbm3(lx * 3.2, ly * 3.2, seed * 0.31, 3, seed);
+        const n2 = brushValueNoise3(lx * 16, ly * 16, 1.3, (seed + 17) >>> 0);
+        m = fall(r) * (n1 > 0.58 || n2 > 0.78 ? 1 : 0);
+        break;
+      }
+      case 'brushes': {
+        const b = Math.abs(Math.sin((ly + 0.12 * brushValueNoise3(lx * 4, ly * 4, 0, seed)) * 22));
+        m = fall(r) * smoothstep(0.22, 0.88, b);
+        break;
+      }
+      case 'fabric': {
+        const wx = Math.abs(Math.sin(lx * 18)), wy = Math.abs(Math.sin(ly * 18));
+        m = fall(r) * clamp(Math.max(wx, wy) * 0.9, 0, 1);
+        break;
+      }
+      case 'bark': {
+        const w = brushFbm3(lx * 2, ly * 10, seed * 0.11, 4, seed);
+        m = fall(r) * smoothstep(0.32, 0.76, w);
+        break;
+      }
+      case 'marble': {
+        const warp = brushFbm3(lx * 2.4, ly * 2.4, 0.5, 4, seed) * 4.5;
+        const vein = 1 - Math.abs(Math.sin((lx * 2.5 + ly * 1.5) * 2.2 + warp));
+        m = fall(r) * Math.pow(clamp(vein, 0, 1), 2.2);
+        break;
+      }
+      case 'cracks': {
+        const ridge = 1 - Math.abs(brushFbm3(lx * 4.5, ly * 4.5, seed * 0.43, 4, seed) * 2 - 1);
+        m = fall(r) * smoothstep(0.76, 0.94, ridge);
+        break;
+      }
+      case 'chalk': {
+        const g = brushFbm3(lx * 6.5, ly * 6.5, seed * 0.29, 4, seed);
+        m = fall(r) * clamp((g - 0.34) * 3.1, 0, 1);
+        break;
+      }
+      case 'stipple': {
+        const d = brushHash3(Math.floor(lx * 14), Math.floor(ly * 14), seed & 255, 73);
+        m = fall(r) * (d > 0.56 ? 1 : 0);
+        break;
       }
       case 'round':
-      default: return fall(r);
+      default: m = fall(r); break;
     }
+    if (contrast > 0.001) {
+      const k = 1 + clamp(contrast, 0, 1) * 6;
+      m = clamp((m - 0.5) * k + 0.5, 0, 1);
+    }
+    if (invert) m = fall(r) * (1 - m);
+    return clamp(m, 0, 1);
   }
 
   function renderAlphaThumb(canvas, alpha, hardness, rgb = [238, 242, 248], seed = 7) {
@@ -667,12 +753,12 @@
           '1. TextureCraft (storytold/texturecraft)',
           '   License: MIT License OR Apache License 2.0 (at your option)',
           '   Copyright (c) 2026 ArtCraft Team and the TextureCraft contributors',
-          '   Ported: 32 blend modes, 7 procedural brush alphas, 17 brush presets, HistogramScan.',
+          '   Ported: 32 blend modes, 21 procedural brush alphas, 17 brush presets, HistogramScan.',
           '',
           '2. MaterialCraft (storytold/materialcraft)',
           '   License: MIT License OR Apache License 2.0 (at your option)',
           '   Copyright (c) 2026 ArtCraft Team and the MaterialCraft contributors',
-          '   Ported: Normal/Sharpen/Emboss filters, 28 procedural DAG nodes, LRU cook cache.',
+          '   Ported: Normal/Sharpen/Emboss filters, 36 procedural DAG nodes, LRU cook cache.',
         ].join('\n') })
       ),
       h('div', { class: 'df' }, h('button', { type: 'button', class: 'primary', text: 'Close', onclick: () => { if (dlg.open) dlg.close(); dlg.remove(); } }))
@@ -686,11 +772,13 @@
     };
   }
 
-  global.FMCraftShared = {
+  const API = {
     h, clamp, lerp, smoothstep, wrapInt,
     hexToRgb, rgbToHex, rgb01ToHex, hexToRgb01, safeFile, encText,
     BRUSH_PRESETS, ALPHA_SHAPES, SWATCHES, MATERIAL_ASSETS, SMART_GENERATORS, CAT_COLORS,
-    brushHash3, brushValueNoise3, brushFbm3, sampleBrushAlpha,
+    brushHash3, brushValueNoise3, brushFbm3, combineCoverage, sampleBrushAlpha,
     renderAlphaThumb, renderSphereThumb, createStudio3DViewport, createLicenseDialog,
   };
+  if (typeof module !== 'undefined' && module.exports) module.exports = API;
+  global.FMCraftShared = API;
 })(typeof window !== 'undefined' ? window : globalThis);

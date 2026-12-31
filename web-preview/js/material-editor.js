@@ -142,6 +142,7 @@ uniform vec3 uSunColor;
 uniform vec3 uSkyFill;
 uniform vec3 uGroundFill;
 uniform vec3 uEye;
+uniform int uViewMode;
 out vec4 frag;
 void main() {
   vec2 uv = vUv * max(0.25, uUvScale);
@@ -149,7 +150,13 @@ void main() {
   float rough = clamp(texture(uRough, uv).r, 0.05, 0.98);
   float metal = clamp(texture(uMetal, uv).r, 0.0, 1.0);
   float ao = mix(1.0, texture(uAo, uv).r, clamp(uAoStr, 0.0, 1.5));
-  vec3 nMap = texture(uNormal, uv).rgb * 2.0 - 1.0;
+  vec3 nRaw = texture(uNormal, uv).rgb;
+  if (uViewMode == 1) { frag = vec4(pow(clamp(base, 0.0, 1.0), vec3(1.0 / 2.2)), 1.0); return; }
+  if (uViewMode == 2) { frag = vec4(nRaw, 1.0); return; }
+  if (uViewMode == 3) { frag = vec4(vec3(rough), 1.0); return; }
+  if (uViewMode == 4) { frag = vec4(vec3(metal), 1.0); return; }
+  if (uViewMode == 5) { frag = vec4(vec3(clamp(ao, 0.0, 1.0)), 1.0); return; }
+  vec3 nMap = nRaw * 2.0 - 1.0;
 
   vec3 n = normalize(vNormal);
   vec3 upRef = abs(n.y) < 0.92 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
@@ -295,6 +302,7 @@ void main() {
       gl.uniform3f(u.uSkyFill, gi.skyFill[0] * 1.4, gi.skyFill[1] * 1.4, gi.skyFill[2] * 1.4);
       gl.uniform3f(u.uGroundFill, gi.groundFill[0], gi.groundFill[1], gi.groundFill[2]);
       gl.uniform3f(u.uEye, ex, ey, ez);
+      if (u.uViewMode) gl.uniform1i(u.uViewMode, (mat && mat._viewMode) | 0);
 
       gl.uniform1i(u.uAlbedo, 0); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex.albedo);
       gl.uniform1i(u.uNormal, 1); gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, tex.normal);
@@ -336,6 +344,19 @@ void main() {
     let presetRowKey = '';
     let boundLayerId = '';
     let boundMatId = '';
+    let previewViewMode = 0; // 0=Beauty,1=Albedo,2=Normal,3=Rough,4=Metal,5=AO
+    let layerSearchQuery = '';
+    let orderLocked = false;
+    let dragLayerIdx = -1;
+    const CH_CHIPS = [
+      ['color', 'C', 'Color / Albedo'],
+      ['metal', 'M', 'Metallic'],
+      ['rough', 'R', 'Roughness'],
+      ['normal', 'N', 'Normal'],
+      ['height', 'H', 'Height'],
+      ['alpha', 'A', 'Alpha / Opacity'],
+      ['emissive', 'E', 'Emission'],
+    ];
 
     const getGE = () => global.FMMaterialGraphEngine;
     const getActiveMat = (snap) => {
@@ -432,7 +453,7 @@ void main() {
     }
 
     // ---- Top Compact Strip: Material Preview + 5 Channel Maps + Shape/Expand ----
-    const previewCanvas = h('canvas', { class: 'mc-glcanvas', width: '160', height: '160', 'data-testid': 'mat-preview-canvas' });
+    const previewCanvas = h('canvas', { class: 'mc-glcanvas', width: '240', height: '240', 'data-testid': 'mat-preview-canvas' });
     let orbitDrag = false, lx = 0, ly = 0;
     previewCanvas.addEventListener('pointerdown', (e) => {
       orbitDrag = true; autoSpin = false; lx = e.clientX; ly = e.clientY;
@@ -487,7 +508,7 @@ void main() {
         refs.previewRow.classList.toggle('expanded', previewExpanded);
         refs.btnExpand.textContent = previewExpanded ? 'Compact' : 'Expand';
         refs.btnExpand.classList.toggle('on', previewExpanded);
-        const px = previewExpanded ? 260 : 120;
+        const px = previewExpanded ? 320 : 240;
         previewCanvas.width = px; previewCanvas.height = px;
         needsDraw = true;
       },
@@ -507,15 +528,27 @@ void main() {
           refs.srcGraphBtn,
           refs.paintedBadge,
           h('button', { text: 'Texture Paint →', onclick: () => api.openTab && api.openTab('texturepaint') }),
-          h('button', { text: 'Material Nodes →', onclick: () => api.openTab && api.openTab('materialnodes') })
+          h('button', { text: 'MaterialCraft →', onclick: () => api.openTab && api.openTab('materialcraft') })
         )
       )
     );
 
+    refs.viewModeSel = h('select', {
+      title: 'Preview channel solo view',
+      'aria-label': 'Preview Channel',
+      onchange: () => { previewViewMode = Number(refs.viewModeSel.value) || 0; needsDraw = true; },
+    },
+      h('option', { value: '0', text: 'Beauty' }),
+      h('option', { value: '1', text: 'Albedo' }),
+      h('option', { value: '2', text: 'Normal' }),
+      h('option', { value: '3', text: 'Rough' }),
+      h('option', { value: '4', text: 'Metal' }),
+      h('option', { value: '5', text: 'AO' })
+    );
     const centerCol = h('div', { class: 'mc-col mc-center' },
       h('div', { class: 'mc-hdr wrap' },
         refs.previewTitle,
-        h('div', { class: 'row wrap', style: 'gap:4px' }, refs.btnShapes, refs.btnSpin, refs.btnExpand)
+        h('div', { class: 'row wrap', style: 'gap:4px' }, refs.viewModeSel, refs.btnShapes, refs.btnSpin, refs.btnExpand)
       ),
       refs.previewRow
     );
@@ -603,27 +636,130 @@ void main() {
         selectedLayerIdx = m.layers.length;
         delete customPaintedMaps[m.id];
         api.cmd('mat.layer.add', { id: m.id, name: 'Wear ' + (m.layers.length + 1), pattern: 'fbm', maskType: 'edge_wear', opacity: 0.45 });
+        layerListKey = ''; lastSynthKey = '';
       },
+    });
+    refs.addDecalBtn = h('button', {
+      text: '+ Decal',
+      title: 'Add Text / Decal projection layer',
+      onclick: () => {
+        const m = getActiveMat(api.getSnapshot());
+        if (!m) return;
+        delete customPaintedMaps[m.id];
+        const idx = m.layers.length;
+        api.cmd('mat.layer.add', { id: m.id, name: 'Decal ' + (idx + 1), pattern: 'decal', maskType: 'none', opacity: 1.0 });
+        setTimeout(() => {
+          const cur = getActiveMat(api.getSnapshot());
+          if (!cur || !cur.layers.length) return;
+          selectedLayerIdx = cur.layers.length - 1;
+          const L = cur.layers[selectedLayerIdx];
+          if (L) {
+            const p = { kind: 'decal', pattern: 'decal', decalText: 'FM-01', decalFont: 'sans', decalAlign: 'center', decalScale: 0.28, decalStroke: true, color: [0.98, 0.80, 0.22], roughness: 0.35, metallic: 0.0, height: 0.72, channels: { color: true, metal: false, rough: true, normal: true, height: true, alpha: true, emissive: false } };
+            Object.assign(L, p);
+            api.cmd('mat.layer.update', { id: cur.id, layerId: L.id, index: selectedLayerIdx, patch: p });
+            layerListKey = ''; lastSynthKey = ''; ensureSynthesis(cur, true); render();
+          }
+        }, 0);
+      },
+    });
+    refs.dupLayerBtn = h('button', {
+      text: 'Dup',
+      title: 'Duplicate active layer',
+      onclick: () => {
+        const m = getActiveMat(api.getSnapshot());
+        if (!m || !m.layers[selectedLayerIdx]) return;
+        const src = m.layers[selectedLayerIdx];
+        const copy = JSON.parse(JSON.stringify(src));
+        copy.id = 'l_' + Math.random().toString(36).slice(2, 8);
+        copy.name = src.name + ' Copy';
+        m.layers.splice(selectedLayerIdx + 1, 0, copy);
+        selectedLayerIdx++;
+        delete customPaintedMaps[m.id];
+        api.cmd('mat.layer.add', { id: m.id, name: copy.name, pattern: copy.pattern, maskType: copy.maskType, opacity: copy.opacity });
+        layerListKey = ''; lastSynthKey = ''; ensureSynthesis(m, true); render();
+      },
+    });
+    refs.mergeLayerBtn = h('button', {
+      text: 'Merge ↓',
+      title: 'Merge active layer down into the layer below',
+      onclick: () => {
+        const m = getActiveMat(api.getSnapshot());
+        if (!m || selectedLayerIdx <= 0 || m.layers.length < 2) return;
+        const top = m.layers[selectedLayerIdx];
+        const base = m.layers[selectedLayerIdx - 1];
+        const t = Math.max(0, Math.min(1, Number(top.opacity ?? 1) * Number(top.fill ?? 1)));
+        const bc = layerColor(base), tc = layerColor(top);
+        const mergedCol = [0, 1, 2].map((i) => bc[i] + (tc[i] - bc[i]) * t);
+        api.cmd('mat.layer.update', { id: m.id, layerId: base.id, index: selectedLayerIdx - 1, patch: { color: mergedCol, roughness: Number(base.roughness ?? 0.5) * (1 - t) + Number(top.roughness ?? 0.5) * t, metallic: Number(base.metallic ?? 0) * (1 - t) + Number(top.metallic ?? 0) * t } });
+        api.cmd('mat.layer.remove', { id: m.id, layerId: top.id, index: selectedLayerIdx });
+        selectedLayerIdx = Math.max(0, selectedLayerIdx - 1);
+        delete customPaintedMaps[m.id];
+        layerListKey = ''; lastSynthKey = ''; render();
+      },
+    });
+    refs.orderLockBtn = h('button', {
+      text: 'Unlocked',
+      title: 'Lock/unlock layer reordering',
+      onclick: () => {
+        orderLocked = !orderLocked;
+        refs.orderLockBtn.textContent = orderLocked ? 'Locked' : 'Unlocked';
+        refs.orderLockBtn.classList.toggle('on', orderLocked);
+        layerListKey = '';
+        render();
+      },
+    });
+    refs.layerSearch = h('input', {
+      type: 'search',
+      class: 'mc-layer-search',
+      placeholder: 'Filter layers…',
+      'aria-label': 'Filter layers',
+      oninput: (e) => { layerSearchQuery = String(e.target.value || '').toLowerCase(); layerListKey = ''; render(); },
     });
     refs.layerList = h('div', { class: 'mc-layers' });
 
     // Layer property controls (mounted ONCE)
     refs.lName = h('input', { type: 'text', 'aria-label': 'Layer Name', onchange: (e) => patchSelLayer({ name: e.target.value }) });
-    refs.lPattern = h('select', { 'aria-label': 'Layer Pattern', onchange: (e) => patchSelLayer({ pattern: e.target.value }) });
+    refs.lPattern = h('select', { 'aria-label': 'Layer Pattern', onchange: (e) => patchSelLayer({ pattern: e.target.value, kind: e.target.value === 'decal' ? 'decal' : 'layer' }) });
     refs.lBlend = h('select', { 'aria-label': 'Layer Blend Mode', onchange: (e) => patchSelLayer({ blendMode: e.target.value }) });
     refs.lMask = h('select', { 'aria-label': 'Layer Smart Mask', onchange: (e) => patchSelLayer({ maskType: e.target.value }) });
+    refs.lMaskEn = h('input', { type: 'checkbox', 'aria-label': 'Enable Layer Mask', onchange: (e) => patchSelLayer({ maskEnabled: e.target.checked }) });
+    refs.lMaskInv = h('input', { type: 'checkbox', 'aria-label': 'Invert Layer Mask', onchange: (e) => patchSelLayer({ maskInvert: e.target.checked }) });
     refs.lColor = h('input', { type: 'color', 'aria-label': 'Layer Base Color', onchange: (e) => patchSelLayer({ color: fromHex(e.target.value) }) });
     refs.lOpacity = makeSliderRow('Opacity', 0, 1, 0.02, (v) => patchSelLayer({ opacity: v }));
+    refs.lFill = makeSliderRow('Fill', 0, 1, 0.02, (v) => patchSelLayer({ fill: v }));
     refs.lScale = makeSliderRow('Scale', 1, 20, 0.5, (v) => patchSelLayer({ scale: v }));
     refs.lRough = makeSliderRow('Roughness', 0.05, 1, 0.02, (v) => patchSelLayer({ roughness: v }));
     refs.lMetal = makeSliderRow('Metallic', 0, 1, 0.02, (v) => patchSelLayer({ metallic: v }));
     refs.lHeight = makeSliderRow('Height', 0, 1, 0.02, (v) => patchSelLayer({ height: v }));
 
+    // Text / Decal sub-panel
+    refs.dText = h('input', { type: 'text', 'aria-label': 'Decal Text', oninput: (e) => patchSelLayer({ decalText: e.target.value, kind: 'decal', pattern: 'decal' }) });
+    refs.dFont = h('select', { 'aria-label': 'Decal Font', onchange: (e) => patchSelLayer({ decalFont: e.target.value }) },
+      h('option', { value: 'sans', text: 'Sans-Serif' }),
+      h('option', { value: 'mono', text: 'Monospace' }),
+      h('option', { value: 'serif', text: 'Serif' })
+    );
+    refs.dAlign = h('select', { 'aria-label': 'Decal Align', onchange: (e) => patchSelLayer({ decalAlign: e.target.value }) },
+      h('option', { value: 'left', text: 'Left' }),
+      h('option', { value: 'center', text: 'Center' }),
+      h('option', { value: 'right', text: 'Right' })
+    );
+    refs.dStroke = h('input', { type: 'checkbox', 'aria-label': 'Decal Stroke', onchange: (e) => patchSelLayer({ decalStroke: e.target.checked }) });
+    refs.dScale = makeSliderRow('Text Size', 0.08, 0.65, 0.02, (v) => patchSelLayer({ decalScale: v }));
+    refs.decalBox = h('div', { class: 'mc-decal-box', hidden: true },
+      h('label', { text: 'Text' }), refs.dText,
+      h('label', { text: 'Font' }), refs.dFont,
+      h('label', { text: 'Align' }), refs.dAlign,
+      h('label', { text: 'Outline' }), h('div', { class: 'row', style: 'gap:6px' }, refs.dStroke, h('span', { class: 'dim', style: 'font-size:10px', text: 'Dark stroke' })),
+      refs.dScale.lbl, refs.dScale.row
+    );
+
     refs.layersPane = h('div', { class: 'mc-pane' },
-      h('div', { class: 'mc-hdr' },
-        h('span', { class: 'mc-title', text: 'Texture Layer Stack' }),
-        refs.addLayerBtn
+      h('div', { class: 'mc-hdr wrap' },
+        h('span', { class: 'mc-title', text: 'Layer Stack' }),
+        h('div', { class: 'row wrap', style: 'gap:3px' }, refs.addLayerBtn, refs.addDecalBtn, refs.dupLayerBtn, refs.mergeLayerBtn, refs.orderLockBtn)
       ),
+      refs.layerSearch,
       refs.layerList,
       h('div', { class: 'mc-sect', text: 'Active Layer' }),
       h('div', { class: 'mc-props' },
@@ -631,13 +767,16 @@ void main() {
         h('label', { text: 'Pattern' }), refs.lPattern,
         h('label', { text: 'Blend' }), refs.lBlend,
         h('label', { text: 'Mask' }), refs.lMask,
+        h('label', { text: 'Mask Opts' }), h('div', { class: 'row', style: 'gap:8px;font-size:10px' }, h('label', { class: 'row', style: 'gap:3px' }, refs.lMaskEn, 'On'), h('label', { class: 'row', style: 'gap:3px' }, refs.lMaskInv, 'Invert')),
         h('label', { text: 'Color' }), refs.lColor,
         refs.lOpacity.lbl, refs.lOpacity.row,
+        refs.lFill.lbl, refs.lFill.row,
         refs.lScale.lbl, refs.lScale.row,
         refs.lRough.lbl, refs.lRough.row,
         refs.lMetal.lbl, refs.lMetal.row,
         refs.lHeight.lbl, refs.lHeight.row
-      )
+      ),
+      refs.decalBox
     );
 
     // Embedded REAL Interactive Material Graph Pane
@@ -728,12 +867,10 @@ void main() {
       if (!layer) return;
       delete customPaintedMaps[m.id];
       // Immediate optimistic local update so slider stays silky smooth even on Wasm/mobile
-      if (patch.opacity !== undefined) layer.opacity = patch.opacity;
-      if (patch.scale !== undefined) { layer.scale = patch.scale; layer.uvScale = patch.scale; }
-      if (patch.roughness !== undefined) layer.roughness = patch.roughness;
-      if (patch.metallic !== undefined) layer.metallic = patch.metallic;
-      if (patch.height !== undefined) layer.height = patch.height;
+      Object.assign(layer, patch);
+      if (patch.scale !== undefined) layer.uvScale = patch.scale;
       api.cmd('mat.layer.update', { id: m.id, layerId: layer.id, index: selectedLayerIdx, patch });
+      layerListKey = '';
       lastSynthKey = '';
       ensureSynthesis(m, true);
       needsDraw = true;
@@ -763,7 +900,7 @@ void main() {
         return cachedMaps;
       }
       const ug = isUsingGraph(mat) && !!GE;
-      const k = mat.id + '@' + (ug ? 'G' : 'L') + '@' + (mat.version || 0) + '@' + (mat._graphVer || 0) + '@' + JSON.stringify(mat.layers || []).length;
+      const k = mat.id + '@' + (ug ? 'G' : 'L') + '@' + (mat.version || 0) + '@' + (mat._graphVer || 0) + '@' + JSON.stringify(mat.layers || []);
       if (force || k !== lastSynthKey || !cachedMaps) {
         if (ug) {
           const g = getGraphFor(mat);
@@ -1039,40 +1176,102 @@ void main() {
       refs.matEmEng.set(mat.emissiveEnergy ?? 0);
       boundMatId = mat.id;
 
-      // Layer list (rebuild only on structural/selection/visibility change)
+      // Layer list (rebuild only on structural/selection/visibility/routing change)
       if (selectedLayerIdx >= mat.layers.length) selectedLayerIdx = Math.max(0, mat.layers.length - 1);
-      const llKey = mat.id + '|' + selectedLayerIdx + '|' + mat.layers.map((l) => l.id + ':' + l.name + ':' + l.pattern + ':' + (layerOn(l) ? 1 : 0) + ':' + toHex(layerColor(l))).join(',');
+      const llKey = mat.id + '|' + selectedLayerIdx + '|' + orderLocked + '|' + layerSearchQuery + '|' + mat.layers.map((l) => l.id + ':' + l.name + ':' + l.pattern + ':' + (layerOn(l) ? 1 : 0) + ':' + (l.solo ? 1 : 0) + ':' + JSON.stringify(l.channels || {}) + ':' + toHex(layerColor(l))).join(',');
       if (llKey !== layerListKey) {
         layerListKey = llKey;
         const st = refs.layerList.scrollTop;
-        refs.layerList.replaceChildren(...mat.layers.map((layer, idx) =>
-          h('div', {
+        const rows = [];
+        mat.layers.forEach((layer, idx) => {
+          if (layerSearchQuery && !String(layer.name || '').toLowerCase().includes(layerSearchQuery) && !String(layer.pattern || '').toLowerCase().includes(layerSearchQuery)) return;
+          const chMap = helpers.normalizeLayerChannels ? helpers.normalizeLayerChannels(layer) : { color: true, metal: true, rough: true, normal: true, height: true, alpha: true, emissive: false };
+          const rowEl = h('div', {
             class: 'mc-layer' + (idx === selectedLayerIdx ? ' sel' : '') + (layerOn(layer) ? '' : ' off'),
+            draggable: !orderLocked,
+            ondragstart: (e) => {
+              if (orderLocked) { e.preventDefault(); return; }
+              dragLayerIdx = idx;
+              e.dataTransfer && (e.dataTransfer.effectAllowed = 'move');
+            },
+            ondragover: (e) => {
+              if (orderLocked || dragLayerIdx < 0 || dragLayerIdx === idx) return;
+              e.preventDefault();
+              rowEl.classList.add('dragover');
+            },
+            ondragleave: () => rowEl.classList.remove('dragover'),
+            ondrop: (e) => {
+              e.preventDefault();
+              rowEl.classList.remove('dragover');
+              if (orderLocked || dragLayerIdx < 0 || dragLayerIdx === idx) return;
+              const from = dragLayerIdx;
+              const delta = idx > from ? 1 : -1;
+              const steps = Math.abs(idx - from);
+              const moving = mat.layers[from];
+              if (moving) {
+                for (let s = 0; s < steps; s++) api.cmd('mat.layer.move', { id: mId(mat), layerId: moving.id, dir: delta, delta });
+                selectedLayerIdx = idx;
+              }
+              dragLayerIdx = -1;
+              layerListKey = ''; lastSynthKey = ''; render();
+            },
             onclick: () => { selectedLayerIdx = idx; render(); },
           },
-          h('input', {
-            type: 'checkbox',
-            checked: layerOn(layer),
-            'aria-label': 'Toggle ' + layer.name,
-            onclick: (e) => {
-              e.stopPropagation();
-              delete customPaintedMaps[mat.id];
-              layer.enabled = !layerOn(layer);
-              if (layer.visible !== undefined) layer.visible = layer.enabled;
-              api.cmd('mat.layer.update', { id: mat.id, layerId: layer.id, index: idx, patch: { enabled: layer.enabled, visible: layer.enabled } });
-              layerListKey = '';
-              lastSynthKey = '';
-              ensureSynthesis(mat, true);
-              render();
-            },
-          }),
-          h('span', { class: 'mc-swatch', style: 'background:' + toHex(layerColor(layer)) }),
-          h('span', { class: 'grow mc-layer-name', text: layer.name + ' (' + layer.pattern + ')' }),
-          h('button', { type: 'button', class: 'icon', 'aria-label': 'Move layer up', disabled: idx === 0, onclick: (e) => { e.stopPropagation(); selectedLayerIdx = Math.max(0, idx - 1); api.cmd('mat.layer.move', { id: mat.id, layerId: layer.id, dir: -1, delta: -1 }); } }, '↑'),
-          h('button', { type: 'button', class: 'icon', 'aria-label': 'Move layer down', disabled: idx === mat.layers.length - 1, onclick: (e) => { e.stopPropagation(); selectedLayerIdx = Math.min(mat.layers.length - 1, idx + 1); api.cmd('mat.layer.move', { id: mat.id, layerId: layer.id, dir: 1, delta: 1 }); } }, '↓'),
-          h('button', { type: 'button', class: 'delbtn', 'aria-label': 'Delete layer ' + layer.name, disabled: mat.layers.length <= 1, onclick: (e) => { e.stopPropagation(); selectedLayerIdx = Math.max(0, selectedLayerIdx - 1); api.cmd('mat.layer.remove', { id: mat.id, layerId: layer.id, index: idx }); } }, '✕')
-          )
-        ));
+          h('div', { class: 'mc-layer-top' },
+            h('span', { class: 'mc-drag' + (orderLocked ? ' locked' : ''), title: orderLocked ? 'Order locked' : 'Drag to reorder layer', text: '⋮⋮' }),
+            h('input', {
+              type: 'checkbox',
+              checked: layerOn(layer),
+              'aria-label': 'Toggle ' + layer.name,
+              onclick: (e) => {
+                e.stopPropagation();
+                delete customPaintedMaps[mat.id];
+                layer.enabled = !layerOn(layer);
+                if (layer.visible !== undefined) layer.visible = layer.enabled;
+                api.cmd('mat.layer.update', { id: mat.id, layerId: layer.id, index: idx, patch: { enabled: layer.enabled, visible: layer.enabled } });
+                layerListKey = ''; lastSynthKey = ''; ensureSynthesis(mat, true); render();
+              },
+            }),
+            h('span', { class: 'mc-swatch', style: 'background:' + toHex(layerColor(layer)) }),
+            h('span', { class: 'grow mc-layer-name', text: layer.name + ' (' + layer.pattern + ')' }),
+            h('button', {
+              type: 'button',
+              class: 'mc-solo' + (layer.solo ? ' on' : ''),
+              title: 'Solo this layer',
+              'aria-label': 'Solo ' + layer.name,
+              onclick: (e) => {
+                e.stopPropagation();
+                layer.solo = !layer.solo;
+                api.cmd('mat.layer.update', { id: mat.id, layerId: layer.id, index: idx, patch: { solo: layer.solo } });
+                layerListKey = ''; lastSynthKey = ''; ensureSynthesis(mat, true); render();
+              },
+            }, 'S'),
+            h('button', { type: 'button', class: 'icon', 'aria-label': 'Move layer up', disabled: orderLocked || idx === 0, onclick: (e) => { e.stopPropagation(); selectedLayerIdx = Math.max(0, idx - 1); api.cmd('mat.layer.move', { id: mat.id, layerId: layer.id, dir: -1, delta: -1 }); layerListKey = ''; } }, '↑'),
+            h('button', { type: 'button', class: 'icon', 'aria-label': 'Move layer down', disabled: orderLocked || idx === mat.layers.length - 1, onclick: (e) => { e.stopPropagation(); selectedLayerIdx = Math.min(mat.layers.length - 1, idx + 1); api.cmd('mat.layer.move', { id: mat.id, layerId: layer.id, dir: 1, delta: 1 }); layerListKey = ''; } }, '↓'),
+            h('button', { type: 'button', class: 'delbtn', 'aria-label': 'Delete layer ' + layer.name, disabled: mat.layers.length <= 1, onclick: (e) => { e.stopPropagation(); selectedLayerIdx = Math.max(0, selectedLayerIdx - 1); api.cmd('mat.layer.remove', { id: mat.id, layerId: layer.id, index: idx }); layerListKey = ''; } }, '✕')
+          ),
+          h('div', { class: 'mc-ch-chips', title: 'Channel routing: Color, Metallic, Roughness, Normal, Height, Alpha, Emission' },
+            ...CH_CHIPS.map(([ck, lbl, title]) =>
+              h('button', {
+                type: 'button',
+                class: 'mc-ch-chip' + (chMap[ck] ? ' on' : ''),
+                title: title + (chMap[ck] ? ' (active)' : ' (bypassed)'),
+                'aria-label': layer.name + ' ' + title,
+                'aria-pressed': chMap[ck] ? 'true' : 'false',
+                onclick: (e) => {
+                  e.stopPropagation();
+                  const next = Object.assign({}, chMap, { [ck]: !chMap[ck] });
+                  layer.channels = next;
+                  delete customPaintedMaps[mat.id];
+                  api.cmd('mat.layer.update', { id: mat.id, layerId: layer.id, index: idx, patch: { channels: next } });
+                  layerListKey = ''; lastSynthKey = ''; ensureSynthesis(mat, true); render();
+                },
+              }, lbl)
+            )
+          ));
+          rows.push(rowEl);
+        });
+        refs.layerList.replaceChildren(...rows);
         refs.layerList.scrollTop = st;
       }
 
@@ -1083,7 +1282,7 @@ void main() {
         if (refs.lPattern.options.length !== patterns.length) {
           refs.lPattern.replaceChildren(...patterns.map((pt) => h('option', { value: pt, text: pt })));
         }
-        if (!refs.lBlend.options.length) {
+        if (refs.lBlend.options.length !== helpers.BLEND_MODES.length) {
           refs.lBlend.replaceChildren(...helpers.BLEND_MODES.map((bm) => h('option', { value: bm, text: bm })));
         }
         if (!refs.lMask.options.length) {
@@ -1095,18 +1294,32 @@ void main() {
         if (document.activeElement !== refs.lPattern) refs.lPattern.value = selLayer.pattern || 'fbm';
         if (document.activeElement !== refs.lBlend) refs.lBlend.value = layerBlend(selLayer);
         if (document.activeElement !== refs.lMask) refs.lMask.value = selLayer.maskType || 'none';
+        refs.lMaskEn.checked = selLayer.maskEnabled !== false;
+        refs.lMaskInv.checked = !!selLayer.maskInvert;
         if (document.activeElement !== refs.lColor) refs.lColor.value = toHex(layerColor(selLayer));
         refs.lOpacity.set(selLayer.opacity ?? 1);
+        refs.lFill.set(selLayer.fill ?? 1);
         refs.lScale.set(layerScale(selLayer));
         refs.lRough.set(selLayer.roughness ?? 0.5);
         refs.lMetal.set(selLayer.metallic ?? 0);
         refs.lHeight.set(selLayer.height ?? 0.5);
+        const isDecal = selLayer.kind === 'decal' || selLayer.pattern === 'decal';
+        refs.decalBox.hidden = !isDecal;
+        if (isDecal) {
+          if (document.activeElement !== refs.dText) refs.dText.value = selLayer.decalText || 'FM-01';
+          if (document.activeElement !== refs.dFont) refs.dFont.value = selLayer.decalFont || 'sans';
+          if (document.activeElement !== refs.dAlign) refs.dAlign.value = selLayer.decalAlign || 'center';
+          refs.dStroke.checked = selLayer.decalStroke !== false;
+          refs.dScale.set(selLayer.decalScale ?? 0.28);
+        }
         boundLayerId = selLayer.id;
       }
 
       if (rightTab === 'graph' && !activeDrag) renderGraphUI(mat);
       if (rightTab === 'wgsl') renderWgsl(mat);
     }
+
+    const mId = (m) => (m && m.id) || '';
 
     // Gentle on-demand preview loop (never starves CPU/SwiftShader or interrupts UI)
     function tickPreview(ts) {
@@ -1117,9 +1330,10 @@ void main() {
           if (mat) {
             ensureSynthesis(mat, false);
             if (autoSpin) yaw += 0.025;
-            const shaded = (api.bake && !isUsingGraph(mat) && !customPaintedMaps[mat.id])
+            const baseShaded = (api.bake && !isUsingGraph(mat) && !customPaintedMaps[mat.id])
               ? Object.assign({}, mat, { uvScale: 1, normalStrength: 1, aoStrength: 1 })
               : mat;
+            const shaded = Object.assign({}, baseShaded, { _viewMode: previewViewMode });
             previewGL.draw(shape, yaw, pitch, shaded, snap.env || snap.environment);
             needsDraw = false;
             lastDrawTime = ts;

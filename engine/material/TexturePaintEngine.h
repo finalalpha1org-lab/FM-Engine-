@@ -31,14 +31,34 @@ enum class BrushAlpha : uint8_t {
     Cloud,
     Star,
     Streaks,
+    Diamond,
+    Hexagon,
+    Cross,
+    Ring,
+    Triangle,
+    Speckle,
+    Splatter,
+    Brushes,
+    Fabric,
+    Bark,
+    Marble,
+    Cracks,
+    Chalk,
+    Stipple,
     Count
+};
+
+enum class StampBlending : uint8_t {
+    Normal = 0,
+    Lighten,
+    Add
 };
 
 struct BrushSettings {
     float sizePx = 12.0f;
     float hardness = 0.65f;       // 0..1
-    float opacity = 0.90f;        // 0..1
-    float flow = 0.85f;           // 0..1
+    float opacity = 0.90f;        // 0..1 (per-stroke coverage ceiling)
+    float flow = 0.85f;           // 0..1 (per-dab deposit)
     float spacing = 0.12f;        // fraction of diameter (0.02..4.0)
     float angleRad = 0.0f;
     bool followPath = false;
@@ -46,6 +66,9 @@ struct BrushSettings {
     float jitterAngle = 0.0f;     // 0..1
     float jitterFlow = 0.0f;      // 0..1
     float jitterPosition = 0.0f;  // 0..4 (in radii)
+    bool alphaInvert = false;
+    float alphaContrast = 0.0f;   // 0..1
+    StampBlending stampBlend = StampBlending::Normal;
     BrushAlpha alpha = BrushAlpha::Round;
 
     void sanitize() {
@@ -58,6 +81,7 @@ struct BrushSettings {
         jitterAngle = std::clamp(jitterAngle, 0.0f, 1.0f);
         jitterFlow = std::clamp(jitterFlow, 0.0f, 1.0f);
         jitterPosition = std::clamp(jitterPosition, 0.0f, 4.0f);
+        alphaContrast = std::clamp(alphaContrast, 0.0f, 1.0f);
     }
 };
 
@@ -85,17 +109,17 @@ inline const std::array<BrushPresetDef, 17>& textureCraftBrushPresets() {
         {"square",     "Square",     "Basic", BrushAlpha::Square,  0.90f, 1.00f, 0.12f, true,  0.00f, 0.00f, 0.00f, 0.00f},
         {"dots",       "Dots",       "Basic", BrushAlpha::Round,   0.90f, 1.00f, 1.60f, false, 0.00f, 0.00f, 0.00f, 0.00f},
         {"dry_brush",  "Dry brush",  "Wear and grunge", BrushAlpha::Streaks, 0.45f, 0.50f, 0.04f, true,  0.00f, 0.00f, 0.00f, 0.00f},
-        {"chalk",      "Chalk",      "Wear and grunge", BrushAlpha::Grunge,  0.50f, 0.70f, 0.15f, false, 0.00f, 1.00f, 0.00f, 0.00f},
+        {"chalk",      "Chalk",      "Wear and grunge", BrushAlpha::Chalk,   0.50f, 0.70f, 0.15f, false, 0.00f, 1.00f, 0.00f, 0.00f},
         {"spray",      "Spray",      "Wear and grunge", BrushAlpha::Spray,   0.30f, 0.85f, 0.30f, false, 0.30f, 1.00f, 0.00f, 0.00f},
         {"grunge",     "Grunge",     "Wear and grunge", BrushAlpha::Grunge,  0.30f, 0.85f, 0.40f, false, 0.40f, 1.00f, 0.00f, 0.00f},
-        {"splatter",   "Splatter",   "Wear and grunge", BrushAlpha::Spray,   0.70f, 0.90f, 1.20f, false, 0.50f, 1.00f, 0.00f, 1.50f},
+        {"splatter",   "Splatter",   "Wear and grunge", BrushAlpha::Splatter,0.70f, 0.90f, 1.20f, false, 0.50f, 1.00f, 0.00f, 1.50f},
         {"scratches",  "Scratches",  "Wear and grunge", BrushAlpha::Streaks, 0.80f, 0.85f, 0.50f, true,  0.00f, 0.10f, 0.00f, 0.00f},
         {"chips",      "Chips",      "Wear and grunge", BrushAlpha::Grunge,  0.85f, 0.95f, 0.80f, false, 0.50f, 1.00f, 0.00f, 1.00f},
-        {"cracks",     "Cracks",     "Wear and grunge", BrushAlpha::Streaks, 0.85f, 0.90f, 0.90f, false, 0.00f, 1.00f, 0.00f, 0.00f},
+        {"cracks",     "Cracks",     "Wear and grunge", BrushAlpha::Cracks,  0.85f, 0.90f, 0.90f, false, 0.00f, 1.00f, 0.00f, 0.00f},
         {"stars",      "Stars",      "Details", BrushAlpha::Star,    0.85f, 0.95f, 1.50f, false, 0.60f, 1.00f, 0.00f, 2.00f},
         {"stitches",   "Stitches",   "Details", BrushAlpha::Square,  0.90f, 0.95f, 0.90f, true,  0.00f, 0.00f, 0.00f, 0.00f},
-        {"rivets",     "Rivets",     "Details", BrushAlpha::Round,   0.92f, 1.00f, 2.00f, false, 0.00f, 0.00f, 0.00f, 0.00f},
-        {"fur",        "Fur",        "Details", BrushAlpha::Streaks, 0.50f, 0.70f, 0.30f, true,  0.00f, 0.15f, 0.00f, 0.00f},
+        {"rivets",     "Rivets",     "Details", BrushAlpha::Ring,    0.92f, 1.00f, 2.00f, false, 0.00f, 0.00f, 0.00f, 0.00f},
+        {"fur",        "Fur",        "Details", BrushAlpha::Brushes, 0.50f, 0.70f, 0.30f, true,  0.00f, 0.15f, 0.00f, 0.00f},
     }};
     return kPresets;
 }
@@ -160,41 +184,141 @@ inline float brushFbm3(float x, float y, float z, int octaves, uint32_t seed) {
     return norm > 0.0f ? sum / norm : 0.0f;
 }
 
-// Direct translation of storytold/texturecraft crates/paint/src/brush.rs BrushAlpha::sample
-inline float sampleBrushAlpha(BrushAlpha alpha, float lx, float ly, float hardness, uint32_t seed) {
+// Per-dab coverage accumulator matching storytold/texturecraft StampBlending
+inline float combineCoverage(float prev, float dab, StampBlending mode) {
+    prev = std::clamp(prev, 0.0f, 1.0f);
+    dab = std::clamp(dab, 0.0f, 1.0f);
+    switch (mode) {
+        case StampBlending::Lighten: return std::max(prev, dab);
+        case StampBlending::Add:     return std::clamp(prev + dab, 0.0f, 1.0f);
+        case StampBlending::Normal:
+        default:                     return std::clamp(prev + dab * (1.0f - prev), 0.0f, 1.0f);
+    }
+}
+
+// Direct translation of storytold/texturecraft crates/paint/src/brush.rs (21 procedural alphas)
+inline float sampleBrushAlpha(BrushAlpha alpha, float lx, float ly, float hardness, uint32_t seed,
+                              bool invert = false, float contrast = 0.0f) {
     const float r = std::sqrt(lx * lx + ly * ly);
     const float h0 = std::min(std::clamp(hardness, 0.0f, 1.0f), 0.999f);
     auto fall = [h0](float d) { return 1.0f - brushSmoothstep(h0, 1.0f, d); };
+    float m = 0.0f;
     switch (alpha) {
         case BrushAlpha::Round:
-            return fall(r);
+            m = fall(r);
+            break;
         case BrushAlpha::Square:
-            return fall(std::max(std::abs(lx), std::abs(ly)));
+            m = fall(std::max(std::abs(lx), std::abs(ly)));
+            break;
         case BrushAlpha::Spray: {
             float n = brushValueNoise3(lx * 14.0f, ly * 14.0f, static_cast<float>(seed) * 0.37f, seed);
-            return fall(r) * (n > 0.72f ? 1.0f : 0.0f);
+            m = fall(r) * (n > 0.72f ? 1.0f : 0.0f);
+            break;
         }
         case BrushAlpha::Grunge: {
             float n = brushFbm3(lx * 2.5f + static_cast<float>(seed) * 0.13f, ly * 2.5f, 0.5f, 5, seed);
-            return fall(r) * std::clamp((n - 0.42f) * 5.0f, 0.0f, 1.0f);
+            m = fall(r) * std::clamp((n - 0.42f) * 5.0f, 0.0f, 1.0f);
+            break;
         }
         case BrushAlpha::Cloud: {
             float n = brushFbm3(lx * 1.8f, ly * 1.8f, static_cast<float>(seed) * 0.21f, 4, seed);
-            return fall(r) * std::clamp(n, 0.0f, 1.0f);
+            m = fall(r) * std::clamp(n, 0.0f, 1.0f);
+            break;
         }
         case BrushAlpha::Star: {
             float a = std::atan2(ly, lx);
-            float k = std::abs(std::cos(a * 5.0f * 0.5f));
-            float edge = 0.45f + 0.55f * k * k;
-            return fall(r / edge);
+            float k = std::abs(std::cos(a * 2.5f));
+            m = fall(r / (0.45f + 0.55f * k * k));
+            break;
         }
         case BrushAlpha::Streaks: {
             float n = brushValueNoise3(lx * 0.8f, ly * 18.0f, static_cast<float>(seed) * 0.7f, seed);
-            return fall(r) * std::clamp((n - 0.35f) * 3.0f, 0.0f, 1.0f);
+            m = fall(r) * std::clamp((n - 0.35f) * 3.0f, 0.0f, 1.0f);
+            break;
+        }
+        case BrushAlpha::Diamond:
+            m = fall(std::abs(lx) + std::abs(ly));
+            break;
+        case BrushAlpha::Hexagon: {
+            float px = std::abs(lx), py = std::abs(ly);
+            m = fall(std::max(px * 0.8660254f + py * 0.5f, py));
+            break;
+        }
+        case BrushAlpha::Cross: {
+            float d = std::min(std::abs(lx), std::abs(ly));
+            m = fall(r) * (1.0f - brushSmoothstep(0.20f, 0.36f, d));
+            break;
+        }
+        case BrushAlpha::Ring: {
+            float d = std::abs(r - 0.68f) / 0.26f;
+            m = fall(d);
+            break;
+        }
+        case BrushAlpha::Triangle: {
+            float px = std::abs(lx), py = ly + 0.22f;
+            float d = std::max(px * 0.8660254f + py * 0.5f, -py);
+            m = fall(d * 1.35f);
+            break;
+        }
+        case BrushAlpha::Speckle: {
+            float n = brushValueNoise3(lx * 22.0f, ly * 22.0f, static_cast<float>(seed) * 0.19f, seed);
+            m = fall(r) * std::clamp((n - 0.62f) * 6.0f, 0.0f, 1.0f);
+            break;
+        }
+        case BrushAlpha::Splatter: {
+            float n1 = brushFbm3(lx * 3.2f, ly * 3.2f, static_cast<float>(seed) * 0.31f, 3, seed);
+            float n2 = brushValueNoise3(lx * 16.0f, ly * 16.0f, 1.3f, seed + 17);
+            m = fall(r) * ((n1 > 0.58f || n2 > 0.78f) ? 1.0f : 0.0f);
+            break;
+        }
+        case BrushAlpha::Brushes: {
+            float b = std::abs(std::sin((ly + 0.12f * brushValueNoise3(lx * 4.0f, ly * 4.0f, 0.0f, seed)) * 22.0f));
+            m = fall(r) * brushSmoothstep(0.22f, 0.88f, b);
+            break;
+        }
+        case BrushAlpha::Fabric: {
+            float wx = std::abs(std::sin(lx * 18.0f)), wy = std::abs(std::sin(ly * 18.0f));
+            m = fall(r) * std::clamp(std::max(wx, wy) * 0.9f, 0.0f, 1.0f);
+            break;
+        }
+        case BrushAlpha::Bark: {
+            float w = brushFbm3(lx * 2.0f, ly * 10.0f, static_cast<float>(seed) * 0.11f, 4, seed);
+            m = fall(r) * brushSmoothstep(0.32f, 0.76f, w);
+            break;
+        }
+        case BrushAlpha::Marble: {
+            float warp = brushFbm3(lx * 2.4f, ly * 2.4f, 0.5f, 4, seed) * 4.5f;
+            float vein = 1.0f - std::abs(std::sin((lx * 2.5f + ly * 1.5f) * 2.2f + warp));
+            m = fall(r) * std::pow(std::clamp(vein, 0.0f, 1.0f), 2.2f);
+            break;
+        }
+        case BrushAlpha::Cracks: {
+            float ridge = 1.0f - std::abs(brushFbm3(lx * 4.5f, ly * 4.5f, static_cast<float>(seed) * 0.43f, 4, seed) * 2.0f - 1.0f);
+            m = fall(r) * brushSmoothstep(0.76f, 0.94f, ridge);
+            break;
+        }
+        case BrushAlpha::Chalk: {
+            float g = brushFbm3(lx * 6.5f, ly * 6.5f, static_cast<float>(seed) * 0.29f, 4, seed);
+            m = fall(r) * std::clamp((g - 0.34f) * 3.1f, 0.0f, 1.0f);
+            break;
+        }
+        case BrushAlpha::Stipple: {
+            float d = brushHash3(static_cast<int>(std::floor(lx * 14.0f)), static_cast<int>(std::floor(ly * 14.0f)), static_cast<int>(seed & 255u), 73);
+            m = fall(r) * (d > 0.56f ? 1.0f : 0.0f);
+            break;
         }
         default:
-            return fall(r);
+            m = fall(r);
+            break;
     }
+    if (contrast > 0.001f) {
+        const float k = 1.0f + std::clamp(contrast, 0.0f, 1.0f) * 6.0f;
+        m = std::clamp((m - 0.5f) * k + 0.5f, 0.0f, 1.0f);
+    }
+    if (invert) {
+        m = fall(r) * (1.0f - m);
+    }
+    return std::clamp(m, 0.0f, 1.0f);
 }
 
 // Direct translation of storytold/texturecraft crates/compose/src/histogram_scan.rs
@@ -238,7 +362,8 @@ struct PaintBuffer {
                 const float ny = static_cast<float>(dy) / rad;
                 const float lx = nx * ca + ny * sa;
                 const float ly = -nx * sa + ny * ca;
-                const float mask = sampleBrushAlpha(brush.alpha, lx, ly, brush.hardness, seed);
+                const float mask = sampleBrushAlpha(brush.alpha, lx, ly, brush.hardness, seed,
+                                                    brush.alphaInvert, brush.alphaContrast);
                 if (mask <= 0.001f) continue;
                 const float a = std::clamp(mask * brush.opacity * brush.flow, 0.0f, 1.0f);
                 const int px = ((static_cast<int>(std::floor(cx)) + dx) % sInt + sInt) % sInt;
@@ -248,17 +373,75 @@ struct PaintBuffer {
                     rgba[idx + 3] = static_cast<uint8_t>(std::round(rgba[idx + 3] * (1.0f - a)));
                 } else {
                     const float da = rgba[idx + 3] / 255.0f;
-                    const float outA = a + da * (1.0f - a);
+                    const float outA = combineCoverage(da, a, brush.stampBlend);
                     if (outA > 1e-4f) {
-                        rgba[idx]     = static_cast<uint8_t>(std::round((r * a + rgba[idx]     * da * (1.0f - a)) / outA));
-                        rgba[idx + 1] = static_cast<uint8_t>(std::round((g * a + rgba[idx + 1] * da * (1.0f - a)) / outA));
-                        rgba[idx + 2] = static_cast<uint8_t>(std::round((b * a + rgba[idx + 2] * da * (1.0f - a)) / outA));
+                        rgba[idx]     = static_cast<uint8_t>(std::round(std::clamp((r * a + rgba[idx]     * da * (1.0f - a)) / outA, 0.0f, 255.0f)));
+                        rgba[idx + 1] = static_cast<uint8_t>(std::round(std::clamp((g * a + rgba[idx + 1] * da * (1.0f - a)) / outA, 0.0f, 255.0f)));
+                        rgba[idx + 2] = static_cast<uint8_t>(std::round(std::clamp((b * a + rgba[idx + 2] * da * (1.0f - a)) / outA, 0.0f, 255.0f)));
                         rgba[idx + 3] = static_cast<uint8_t>(std::round(std::clamp(outA, 0.0f, 1.0f) * 255.0f));
                     }
                 }
             }
         }
     }
+};
+
+// Per-stroke coverage accumulator: overlapping dabs in one stroke never exceed brush.opacity.
+struct PaintStrokeSession {
+    uint32_t size = 0;
+    std::vector<uint8_t> baseRgba;
+    std::vector<float> coverage;
+    bool active = false;
+
+    void begin(const PaintBuffer& buf) {
+        size = buf.size;
+        baseRgba = buf.rgba;
+        coverage.assign(static_cast<size_t>(size) * size, 0.0f);
+        active = true;
+    }
+
+    void stampDab(PaintBuffer& buf, float cx, float cy, const BrushSettings& brush,
+                  uint8_t r, uint8_t g, uint8_t b, bool erase, uint32_t seed) {
+        if (!active || size == 0 || buf.size != size) return;
+        const float rad = std::max(1.0f, brush.sizePx * 0.5f);
+        const int rCeil = static_cast<int>(std::ceil(rad));
+        const float ca = std::cos(brush.angleRad), sa = std::sin(brush.angleRad);
+        const int sInt = static_cast<int>(size);
+        const float op = std::clamp(brush.opacity, 0.0f, 1.0f);
+        const float fl = std::clamp(brush.flow, 0.0f, 1.0f);
+
+        for (int dy = -rCeil; dy <= rCeil; ++dy) {
+            for (int dx = -rCeil; dx <= rCeil; ++dx) {
+                const float nx = static_cast<float>(dx) / rad;
+                const float ny = static_cast<float>(dy) / rad;
+                const float lx = nx * ca + ny * sa;
+                const float ly = -nx * sa + ny * ca;
+                const float mask = sampleBrushAlpha(brush.alpha, lx, ly, brush.hardness, seed,
+                                                    brush.alphaInvert, brush.alphaContrast);
+                if (mask <= 0.001f) continue;
+                const int px = ((static_cast<int>(std::floor(cx)) + dx) % sInt + sInt) % sInt;
+                const int py = ((static_cast<int>(std::floor(cy)) + dy) % sInt + sInt) % sInt;
+                const size_t pIdx = static_cast<size_t>(py) * size + static_cast<size_t>(px);
+                const size_t idx = pIdx * 4;
+                coverage[pIdx] = combineCoverage(coverage[pIdx], mask * fl, brush.stampBlend);
+                const float effA = std::clamp(coverage[pIdx] * op, 0.0f, 1.0f);
+                if (erase) {
+                    buf.rgba[idx + 3] = static_cast<uint8_t>(std::round(baseRgba[idx + 3] * (1.0f - effA)));
+                } else {
+                    const float da = baseRgba[idx + 3] / 255.0f;
+                    const float outA = effA + da * (1.0f - effA);
+                    if (outA > 1e-4f) {
+                        buf.rgba[idx]     = static_cast<uint8_t>(std::round(std::clamp((r * effA + baseRgba[idx]     * da * (1.0f - effA)) / outA, 0.0f, 255.0f)));
+                        buf.rgba[idx + 1] = static_cast<uint8_t>(std::round(std::clamp((g * effA + baseRgba[idx + 1] * da * (1.0f - effA)) / outA, 0.0f, 255.0f)));
+                        buf.rgba[idx + 2] = static_cast<uint8_t>(std::round(std::clamp((b * effA + baseRgba[idx + 2] * da * (1.0f - effA)) / outA, 0.0f, 255.0f)));
+                        buf.rgba[idx + 3] = static_cast<uint8_t>(std::round(std::clamp(outA, 0.0f, 1.0f) * 255.0f));
+                    }
+                }
+            }
+        }
+    }
+
+    void end() { active = false; }
 };
 
 } // namespace fm::material

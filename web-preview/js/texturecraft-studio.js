@@ -52,7 +52,11 @@
       stabilizer: false,
       jSize: 0.0,
       jAngle: 0.0,
+      jFlow: 0.0,
       jPos: 0.0,
+      stampBlend: 'normal', // normal | lighten | add
+      alphaInvert: false,
+      alphaContrast: 0.0,
       symmetry: 'off',
       tile2x2: false,
       showUvGrid: false,
@@ -429,8 +433,46 @@
       updateDerivedMaps();
     };
 
-    // ---- Painting Engine (multi-channel + direct mask painting!) ----
+    // ---- Painting Engine (multi-channel + per-stroke opacity-capped coverage!) ----
     let cloneSrc = [TEX * 0.25, TEX * 0.25];
+    let stroke = null;
+    let smudgeCarry = null;
+    let previewOverlay = null; // { tool, x0, y0, x1, y1 }
+
+    const beginStroke = (lyr) => {
+      smudgeCarry = null;
+      if (!lyr) { stroke = null; return; }
+      const paintOnMask = state.editingTarget === 'mask' && !!lyr.mask;
+      if (paintOnMask) {
+        stroke = {
+          kind: 'mask',
+          layerId: lyr.id,
+          coverage: new Float32Array(TEX * TEX),
+          baseMask: new Uint8ClampedArray(lyr.mask),
+          baseBufs: null,
+        };
+      } else if (lyr.kind === 'paint' && lyr.bufs) {
+        const baseBufs = {};
+        for (const chKey of ['albedo', 'metallic', 'roughness', 'heightMap', 'emissive']) {
+          if (lyr.bufs[chKey]) baseBufs[chKey] = new Uint8ClampedArray(lyr.bufs[chKey]);
+        }
+        stroke = {
+          kind: 'paint',
+          layerId: lyr.id,
+          coverage: new Float32Array(TEX * TEX),
+          baseMask: null,
+          baseBufs,
+        };
+      } else {
+        stroke = null;
+      }
+    };
+    const endStroke = () => {
+      stroke = null;
+      smudgeCarry = null;
+      previewOverlay = null;
+    };
+
     const symPoints = (x, y) => {
       const pts = [[x, y]], c = TEX * 0.5;
       if (state.symmetry === 'x' || state.symmetry === 'xy') pts.push([TEX - x, y]);
@@ -447,6 +489,35 @@
       return pts;
     };
 
+    const getBrushTargetColor = (chKey) => {
+      if (chKey === 'albedo') return hexToRgb(state.brushMat.albedo);
+      if (chKey === 'emissive') return hexToRgb(state.brushMat.emissive);
+      if (chKey === 'metallic') { const v = Math.round(state.brushMat.metallic * 255); return [v, v, v]; }
+      if (chKey === 'roughness') { const v = Math.round(state.brushMat.roughness * 255); return [v, v, v]; }
+      const v = Math.round(state.brushMat.height * 255); return [v, v, v];
+    };
+
+    const applyPolyFill = (lyr) => {
+      if (!lyr) return;
+      if (state.editingTarget === 'mask' && lyr.mask) {
+        const v = Math.round(clamp(state.opacity, 0, 1) * 255);
+        lyr.mask.fill(v);
+        state.dirty = true;
+        return;
+      }
+      if (lyr.kind !== 'paint' || !lyr.bufs) return;
+      const opByte = Math.round(clamp(state.opacity, 0, 1) * 255);
+      for (const chKey of ['albedo', 'metallic', 'roughness', 'heightMap', 'emissive']) {
+        if (!state.brushMat.channels[chKey] || !lyr.bufs[chKey]) continue;
+        const c = getBrushTargetColor(chKey);
+        const b = lyr.bufs[chKey];
+        for (let i = 0; i < b.length; i += 4) {
+          b[i] = c[0]; b[i + 1] = c[1]; b[i + 2] = c[2]; b[i + 3] = opByte;
+        }
+      }
+      state.dirty = true;
+    };
+
     const stampSingle = (lyr, cx, cy, angleRad) => {
       const sRand = ((state.seed * 1664525 + 1013904223) >>> 0);
       state.seed = (sRand + 1) >>> 0;
@@ -459,22 +530,30 @@
       const ca = Math.cos(ang), sa = Math.sin(ang);
       const jx = (r02 - 0.5) * 2 * state.jPos * rad;
       const jy = (r03 - 0.5) * 2 * state.jPos * rad;
+      const dabFlow = clamp(state.flow * (1 - r03 * state.jFlow * 0.72), 0.02, 1);
       const erase = state.tool === 'eraser', smudge = state.tool === 'smudge', clone = state.tool === 'clone';
       const paintOnMask = state.editingTarget === 'mask' && !!lyr.mask;
 
       if (paintOnMask) {
-        const gVal = Math.round(clamp(state.brushMat.roughness, 0, 1) * 255) > 127 ? 255 : 0;
-        const val = erase ? 0 : (lyr.mask ? (gVal || 255) : 255);
+        const useSession = stroke && stroke.kind === 'mask' && stroke.layerId === lyr.id;
         for (let dy = -rCeil; dy <= rCeil; dy++) {
           for (let dx = -rCeil; dx <= rCeil; dx++) {
             const nx = dx / rad, ny = dy / rad;
-            const maskA = S.sampleBrushAlpha(state.alpha, nx * ca + ny * sa, -nx * sa + ny * ca, state.hardness, sRand & 1023);
+            const maskA = S.sampleBrushAlpha(state.alpha, nx * ca + ny * sa, -nx * sa + ny * ca, state.hardness, sRand & 1023, state.alphaInvert, state.alphaContrast);
             if (maskA <= 0.002) continue;
-            const a = clamp(maskA * state.opacity * state.flow, 0, 1);
             const px = wrapInt(Math.floor(cx + jx) + dx, TEX);
             const py = wrapInt(Math.floor(cy + jy) + dy, TEX);
             const pIdx = py * TEX + px;
-            lyr.mask[pIdx] = Math.round(clamp(lerp(lyr.mask[pIdx], erase ? 0 : 255, a), 0, 255));
+            if (useSession) {
+              const nextCov = S.combineCoverage(stroke.coverage[pIdx], maskA * dabFlow, state.stampBlend);
+              if (nextCov <= stroke.coverage[pIdx] + 1e-4) continue;
+              stroke.coverage[pIdx] = nextCov;
+              const strokeA = clamp(nextCov * state.opacity, 0, 1);
+              lyr.mask[pIdx] = Math.round(clamp(lerp(stroke.baseMask[pIdx], erase ? 0 : 255, strokeA), 0, 255));
+            } else {
+              const a = clamp(maskA * state.opacity * dabFlow, 0, 1);
+              lyr.mask[pIdx] = Math.round(clamp(lerp(lyr.mask[pIdx], erase ? 0 : 255, a), 0, 255));
+            }
           }
         }
         return;
@@ -484,42 +563,72 @@
       const targets = [];
       for (const chKey of ['albedo', 'metallic', 'roughness', 'heightMap', 'emissive']) {
         if (!state.brushMat.channels[chKey]) continue;
-        let col;
-        if (chKey === 'albedo') col = hexToRgb(state.brushMat.albedo);
-        else if (chKey === 'emissive') col = hexToRgb(state.brushMat.emissive);
-        else if (chKey === 'metallic') { const v = Math.round(state.brushMat.metallic * 255); col = [v, v, v]; }
-        else if (chKey === 'roughness') { const v = Math.round(state.brushMat.roughness * 255); col = [v, v, v]; }
-        else { const v = Math.round(state.brushMat.height * 255); col = [v, v, v]; }
-        targets.push({ id: chKey, buf: lyr.bufs[chKey], col });
+        targets.push({ id: chKey, buf: lyr.bufs[chKey], col: getBrushTargetColor(chKey) });
       }
       if (!targets.length) return;
+
+      const useSession = !smudge && stroke && stroke.kind === 'paint' && stroke.layerId === lyr.id && stroke.baseBufs;
+      if (smudge && !smudgeCarry) {
+        const si = (wrapInt(Math.floor(cy), TEX) * TEX + wrapInt(Math.floor(cx), TEX)) * 4;
+        smudgeCarry = {};
+        for (const t of targets) {
+          const cm = cachedMaps[t.id];
+          smudgeCarry[t.id] = [cm[si], cm[si + 1], cm[si + 2]];
+        }
+      }
 
       for (let dy = -rCeil; dy <= rCeil; dy++) {
         for (let dx = -rCeil; dx <= rCeil; dx++) {
           const nx = dx / rad, ny = dy / rad;
-          const maskA = S.sampleBrushAlpha(state.alpha, nx * ca + ny * sa, -nx * sa + ny * ca, state.hardness, sRand & 1023);
+          const maskA = S.sampleBrushAlpha(state.alpha, nx * ca + ny * sa, -nx * sa + ny * ca, state.hardness, sRand & 1023, state.alphaInvert, state.alphaContrast);
           if (maskA <= 0.002) continue;
-          const a = clamp(maskA * state.opacity * state.flow, 0, 1);
           const px = wrapInt(Math.floor(cx + jx) + dx, TEX);
           const py = wrapInt(Math.floor(cy + jy) + dy, TEX);
-          const idx = (py * TEX + px) * 4;
+          const pIdx = py * TEX + px;
+          const idx = pIdx * 4;
           const cloneIdx = (wrapInt(Math.floor(cloneSrc[1]) + dy, TEX) * TEX + wrapInt(Math.floor(cloneSrc[0]) + dx, TEX)) * 4;
+
+          let strokeA = clamp(maskA * state.opacity * dabFlow, 0, 1);
+          if (useSession) {
+            const nextCov = S.combineCoverage(stroke.coverage[pIdx], maskA * dabFlow, state.stampBlend);
+            if (nextCov <= stroke.coverage[pIdx] + 1e-4) continue;
+            stroke.coverage[pIdx] = nextCov;
+            strokeA = clamp(nextCov * state.opacity, 0, 1);
+          }
 
           for (const t of targets) {
             const b = t.buf;
-            if (erase) {
-              b[idx + 3] = Math.round(b[idx + 3] * (1 - a));
+            if (useSession && stroke.baseBufs[t.id]) {
+              const base = stroke.baseBufs[t.id];
+              const da = base[idx + 3] / 255;
+              if (erase) {
+                b[idx + 3] = Math.round(base[idx + 3] * (1 - strokeA));
+              } else {
+                let sr = t.col[0], sg = t.col[1], sb = t.col[2];
+                if (clone) {
+                  const cm = cachedMaps[t.id];
+                  sr = cm[cloneIdx]; sg = cm[cloneIdx + 1]; sb = cm[cloneIdx + 2];
+                }
+                const outA = strokeA + da * (1 - strokeA);
+                if (outA > 1e-4) {
+                  b[idx]     = Math.round(clamp((sr * strokeA + base[idx]     * da * (1 - strokeA)) / outA, 0, 255));
+                  b[idx + 1] = Math.round(clamp((sg * strokeA + base[idx + 1] * da * (1 - strokeA)) / outA, 0, 255));
+                  b[idx + 2] = Math.round(clamp((sb * strokeA + base[idx + 2] * da * (1 - strokeA)) / outA, 0, 255));
+                  b[idx + 3] = Math.round(clamp(outA, 0, 1) * 255);
+                }
+              }
+            } else if (erase) {
+              b[idx + 3] = Math.round(b[idx + 3] * (1 - strokeA));
             } else {
               let sr = t.col[0], sg = t.col[1], sb = t.col[2];
-              if (smudge) {
-                const si = (wrapInt(Math.floor(cy), TEX) * TEX + wrapInt(Math.floor(cx), TEX)) * 4;
-                sr = b[si]; sg = b[si + 1]; sb = b[si + 2];
+              if (smudge && smudgeCarry[t.id]) {
+                sr = smudgeCarry[t.id][0]; sg = smudgeCarry[t.id][1]; sb = smudgeCarry[t.id][2];
               } else if (clone) {
                 const cm = cachedMaps[t.id];
                 sr = cm[cloneIdx]; sg = cm[cloneIdx + 1]; sb = cm[cloneIdx + 2];
               }
               const da = b[idx + 3] / 255;
-              const effA = smudge ? a * 0.45 : a;
+              const effA = smudge ? strokeA * 0.5 : strokeA;
               const outA = smudge ? Math.max(da, effA) : (effA + da * (1 - effA));
               if (outA > 1e-4) {
                 b[idx]     = Math.round(clamp((sr * effA + b[idx]     * da * (1 - effA)) / outA, 0, 255));
@@ -529,6 +638,17 @@
               }
             }
           }
+        }
+      }
+
+      if (smudge && smudgeCarry) {
+        const si = (wrapInt(Math.floor(cy), TEX) * TEX + wrapInt(Math.floor(cx), TEX)) * 4;
+        for (const t of targets) {
+          const cm = cachedMaps[t.id];
+          const c = smudgeCarry[t.id];
+          c[0] = lerp(c[0], cm[si], 0.16);
+          c[1] = lerp(c[1], cm[si + 1], 0.16);
+          c[2] = lerp(c[2], cm[si + 2], 0.16);
         }
       }
     };
@@ -549,6 +669,7 @@
     const stampLine = (x0, y0, x1, y1) => {
       const lyr = state.editingTarget === 'mask' && getActiveLayer()?.mask ? getActiveLayer() : ensurePaintLayerIfNeeded();
       if (!lyr) return;
+      if (!stroke || stroke.layerId !== lyr.id) beginStroke(lyr);
       const dist = Math.hypot(x1 - x0, y1 - y0);
       const step = Math.max(1, state.size * Math.max(0.05, state.spacing));
       const n = Math.max(1, Math.ceil(dist / step));
@@ -608,14 +729,13 @@
         pushUndo();
         const x = u * TEX, y = v * TEX;
         if (state.tool === 'polyfill') {
-          const lyr = ensurePaintLayerIfNeeded();
-          const c = hexToRgb(state.brushMat.albedo);
-          for (let i = 0; i < lyr.bufs.albedo.length; i += 4) {
-            lyr.bufs.albedo[i] = c[0]; lyr.bufs.albedo[i + 1] = c[1]; lyr.bufs.albedo[i + 2] = c[2]; lyr.bufs.albedo[i + 3] = 255;
-          }
-          state.dirty = true; drawAll(); renderLayers();
+          const lyr = state.editingTarget === 'mask' && getActiveLayer()?.mask ? getActiveLayer() : ensurePaintLayerIfNeeded();
+          applyPolyFill(lyr);
+          drawAll(); renderLayers();
           return;
         }
+        const lyr = state.editingTarget === 'mask' && getActiveLayer()?.mask ? getActiveLayer() : ensurePaintLayerIfNeeded();
+        beginStroke(lyr);
         last3DPt = [x, y];
         stampLine(x, y, x, y);
         drawAll();
@@ -631,7 +751,7 @@
         last3DPt = [x, y];
         drawAll();
       },
-      onPaintEnd() { last3DPt = null; renderLayers(); },
+      onPaintEnd() { last3DPt = null; endStroke(); renderLayers(); },
     });
 
     const drawAll = () => {
@@ -668,6 +788,29 @@
         paintCtx.strokeStyle = 'rgba(109,181,245,0.35)';
         paintCtx.strokeRect(sz * 0.08, sz * 0.08, sz * 0.84, sz * 0.84);
       }
+      if (state.tool === 'clone') {
+        const cx = cloneSrc[0], cy = cloneSrc[1];
+        paintCtx.save();
+        paintCtx.strokeStyle = '#38d8ff';
+        paintCtx.lineWidth = 1.25;
+        paintCtx.beginPath();
+        paintCtx.arc(cx, cy, 6, 0, Math.PI * 2);
+        paintCtx.moveTo(cx - 10, cy); paintCtx.lineTo(cx + 10, cy);
+        paintCtx.moveTo(cx, cy - 10); paintCtx.lineTo(cx, cy + 10);
+        paintCtx.stroke();
+        paintCtx.restore();
+      }
+      if (previewOverlay) {
+        paintCtx.save();
+        paintCtx.strokeStyle = previewOverlay.tool === 'gradient' ? '#ffd166' : '#78d8ff';
+        paintCtx.lineWidth = 1.5;
+        paintCtx.setLineDash([4, 3]);
+        paintCtx.beginPath();
+        paintCtx.moveTo(previewOverlay.x0, previewOverlay.y0);
+        paintCtx.lineTo(previewOverlay.x1, previewOverlay.y1);
+        paintCtx.stroke();
+        paintCtx.restore();
+      }
       view3D.update(cachedMaps);
       state.lastUiMs = Math.max(1, Math.round(performance.now() - t0));
       const s = getSet();
@@ -703,6 +846,7 @@
       const [x, y] = canvasPoint(e);
       if (e.altKey || (state.tool === 'clone' && e.shiftKey)) {
         cloneSrc = [x, y];
+        drawAll();
         if (api?.onToast) api.onToast('Clone source set');
         return;
       }
@@ -716,22 +860,31 @@
       }
       pushUndo();
       if (state.tool === 'polyfill') {
-        const lyr = ensurePaintLayerIfNeeded();
-        const c = hexToRgb(state.brushMat.albedo);
-        for (let i = 0; i < lyr.bufs.albedo.length; i += 4) {
-          lyr.bufs.albedo[i] = c[0]; lyr.bufs.albedo[i + 1] = c[1]; lyr.bufs.albedo[i + 2] = c[2]; lyr.bufs.albedo[i + 3] = 255;
-        }
-        state.dirty = true; drawAll(); renderLayers();
+        const lyr = state.editingTarget === 'mask' && getActiveLayer()?.mask ? getActiveLayer() : ensurePaintLayerIfNeeded();
+        applyPolyFill(lyr);
+        drawAll(); renderLayers();
         return;
       }
+      const lyr = state.editingTarget === 'mask' && getActiveLayer()?.mask ? getActiveLayer() : ensurePaintLayerIfNeeded();
+      beginStroke(lyr);
       painting = true; startPt = [x, y]; lastPt = [x, y];
       paintCanvas.setPointerCapture?.(e.pointerId);
-      if (state.tool !== 'line' && state.tool !== 'gradient') { stampLine(x, y, x, y); drawAll(); }
+      if (state.tool === 'line' || state.tool === 'gradient') {
+        previewOverlay = { tool: state.tool, x0: x, y0: y, x1: x, y1: y };
+        drawAll();
+      } else {
+        stampLine(x, y, x, y); drawAll();
+      }
     });
     paintCanvas.addEventListener('pointermove', (e) => {
       updateCursor(e);
-      if (!painting || state.tool === 'line' || state.tool === 'gradient') return;
+      if (!painting) return;
       const [x, y] = canvasPoint(e);
+      if (state.tool === 'line' || state.tool === 'gradient') {
+        previewOverlay = { tool: state.tool, x0: startPt[0], y0: startPt[1], x1: x, y1: y };
+        drawAll();
+        return;
+      }
       const sm = state.stabilizer ? 0.38 : 1.0;
       const nx = lerp(lastPt[0], x, sm), ny = lerp(lastPt[1], y, sm);
       stampLine(lastPt[0], lastPt[1], nx, ny);
@@ -741,28 +894,35 @@
     const finish2D = (e) => {
       if (!painting) return;
       const [x, y] = canvasPoint(e);
+      previewOverlay = null;
       if (state.tool === 'line' && startPt) {
         stampLine(startPt[0], startPt[1], x, y);
         drawAll();
       } else if (state.tool === 'gradient' && startPt) {
-        const lyr = ensurePaintLayerIfNeeded();
-        const [cr, cg, cb] = hexToRgb(state.brushMat.albedo);
+        const lyr = state.editingTarget === 'mask' && getActiveLayer()?.mask ? getActiveLayer() : ensurePaintLayerIfNeeded();
         const dx = x - startPt[0], dy = y - startPt[1], len2 = Math.max(1, dx * dx + dy * dy);
         for (let py = 0; py < TEX; py++) {
           for (let px = 0; px < TEX; px++) {
             const t = clamp(((px - startPt[0]) * dx + (py - startPt[1]) * dy) / len2, 0, 1);
+            const gA = (1 - t) * state.opacity;
             if (state.editingTarget === 'mask' && lyr.mask) {
-              lyr.mask[py * TEX + px] = Math.round((1 - t) * 255);
+              lyr.mask[py * TEX + px] = Math.round(clamp(gA * 255, 0, 255));
             } else if (lyr.bufs) {
               const i = (py * TEX + px) * 4;
-              lyr.bufs.albedo[i] = cr; lyr.bufs.albedo[i + 1] = cg; lyr.bufs.albedo[i + 2] = cb;
-              lyr.bufs.albedo[i + 3] = Math.round((1 - t) * 255);
+              for (const chKey of ['albedo', 'metallic', 'roughness', 'heightMap', 'emissive']) {
+                if (!state.brushMat.channels[chKey] || !lyr.bufs[chKey]) continue;
+                const c = getBrushTargetColor(chKey);
+                const b = lyr.bufs[chKey];
+                b[i] = c[0]; b[i + 1] = c[1]; b[i + 2] = c[2];
+                b[i + 3] = Math.round(clamp(gA * 255, 0, 255));
+              }
             }
           }
         }
         state.dirty = true; drawAll();
       }
       painting = false; startPt = null; lastPt = null;
+      endStroke();
       renderLayers();
     };
     paintCanvas.addEventListener('pointerup', finish2D);
@@ -831,6 +991,7 @@
     };
 
     const renderShelf = () => {
+      const prevScroll = shelfGrid.scrollTop;
       const tabs = [
         ['materials', 'Materials'],
         ['smartmat', 'Smart Mat'],
@@ -896,8 +1057,8 @@
               state.presetId = p.id;
               state.alpha = p.alpha; state.hardness = p.hardness; state.flow = p.flow;
               state.spacing = p.spacing; state.followPath = p.followPath;
-              state.jSize = p.jSize; state.jAngle = p.jAngle; state.jPos = p.jPos;
-              syncBrushBarValues(); updateTipPreview(); renderShelf();
+              state.jSize = p.jSize; state.jAngle = p.jAngle; state.jFlow = p.jFlow ?? 0; state.jPos = p.jPos;
+              syncBrushBarValues(); updateTipPreview(); renderShelf(); renderPropsPanel();
             },
           }, cv, h('span', { text: p.label }));
         }));
@@ -913,6 +1074,7 @@
           }, cv, h('span', { text: a[0].toUpperCase() + a.slice(1) }));
         }));
       }
+      shelfGrid.scrollTop = prevScroll;
     };
 
     // ---- Top Brush Bar ----
@@ -920,6 +1082,10 @@
     const szSlider = h('input', { type: 'range', min: 2, max: 64, step: 1, value: state.size });
     const szVal = h('span', { class: 'mono dim', text: String(state.size) });
     szSlider.addEventListener('input', () => { state.size = Number(szSlider.value); szVal.textContent = String(state.size); });
+
+    const hdSlider = h('input', { type: 'range', min: 0, max: 100, step: 5, value: Math.round(state.hardness * 100) });
+    const hdVal = h('span', { class: 'mono dim', text: String(Math.round(state.hardness * 100)) });
+    hdSlider.addEventListener('input', () => { state.hardness = Number(hdSlider.value) / 100; hdVal.textContent = hdSlider.value; updateTipPreview(); });
 
     const flSlider = h('input', { type: 'range', min: 5, max: 100, step: 5, value: Math.round(state.flow * 100) });
     const flVal = h('span', { class: 'mono dim', text: String(Math.round(state.flow * 100)) });
@@ -941,6 +1107,7 @@
     const stabBtn = h('button', { type: 'button', text: 'Lazy', title: 'Stroke Stabilizer', onclick: () => { state.stabilizer = !state.stabilizer; stabBtn.classList.toggle('on', state.stabilizer); } });
     const syncBrushBarValues = () => {
       szSlider.value = String(state.size); szVal.textContent = String(state.size);
+      hdSlider.value = String(Math.round(state.hardness * 100)); hdVal.textContent = String(Math.round(state.hardness * 100));
       flSlider.value = String(Math.round(state.flow * 100)); flVal.textContent = String(Math.round(state.flow * 100));
       opSlider.value = String(Math.round(state.opacity * 100)); opVal.textContent = String(Math.round(state.opacity * 100));
       spSlider.value = String(Math.round(state.spacing * 100)); spVal.textContent = String(Math.round(state.spacing * 100));
@@ -955,12 +1122,12 @@
         h('button', { type: 'button', class: state.showUvGrid ? 'on' : '', text: 'UV', title: 'Toggle UV Grid', onclick: () => { state.showUvGrid = !state.showUvGrid; renderTopBrushBar(); drawAll(); } }),
         h('button', { type: 'button', class: state.tile2x2 ? 'on' : '', text: '2×2', title: '2×2 Seamless Repeat', onclick: () => { state.tile2x2 = !state.tile2x2; renderTopBrushBar(); drawAll(); } }),
         h('button', { type: 'button', text: 'Undo', onclick: doUndo }),
-        h('button', { type: 'button', text: 'Redo', onclick: doRedo }),
-        h('button', { type: 'button', class: 'primary', text: 'Export…', onclick: openExportDialog })
+        h('button', { type: 'button', text: 'Redo', onclick: doRedo })
       );
       topBrushBar.replaceChildren(
         tipCanvas,
         h('div', { class: 'tc-top-slider' }, h('span', { text: 'Size' }), szSlider, szVal),
+        h('div', { class: 'tc-top-slider' }, h('span', { text: 'Hard' }), hdSlider, hdVal),
         h('div', { class: 'tc-top-slider' }, h('span', { text: 'Flow' }), flSlider, flVal),
         h('div', { class: 'tc-top-slider' }, h('span', { text: 'Opacity' }), opSlider, opVal),
         h('div', { class: 'tc-top-slider' }, h('span', { text: 'Spacing' }), spSlider, spVal),
@@ -1042,6 +1209,7 @@
 
     const layerListEl = h('div', { class: 'tc-layer-stack' });
     const renderLayers = () => {
+      const prevLayerScroll = layerListEl.scrollTop;
       const s = getSet();
       const activeLyr = getActiveLayer();
       if (activeLyr) {
@@ -1225,11 +1393,13 @@
         addLayerRow,
         layerListEl
       );
+      layerListEl.scrollTop = prevLayerScroll;
     };
 
-    // ---- Right Bottom: Properties (Projection, Material Channel Pills, PBR Sliders) ----
+    // ---- Right Bottom: Properties (Projection, Material Channel Pills, PBR Sliders, Brush Dynamics) ----
     const propsEl = h('div', { class: 'tc-props-box' });
     const renderPropsPanel = () => {
+      const prevPropsScroll = propsEl.scrollTop;
       const lyr = getActiveLayer();
       const target = (lyr && lyr.kind === 'fill') ? lyr : state.brushMat;
       const isFill = !!(lyr && lyr.kind === 'fill');
@@ -1319,13 +1489,35 @@
         } })
       ));
 
+      const dynBlendSel = h('select', { title: 'Stamp coverage blending mode' },
+        ...[['normal', 'Normal'], ['lighten', 'Lighten'], ['add', 'Add']].map(([v, t]) => h('option', { value: v, text: t }))
+      );
+      dynBlendSel.value = state.stampBlend;
+      dynBlendSel.addEventListener('change', () => { state.stampBlend = dynBlendSel.value; });
+
+      const invAlphaChk = h('input', { type: 'checkbox', checked: state.alphaInvert });
+      invAlphaChk.addEventListener('change', () => { state.alphaInvert = invAlphaChk.checked; updateTipPreview(); });
+
+      const dynRows = [
+        h('label', { text: 'Stamp Blend' }), dynBlendSel,
+        h('label', { text: 'Alpha Invert' }), h('label', { class: 'row', style: 'gap:5px;font-size:11px;color:var(--text)' }, invAlphaChk, 'Invert'),
+        ...mkPropSlider('Alpha Contrast', state.alphaContrast, -0.8, 0.8, 0.05, (v) => v.toFixed(2), (v) => { state.alphaContrast = v; updateTipPreview(); }),
+        ...mkPropSlider('Size Jitter', state.jSize, 0, 1, 0.05, (v) => Math.round(v * 100) + '%', (v) => { state.jSize = v; }),
+        ...mkPropSlider('Angle Jitter', state.jAngle, 0, 1, 0.05, (v) => Math.round(v * 100) + '%', (v) => { state.jAngle = v; }),
+        ...mkPropSlider('Flow Jitter', state.jFlow, 0, 1, 0.05, (v) => Math.round(v * 100) + '%', (v) => { state.jFlow = v; }),
+        ...mkPropSlider('Pos Jitter', state.jPos, 0, 2, 0.05, (v) => Math.round(v * 100) + '%', (v) => { state.jPos = v; }),
+      ];
+
       propsEl.replaceChildren(
         h('div', { class: 'mc-sect', text: hdr }),
         h('div', { class: 'dim', style: 'font-size:10px', text: 'Material' }),
         pillRow,
         h('div', { class: 'mc-props' }, ...rows),
-        swatchStrip
+        swatchStrip,
+        h('div', { class: 'mc-sect', text: 'Brush Dynamics & Alpha' }),
+        h('div', { class: 'mc-props' }, ...dynRows)
       );
+      propsEl.scrollTop = prevPropsScroll;
     };
 
     // ---- Export Textures Modal (matching IMG_5627.png) ----
@@ -1480,6 +1672,172 @@
 
     function APPS_DIR() { return 'res://textures/texturepaint/'; }
 
+    const u8ToB64 = (arr) => {
+      if (!arr || !arr.length) return null;
+      let bin = '';
+      const step = 0x8000;
+      for (let i = 0; i < arr.length; i += step) {
+        bin += String.fromCharCode.apply(null, arr.subarray(i, i + step));
+      }
+      return btoa(bin);
+    };
+    const b64ToU8 = (b64, expectedLen) => {
+      if (!b64 || typeof b64 !== 'string') return null;
+      const bin = atob(b64);
+      const out = new Uint8ClampedArray(expectedLen || bin.length);
+      const n = Math.min(bin.length, out.length);
+      for (let i = 0; i < n; i++) out[i] = bin.charCodeAt(i);
+      return out;
+    };
+    const hasNonZero = (arr) => {
+      if (!arr) return false;
+      for (let i = 0; i < arr.length; i++) if (arr[i] !== 0) return true;
+      return false;
+    };
+
+    function saveTcraftFile() {
+      const payload = {
+        format: 'fm-tcraft-1',
+        texSize: TEX,
+        activeSetIdx: state.activeSetIdx,
+        brushMat: state.brushMat,
+        textureSets: state.textureSets.map((s) => ({
+          id: s.id,
+          name: s.name,
+          resLabel: s.resLabel,
+          shader: s.shader,
+          meshShape: s.meshShape,
+          selectedLayerIdx: s.selectedLayerIdx,
+          activeChannels: s.activeChannels,
+          layers: s.layers.map((l) => {
+            const base = {
+              id: l.id,
+              kind: l.kind,
+              name: l.name,
+              visible: l.visible,
+              blendMode: l.blendMode,
+              opacity: l.opacity,
+              expanded: l.expanded,
+              projection: l.projection,
+              scale: l.scale,
+              rotation: l.rotation,
+              enabledChannels: l.enabledChannels,
+              albedo: l.albedo,
+              metallic: l.metallic,
+              roughness: l.roughness,
+              height: l.height,
+              emissive: l.emissive,
+              grainNoise: l.grainNoise,
+              brushed: l.brushed,
+              hammered: l.hammered,
+              maskInverted: !!l.maskInverted,
+              effects: Array.isArray(l.effects) ? l.effects : [],
+              maskB64: l.mask ? u8ToB64(l.mask) : null,
+            };
+            if (l.kind === 'paint' && l.bufs) {
+              const bufsB64 = {};
+              for (const [k, v] of Object.entries(l.bufs)) {
+                if (hasNonZero(v)) bufsB64[k] = u8ToB64(v);
+              }
+              base.bufsB64 = bufsB64;
+            }
+            return base;
+          }),
+        })),
+      };
+      const json = JSON.stringify(payload);
+      const base = (getSet()?.name || 'texturecraft').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'texturecraft';
+      if (api?.importFile) {
+        api.importFile(APPS_DIR() + base + '.tcraft', new TextEncoder().encode(json));
+      }
+      const blob = new Blob([json], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = base + '.tcraft';
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      if (api?.onToast) api.onToast(`Saved ${base}.tcraft`);
+    }
+
+    function openTcraftFile() {
+      const inp = document.createElement('input');
+      inp.type = 'file';
+      inp.accept = '.tcraft,.json,application/json';
+      inp.addEventListener('change', async () => {
+        const file = inp.files && inp.files[0];
+        if (!file) return;
+        try {
+          const data = JSON.parse(await file.text());
+          if (!Array.isArray(data.textureSets) || !data.textureSets.length) {
+            if (api?.onToast) api.onToast('Invalid .tcraft project file');
+            return;
+          }
+          const srcSize = Number(data.texSize) || TEX;
+          state.textureSets = data.textureSets.map((s, si) => ({
+            id: String(s.id || 'set_' + si),
+            name: String(s.name || 'Texture Set ' + (si + 1)),
+            resLabel: TEX + '×' + TEX,
+            shader: s.shader || 'Main shader',
+            meshShape: s.meshShape || 'cube',
+            selectedLayerIdx: Number(s.selectedLayerIdx) || 0,
+            activeChannels: Object.assign({ albedo: true, metallic: true, roughness: true, heightMap: true, normal: true, ao: true, emissive: true }, s.activeChannels || {}),
+            meshMaps: null,
+            layers: Array.isArray(s.layers) ? s.layers.map((l) => {
+              const maskArr = (l.maskB64 && srcSize === TEX) ? b64ToU8(l.maskB64, TEX * TEX) : null;
+              if (l.kind === 'folder') {
+                return Object.assign(makeFolderLayer(l.name || 'Folder'), {
+                  id: l.id || ('g_' + Math.random().toString(36).slice(2, 8)),
+                  visible: l.visible !== false,
+                  blendMode: l.blendMode || 'normal',
+                  opacity: l.opacity ?? 1,
+                  expanded: l.expanded !== false,
+                  mask: maskArr,
+                  maskInverted: !!l.maskInverted,
+                  effects: Array.isArray(l.effects) ? l.effects : [],
+                });
+              }
+              if (l.kind === 'paint') {
+                const pl = makePaintLayer(l.name || 'Paint Layer', l.blendMode || 'normal', l.opacity ?? 1, maskArr);
+                pl.id = l.id || pl.id;
+                pl.visible = l.visible !== false;
+                pl.maskInverted = !!l.maskInverted;
+                pl.effects = Array.isArray(l.effects) ? l.effects : [];
+                if (l.enabledChannels) pl.enabledChannels = Object.assign(pl.enabledChannels, l.enabledChannels);
+                if (l.bufsB64 && srcSize === TEX) {
+                  for (const [k, b64] of Object.entries(l.bufsB64)) {
+                    if (pl.bufs[k]) {
+                      const decoded = b64ToU8(b64, TEX * TEX * 4);
+                      if (decoded) pl.bufs[k].set(decoded);
+                    }
+                  }
+                }
+                return pl;
+              }
+              return Object.assign(makeFillLayer(l.name || 'Fill Layer', l), {
+                id: l.id || ('l_' + Math.random().toString(36).slice(2, 8)),
+                visible: l.visible !== false,
+                mask: maskArr,
+                maskInverted: !!l.maskInverted,
+                effects: Array.isArray(l.effects) ? l.effects : [],
+              });
+            }) : [makeFillLayer('Base Fill', {})],
+          }));
+          state.activeSetIdx = clamp(Number(data.activeSetIdx) || 0, 0, state.textureSets.length - 1);
+          if (data.brushMat) state.brushMat = Object.assign({}, state.brushMat, data.brushMat);
+          state.undoStack.length = 0;
+          state.redoStack.length = 0;
+          composeAll(); renderTextureSets(); renderLayers(); renderPropsPanel(); drawAll();
+          if (api?.onToast) api.onToast(`Opened ${file.name} (${state.textureSets.length} sets)`);
+        } catch {
+          if (api?.onToast) api.onToast('Could not parse .tcraft file');
+        }
+      });
+      inp.click();
+    }
+
     // ---- View Mode / Undo / Redo / Apply ----
     const render2dBar = () => {
       const chObj = DOC_CHANNELS.find((c) => c.id === state.docChannel);
@@ -1570,6 +1928,35 @@
       statusBar
     );
 
+    let pointerInside = false;
+    root.addEventListener('pointerenter', () => { pointerInside = true; });
+    root.addEventListener('pointerleave', () => { pointerInside = false; });
+
+    const onKeyDown = (e) => {
+      if (!root.isConnected || root.closest('[hidden]')) return;
+      if (document.querySelector('dialog[open]')) return;
+      const tag = (e.target?.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      if (!pointerInside && !root.contains(document.activeElement)) return;
+      const k = e.key.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && k === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) doRedo(); else doUndo();
+      } else if ((e.ctrlKey || e.metaKey) && k === 'y') {
+        e.preventDefault();
+        doRedo();
+      } else if (k === 'b') {
+        state.tool = 'brush'; renderTools(); drawAll();
+      } else if (k === 'e') {
+        state.tool = 'eraser'; renderTools(); drawAll();
+      } else if (e.key === '[') {
+        state.size = Math.max(2, state.size - 2); syncBrushBarValues();
+      } else if (e.key === ']') {
+        state.size = Math.min(64, state.size + 2); syncBrushBarValues();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+
     renderTools();
     renderShelf();
     renderTopBrushBar();
@@ -1584,7 +1971,10 @@
     return {
       el: root,
       openExport: openExportDialog,
+      openTcraft: openTcraftFile,
+      saveTcraft: saveTcraftFile,
       onShow() { seedFromActiveMaterial(); drawAll(); },
+      dispose() { window.removeEventListener('keydown', onKeyDown); },
     };
   }
 

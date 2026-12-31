@@ -6,7 +6,9 @@
 //   * MaterialCraft (storytold/materialcraft, MIT OR Apache-2.0)
 //       - Deterministic CPU DAG evaluation on whole-number seamless lattices
 //       - Content-addressed node hash cache (only downstream edits re-cook)
-//       - 23 procedural nodes incl. Warp, DirectionalWarp, Blur, HistogramScan,
+//       - 36 procedural nodes incl. Shape, TileGenerator, HSL, Curve, Distance,
+//         GrayscaleConversion, DirectionalBlur, GradientDynamic, EdgeDamage,
+//         SlopeBlur, ChannelShuffle, Warp, DirectionalWarp, Blur, HistogramScan,
 //         HeightBlend, Transform2D, NormalFromHeight, AOFromHeight
 //       - WGSL shader emission + portable .mcmat JSON serialization
 //   * TextureCraft (storytold/texturecraft, MIT OR Apache-2.0)
@@ -279,9 +281,13 @@ public:
     static const std::vector<std::string>& supportedKinds() {
         static const std::vector<std::string> kinds = {
             "SolidColor", "FBMNoise", "Voronoi", "Brick", "Checker", "Wood",
-            "Stripes", "Ripples", "Grunge", "ColorRamp", "Levels", "HistogramScan",
-            "Invert", "Math", "Blend", "HeightBlend", "Warp", "DirectionalWarp",
-            "Blur", "Sharpen", "Emboss", "Transform2D", "NormalFromHeight", "AOFromHeight", "OutputPBR"
+            "Stripes", "Ripples", "Grunge", "Shape", "TileGenerator",
+            "ColorRamp", "Levels", "HistogramScan", "Invert", "HSL",
+            "GrayscaleConversion", "Curve",
+            "Math", "ChannelShuffle", "Blend", "HeightBlend",
+            "Warp", "DirectionalWarp", "Blur", "DirectionalBlur", "SlopeBlur",
+            "Sharpen", "Emboss", "EdgeDamage", "Distance", "GradientDynamic",
+            "Transform2D", "NormalFromHeight", "AOFromHeight", "OutputPBR"
         };
         return kinds;
     }
@@ -445,15 +451,23 @@ public:
             const FloatBuf* inWarp = nullptr;
             const FloatBuf* inMask = nullptr;
             if (n.kind == "ColorRamp" || n.kind == "Levels" || n.kind == "HistogramScan" ||
-                n.kind == "Invert" || n.kind == "Blur" || n.kind == "Sharpen" ||
+                n.kind == "Invert" || n.kind == "HSL" || n.kind == "GrayscaleConversion" ||
+                n.kind == "Curve" || n.kind == "Blur" || n.kind == "DirectionalBlur" ||
+                n.kind == "Sharpen" || n.kind == "EdgeDamage" || n.kind == "Distance" ||
                 n.kind == "Transform2D" || n.kind == "NormalFromHeight" || n.kind == "AOFromHeight") {
                 inMain = getIn("in");
             } else if (n.kind == "Math") {
                 inA = getIn("a"); inB = getIn("b");
+            } else if (n.kind == "ChannelShuffle") {
+                inMain = getIn("in"); inB = getIn("b");
             } else if (n.kind == "Blend" || n.kind == "HeightBlend") {
                 inA = getIn("a"); inB = getIn("b"); inMask = getIn("mask");
             } else if (n.kind == "Warp" || n.kind == "DirectionalWarp" || n.kind == "Emboss") {
                 inMain = getIn("in"); inWarp = getIn("warp");
+            } else if (n.kind == "SlopeBlur") {
+                inMain = getIn("in"); inWarp = getIn("slope");
+            } else if (n.kind == "GradientDynamic") {
+                inMain = getIn("in"); inWarp = getIn("grad");
             } else if (n.kind == "OutputPBR") {
                 inMain = getIn("albedo");
             }
@@ -766,6 +780,208 @@ public:
                     }
                     setGray((std::size_t(y) * W + x) * 4, fm::clamp(1.0f - (occ / 8.0f) * depth * 1.4f, 0.0f, 1.0f));
                 }
+            } else if (n.kind == "Shape") {
+                std::string shape = pStr(p, "shape", "circle");
+                float sc = std::max(0.1f, pNum(p, "scale", 0.72f));
+                float soft = fm::clamp(pNum(p, "softness", 0.08f), 0.005f, 0.5f);
+                float ang = pNum(p, "angle", 0.0f) * 0.0174532925f;
+                float ca = std::cos(ang), sa = std::sin(ang);
+                for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
+                    float px0 = (float(x) / W - 0.5f) * 2.0f;
+                    float py0 = (float(y) / H - 0.5f) * 2.0f;
+                    float rx = (px0 * ca - py0 * sa) / sc;
+                    float ry = (px0 * sa + py0 * ca) / sc;
+                    float d = std::hypot(rx, ry);
+                    if (shape == "square") d = std::max(std::fabs(rx), std::fabs(ry));
+                    else if (shape == "diamond") d = std::fabs(rx) + std::fabs(ry);
+                    else if (shape == "hexagon") d = std::max(std::fabs(rx) * 0.8660254f + std::fabs(ry) * 0.5f, std::fabs(ry));
+                    else if (shape == "ring") d = std::fabs(std::hypot(rx, ry) - 0.68f) / 0.28f;
+                    else if (shape == "cross") d = std::max(std::min(std::fabs(rx), std::fabs(ry)) / 0.34f, std::max(std::fabs(rx), std::fabs(ry)));
+                    else if (shape == "star") {
+                        float a = std::atan2(ry, rx);
+                        float k = std::fabs(std::cos(a * 2.5f));
+                        d = std::hypot(rx, ry) / (0.45f + 0.55f * k * k);
+                    }
+                    setGray((std::size_t(y) * W + x) * 4, 1.0f - smoothstep(1.0f - soft, 1.0f + soft * 0.1f, d));
+                }
+            } else if (n.kind == "TileGenerator") {
+                int cx = std::max(1, int(std::round(pNum(p, "countX", 4.0f))));
+                int cy = std::max(1, int(std::round(pNum(p, "countY", 4.0f))));
+                float gap = fm::clamp(pNum(p, "gap", 0.08f), 0.0f, 0.42f);
+                float jit = fm::clamp(pNum(p, "jitter", 0.25f), 0.0f, 1.0f);
+                int seed = int(pNum(p, "seed", 17.0f));
+                for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
+                    float fx = (float(x) / W) * float(cx);
+                    float fy = (float(y) / H) * float(cy);
+                    int ix = int(std::floor(fx)), iy = int(std::floor(fy));
+                    float lx = fx - float(ix), ly = fy - float(iy);
+                    float rnd = hash2(wrapInt(ix, cx), wrapInt(iy, cy), seed);
+                    float mask = (lx < gap || lx > 1.0f - gap || ly < gap || ly > 1.0f - gap) ? 0.0f : 1.0f;
+                    float bevel = smoothstep(gap, gap + 0.08f, lx) * smoothstep(gap, gap + 0.08f, 1.0f - lx) *
+                                  smoothstep(gap, gap + 0.08f, ly) * smoothstep(gap, gap + 0.08f, 1.0f - ly);
+                    setGray((std::size_t(y) * W + x) * 4, mask * (1.0f - jit * 0.55f + jit * 0.55f * rnd) * (0.65f + 0.35f * bevel));
+                }
+            } else if (n.kind == "HSL") {
+                float hShift = pNum(p, "hueShift", 0.0f);
+                float sat = fm::clamp(pNum(p, "saturation", 1.0f), 0.0f, 2.0f);
+                float light = fm::clamp(pNum(p, "lightness", 0.0f), -0.8f, 0.8f);
+                for (std::size_t i = 0; i < total * 4; i += 4) {
+                    float r = inMain ? (*inMain)[i] : 0.5f;
+                    float g1 = inMain ? (*inMain)[i + 1] : 0.5f;
+                    float b = inMain ? (*inMain)[i + 2] : 0.5f;
+                    auto rgb = shiftHslRgb(r, g1, b, hShift, sat, light);
+                    buf[i] = rgb[0]; buf[i + 1] = rgb[1]; buf[i + 2] = rgb[2]; buf[i + 3] = 1.0f;
+                }
+            } else if (n.kind == "GrayscaleConversion") {
+                std::string mode = pStr(p, "mode", "luma");
+                for (std::size_t i = 0; i < total * 4; i += 4) {
+                    float r = inMain ? (*inMain)[i] : 0.5f;
+                    float g1 = inMain ? (*inMain)[i + 1] : 0.5f;
+                    float b = inMain ? (*inMain)[i + 2] : 0.5f;
+                    float v = 0.2126f * r + 0.7152f * g1 + 0.0722f * b;
+                    if (mode == "average") v = (r + g1 + b) / 3.0f;
+                    else if (mode == "max") v = std::max({r, g1, b});
+                    else if (mode == "red") v = r;
+                    else if (mode == "green") v = g1;
+                    else if (mode == "blue") v = b;
+                    setGray(i, v);
+                }
+            } else if (n.kind == "Curve") {
+                float p0 = fm::clamp(pNum(p, "shadow", 0.0f), 0.0f, 1.0f);
+                float p1 = fm::clamp(pNum(p, "mid", 0.5f), 0.0f, 1.0f);
+                float p2 = fm::clamp(pNum(p, "highlight", 1.0f), 0.0f, 1.0f);
+                for (std::size_t i = 0; i < total * 4; i += 4) {
+                    for (int ch = 0; ch < 3; ++ch) {
+                        float t = fm::clamp(inMain ? (*inMain)[i + ch] : 0.5f, 0.0f, 1.0f);
+                        float u = 1.0f - t;
+                        buf[i + ch] = fm::clamp(u * u * p0 + 2.0f * u * t * p1 + t * t * p2, 0.0f, 1.0f);
+                    }
+                    buf[i + 3] = 1.0f;
+                }
+            } else if (n.kind == "DirectionalBlur") {
+                float ang = pNum(p, "angle", 0.0f) * 0.0174532925f;
+                float dist = fm::clamp(pNum(p, "distance", 0.06f), 0.0f, 0.35f);
+                int samples = std::max(3, std::min(15, int(std::round(pNum(p, "samples", 7.0f)))));
+                float dx = std::cos(ang) * dist, dy = std::sin(ang) * dist;
+                for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
+                    std::size_t i = (std::size_t(y) * W + x) * 4;
+                    if (!inMain) { setGray(i, 0.5f); continue; }
+                    float sr = 0, sg = 0, sb = 0;
+                    for (int s = 0; s < samples; ++s) {
+                        float t = float(s) / float(samples - 1) - 0.5f;
+                        float nu = float(x) / W + dx * t;
+                        float nv = float(y) / H + dy * t;
+                        sr += sampleBilinear(*inMain, nu, nv, 0);
+                        sg += sampleBilinear(*inMain, nu, nv, 1);
+                        sb += sampleBilinear(*inMain, nu, nv, 2);
+                    }
+                    float invS = 1.0f / float(samples);
+                    buf[i] = sr * invS; buf[i + 1] = sg * invS; buf[i + 2] = sb * invS; buf[i + 3] = 1.0f;
+                }
+            } else if (n.kind == "Distance") {
+                float thr = fm::clamp(pNum(p, "threshold", 0.5f), 0.02f, 0.98f);
+                int rad = std::max(1, std::min(8, int(std::round(pNum(p, "radius", 5.0f)))));
+                auto sH = [&](int x, int y) {
+                    if (!inMain) return 0.5f;
+                    return (*inMain)[(std::size_t(wrapInt(y, H)) * W + wrapInt(x, W)) * 4];
+                };
+                for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
+                    float minD = float(rad + 1);
+                    for (int oy = -rad; oy <= rad; ++oy) for (int ox = -rad; ox <= rad; ++ox) {
+                        if (sH(x + ox, y + oy) >= thr) {
+                            float d = std::hypot(float(ox), float(oy));
+                            if (d < minD) minD = d;
+                        }
+                    }
+                    setGray((std::size_t(y) * W + x) * 4, fm::clamp(1.0f - minD / float(rad), 0.0f, 1.0f));
+                }
+            } else if (n.kind == "GradientDynamic") {
+                float pA = fm::clamp(pNum(p, "posA", 0.0f), 0.0f, 0.98f);
+                float pB = fm::clamp(pNum(p, "posB", 1.0f), pA + 0.01f, 1.0f);
+                float inten = fm::clamp(pNum(p, "intensity", 1.0f), 0.0f, 1.0f);
+                for (std::size_t i = 0; i < total * 4; i += 4) {
+                    float f = inMain ? (*inMain)[i] : 0.5f;
+                    float t = smoothstep(pA, pB, f);
+                    int gx = std::max(0, std::min(W - 1, int(std::floor(t * float(W - 1)))));
+                    std::size_t gi = std::size_t(gx) * 4;
+                    float gr = inWarp ? (*inWarp)[gi] : t;
+                    float gg = inWarp ? (*inWarp)[gi + 1] : t;
+                    float gb = inWarp ? (*inWarp)[gi + 2] : t;
+                    float br = inMain ? (*inMain)[i] : f;
+                    float bg = inMain ? (*inMain)[i + 1] : f;
+                    float bb = inMain ? (*inMain)[i + 2] : f;
+                    buf[i] = lerp(br, gr, inten);
+                    buf[i + 1] = lerp(bg, gg, inten);
+                    buf[i + 2] = lerp(bb, gb, inten);
+                    buf[i + 3] = 1.0f;
+                }
+            } else if (n.kind == "EdgeDamage") {
+                int rad = std::max(1, std::min(5, int(std::round(pNum(p, "width", 1.5f)))));
+                float wear = fm::clamp(pNum(p, "wear", 0.65f), 0.0f, 1.0f);
+                float con = fm::clamp(pNum(p, "contrast", 0.55f), 0.05f, 1.0f);
+                auto sH = [&](int x, int y) {
+                    if (!inMain) return 0.5f;
+                    return (*inMain)[(std::size_t(wrapInt(y, H)) * W + wrapInt(x, W)) * 4];
+                };
+                for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
+                    float c = sH(x, y);
+                    float avg = (sH(x - rad, y) + sH(x + rad, y) + sH(x, y - rad) + sH(x, y + rad)) * 0.25f;
+                    float conv = std::max(0.0f, c - avg) * (2.5f + wear * 5.0f);
+                    float nv = fbmTile(float(x) / W, float(y) / H, 6.0f, 3, 0.55f, 73);
+                    setGray((std::size_t(y) * W + x) * 4, smoothstep(0.18f - con * 0.14f, 0.35f + (1.0f - con) * 0.35f, conv + (nv - 0.45f) * wear * 0.35f));
+                }
+            } else if (n.kind == "SlopeBlur") {
+                const FloatBuf* sMap = inWarp ? inWarp : inMain;
+                float intensity = fm::clamp(pNum(p, "intensity", 0.12f), 0.0f, 0.6f);
+                int samples = std::max(2, std::min(8, int(std::round(pNum(p, "samples", 4.0f)))));
+                std::string mode = pStr(p, "mode", "blur");
+                auto sH = [&](int x, int y) {
+                    if (!sMap) return 0.5f;
+                    return (*sMap)[(std::size_t(wrapInt(y, H)) * W + wrapInt(x, W)) * 4];
+                };
+                for (int y = 0; y < H; ++y) for (int x = 0; x < W; ++x) {
+                    std::size_t i = (std::size_t(y) * W + x) * 4;
+                    if (!inMain) { setGray(i, 0.5f); continue; }
+                    float gx = sH(x + 1, y) - sH(x - 1, y);
+                    float gy = sH(x, y + 1) - sH(x, y - 1);
+                    float sr = (mode == "min") ? 1.0f : 0.0f, sg = sr, sb = sr;
+                    for (int s = 0; s < samples; ++s) {
+                        float t = float(s + 1) / float(samples);
+                        float su = float(x) / W + gx * intensity * t;
+                        float sv = float(y) / H + gy * intensity * t;
+                        float r = sampleBilinear(*inMain, su, sv, 0);
+                        float g1 = sampleBilinear(*inMain, su, sv, 1);
+                        float b = sampleBilinear(*inMain, su, sv, 2);
+                        if (mode == "min") { sr = std::min(sr, r); sg = std::min(sg, g1); sb = std::min(sb, b); }
+                        else if (mode == "max") { sr = std::max(sr, r); sg = std::max(sg, g1); sb = std::max(sb, b); }
+                        else { sr += r; sg += g1; sb += b; }
+                    }
+                    if (mode == "blur") { float invS = 1.0f / float(samples); sr *= invS; sg *= invS; sb *= invS; }
+                    buf[i] = sr; buf[i + 1] = sg; buf[i + 2] = sb; buf[i + 3] = 1.0f;
+                }
+            } else if (n.kind == "ChannelShuffle") {
+                std::string rSrc = pStr(p, "rSrc", "r");
+                std::string gSrc = pStr(p, "gSrc", "g");
+                std::string bSrc = pStr(p, "bSrc", "b");
+                auto pick = [&](const std::string& src, std::size_t i) {
+                    float r = inMain ? (*inMain)[i] : 0.5f;
+                    float g1 = inMain ? (*inMain)[i + 1] : 0.5f;
+                    float b = inMain ? (*inMain)[i + 2] : 0.5f;
+                    if (src == "r") return r;
+                    if (src == "g") return g1;
+                    if (src == "b") return b;
+                    if (src == "luma") return 0.2126f * r + 0.7152f * g1 + 0.0722f * b;
+                    if (src == "aux") return inB ? (*inB)[i] : 0.5f;
+                    if (src == "one") return 1.0f;
+                    if (src == "zero") return 0.0f;
+                    return r;
+                };
+                for (std::size_t i = 0; i < total * 4; i += 4) {
+                    buf[i] = pick(rSrc, i);
+                    buf[i + 1] = pick(gSrc, i);
+                    buf[i + 2] = pick(bSrc, i);
+                    buf[i + 3] = 1.0f;
+                }
             } else { // OutputPBR
                 auto da = pCol(p, "albedo", {0.62f, 0.68f, 0.78f});
                 for (std::size_t i = 0; i < total * 4; i += 4) {
@@ -872,6 +1088,36 @@ private:
         std::uint64_t h = 14695981039346656037ULL;
         for (unsigned char c : s) { h ^= c; h *= 1099511628211ULL; }
         return h;
+    }
+    static std::array<float, 3> shiftHslRgb(float r, float g, float b, float hueShift, float satScale, float lightShift) {
+        float mx = std::max({r, g, b}), mn = std::min({r, g, b});
+        float h = 0.0f, s = 0.0f, l = (mx + mn) * 0.5f;
+        float d = mx - mn;
+        if (d > 1e-6f) {
+            s = l > 0.5f ? d / (2.0f - mx - mn) : d / (mx + mn);
+            if (mx == r) h = (g - b) / d + (g < b ? 6.0f : 0.0f);
+            else if (mx == g) h = (b - r) / d + 2.0f;
+            else h = (r - g) / d + 4.0f;
+            h /= 6.0f;
+        }
+        h = h + hueShift;
+        h = h - std::floor(h);
+        s = fm::clamp(s * satScale, 0.0f, 1.0f);
+        l = fm::clamp(l + lightShift, 0.0f, 1.0f);
+        if (s <= 1e-6f) return {l, l, l};
+        float q = l < 0.5f ? l * (1.0f + s) : l + s - l * s;
+        float p = 2.0f * l - q;
+        auto hue2rgb = [&](float t) {
+            if (t < 0.0f) t += 1.0f;
+            if (t > 1.0f) t -= 1.0f;
+            if (t < 1.0f / 6.0f) return p + (q - p) * 6.0f * t;
+            if (t < 0.5f) return q;
+            if (t < 2.0f / 3.0f) return p + (q - p) * (2.0f / 3.0f - t) * 6.0f;
+            return p;
+        };
+        return {fm::clamp(hue2rgb(h + 1.0f / 3.0f), 0.0f, 1.0f),
+                fm::clamp(hue2rgb(h), 0.0f, 1.0f),
+                fm::clamp(hue2rgb(h - 1.0f / 3.0f), 0.0f, 1.0f)};
     }
     static float smoothstep(float e0, float e1, float x) {
         float t = fm::clamp((x - e0) / (e1 - e0 == 0.0f ? 1e-6f : (e1 - e0)), 0.0f, 1.0f);

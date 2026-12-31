@@ -145,8 +145,40 @@
         { key: 'seed', label: 'Seed', kind: 'range', min: 1, max: 999, step: 1 },
       ],
     },
+    Shape: {
+      cat: 'Pattern',
+      subcat: 'Patterns',
+      title: 'Shape',
+      desc: 'Parametric geometric SDF mask (circle, square, diamond, hexagon, ring, cross, star).',
+      inputs: [],
+      outputs: [{ id: 'out', label: 'Mask', type: 'scalar' }],
+      defaults: { shape: 'circle', scale: 0.72, softness: 0.08, angle: 0 },
+      params: [
+        { key: 'shape', label: 'Shape', kind: 'select', options: ['circle', 'square', 'diamond', 'hexagon', 'ring', 'cross', 'star'] },
+        { key: 'scale', label: 'Scale', kind: 'range', min: 0.15, max: 1.5, step: 0.02 },
+        { key: 'softness', label: 'Softness', kind: 'range', min: 0.01, max: 0.45, step: 0.01 },
+        { key: 'angle', label: 'Angle', kind: 'range', min: 0, max: 360, step: 5 },
+      ],
+    },
+    TileGenerator: {
+      cat: 'Pattern',
+      subcat: 'Patterns',
+      title: 'Tile Generator',
+      desc: 'Seamless beveled tile grid with mortar gaps and per-tile random luminance.',
+      inputs: [],
+      outputs: [{ id: 'out', label: 'Tiles', type: 'scalar' }],
+      defaults: { countX: 4, countY: 4, gap: 0.08, jitter: 0.25, seed: 17 },
+      params: [
+        { key: 'countX', label: 'Tiles X', kind: 'range', min: 1, max: 12, step: 1 },
+        { key: 'countY', label: 'Tiles Y', kind: 'range', min: 1, max: 12, step: 1 },
+        { key: 'gap', label: 'Gap', kind: 'range', min: 0, max: 0.35, step: 0.01 },
+        { key: 'jitter', label: 'Rand Luma', kind: 'range', min: 0, max: 1, step: 0.05 },
+        { key: 'seed', label: 'Seed', kind: 'range', min: 1, max: 999, step: 1 },
+      ],
+    },
     ColorRamp: {
       cat: 'Filter',
+      subcat: 'Adjustments',
       title: 'Color Ramp',
       inputs: [{ id: 'in', label: 'Factor', type: 'scalar' }],
       outputs: [{ id: 'out', label: 'Color', type: 'color' }],
@@ -160,6 +192,7 @@
     },
     Levels: {
       cat: 'Filter',
+      subcat: 'Adjustments',
       title: 'Levels / Contrast',
       inputs: [{ id: 'in', label: 'In', type: 'scalar' }],
       outputs: [{ id: 'out', label: 'Out', type: 'scalar' }],
@@ -172,6 +205,7 @@
     },
     HistogramScan: {
       cat: 'Filter',
+      subcat: 'Adjustments',
       title: 'Histogram Scan',
       inputs: [{ id: 'in', label: 'In', type: 'scalar' }],
       outputs: [{ id: 'out', label: 'Mask', type: 'scalar' }],
@@ -183,6 +217,7 @@
     },
     Invert: {
       cat: 'Filter',
+      subcat: 'Adjustments',
       title: 'Invert',
       inputs: [{ id: 'in', label: 'In', type: 'scalar' }],
       outputs: [{ id: 'out', label: 'Out', type: 'scalar' }],
@@ -191,8 +226,49 @@
         { key: 'amount', label: 'Amount', kind: 'range', min: 0, max: 1, step: 0.05 },
       ],
     },
+    HSL: {
+      cat: 'Filter',
+      subcat: 'Adjustments',
+      title: 'HSL Adjust',
+      desc: 'Shifts Hue, Saturation, and Lightness across RGB textures.',
+      inputs: [{ id: 'in', label: 'In', type: 'color' }],
+      outputs: [{ id: 'out', label: 'Out', type: 'color' }],
+      defaults: { hueShift: 0.0, saturation: 1.0, lightness: 0.0 },
+      params: [
+        { key: 'hueShift', label: 'Hue Shift', kind: 'range', min: -0.5, max: 0.5, step: 0.01 },
+        { key: 'saturation', label: 'Saturation', kind: 'range', min: 0, max: 2, step: 0.02 },
+        { key: 'lightness', label: 'Lightness', kind: 'range', min: -0.6, max: 0.6, step: 0.02 },
+      ],
+    },
+    GrayscaleConversion: {
+      cat: 'Filter',
+      subcat: 'Adjustments',
+      title: 'Grayscale',
+      desc: 'Converts color inputs to grayscale using luma, average, max, or channel extract.',
+      inputs: [{ id: 'in', label: 'In', type: 'color' }],
+      outputs: [{ id: 'out', label: 'Out', type: 'scalar' }],
+      defaults: { mode: 'luma' },
+      params: [
+        { key: 'mode', label: 'Method', kind: 'select', options: ['luma', 'average', 'max', 'red', 'green', 'blue'] },
+      ],
+    },
+    Curve: {
+      cat: 'Filter',
+      subcat: 'Adjustments',
+      title: 'Curve',
+      desc: 'Smooth quadratic tonal curve with shadow, midtone, and highlight points.',
+      inputs: [{ id: 'in', label: 'In', type: 'color' }],
+      outputs: [{ id: 'out', label: 'Out', type: 'color' }],
+      defaults: { shadow: 0.0, mid: 0.5, highlight: 1.0 },
+      params: [
+        { key: 'shadow', label: 'Shadows', kind: 'range', min: 0, max: 1, step: 0.02 },
+        { key: 'mid', label: 'Midtones', kind: 'range', min: 0, max: 1, step: 0.02 },
+        { key: 'highlight', label: 'Highlights', kind: 'range', min: 0, max: 1, step: 0.02 },
+      ],
+    },
     Blur: {
       cat: 'Filter',
+      subcat: 'Blurs',
       title: 'Gaussian Blur',
       inputs: [{ id: 'in', label: 'In', type: 'color' }],
       outputs: [{ id: 'out', label: 'Out', type: 'color' }],
@@ -201,8 +277,23 @@
         { key: 'radius', label: 'Radius', kind: 'range', min: 1, max: 6, step: 1 },
       ],
     },
+    DirectionalBlur: {
+      cat: 'Filter',
+      subcat: 'Blurs',
+      title: 'Directional Blur',
+      desc: 'Motion-style seamless directional blur along an angle.',
+      inputs: [{ id: 'in', label: 'In', type: 'color' }],
+      outputs: [{ id: 'out', label: 'Out', type: 'color' }],
+      defaults: { angle: 0, distance: 0.06, samples: 7 },
+      params: [
+        { key: 'angle', label: 'Angle', kind: 'range', min: 0, max: 360, step: 5 },
+        { key: 'distance', label: 'Distance', kind: 'range', min: 0.01, max: 0.3, step: 0.01 },
+        { key: 'samples', label: 'Samples', kind: 'range', min: 3, max: 15, step: 2 },
+      ],
+    },
     Warp: {
       cat: 'Filter',
+      subcat: 'Effects',
       title: 'Warp',
       inputs: [
         { id: 'in', label: 'In', type: 'color' },
@@ -216,6 +307,7 @@
     },
     DirectionalWarp: {
       cat: 'Filter',
+      subcat: 'Effects',
       title: 'Directional Warp',
       inputs: [
         { id: 'in', label: 'In', type: 'color' },
@@ -230,6 +322,7 @@
     },
     Transform2D: {
       cat: 'Filter',
+      subcat: 'Effects',
       title: 'Transform 2D',
       inputs: [{ id: 'in', label: 'In', type: 'color' }],
       outputs: [{ id: 'out', label: 'Out', type: 'color' }],
@@ -243,6 +336,7 @@
     },
     Sharpen: {
       cat: 'Filter',
+      subcat: 'Effects',
       title: 'Sharpen',
       inputs: [{ id: 'in', label: 'In', type: 'color' }],
       outputs: [{ id: 'out', label: 'Out', type: 'color' }],
@@ -253,6 +347,7 @@
     },
     Emboss: {
       cat: 'Filter',
+      subcat: 'Effects',
       title: 'Emboss',
       inputs: [
         { id: 'in', label: 'In', type: 'color' },
@@ -267,8 +362,39 @@
         { key: 'shadow', label: 'Shadow', kind: 'color' },
       ],
     },
+    Distance: {
+      cat: 'Filter',
+      subcat: 'Effects',
+      title: 'Distance Field',
+      desc: 'Computes normalized seamless Euclidean distance around thresholded mask shapes.',
+      inputs: [{ id: 'in', label: 'Mask', type: 'scalar' }],
+      outputs: [{ id: 'out', label: 'Dist', type: 'scalar' }],
+      defaults: { threshold: 0.5, radius: 5 },
+      params: [
+        { key: 'threshold', label: 'Threshold', kind: 'range', min: 0.05, max: 0.95, step: 0.02 },
+        { key: 'radius', label: 'Radius', kind: 'range', min: 1, max: 8, step: 1 },
+      ],
+    },
+    GradientDynamic: {
+      cat: 'Filter',
+      subcat: 'Effects',
+      title: 'Gradient Dynamic',
+      desc: 'Remaps input luminance across a horizontal ramp sampled from the Gradient input.',
+      inputs: [
+        { id: 'in', label: 'Mask', type: 'scalar' },
+        { id: 'grad', label: 'Gradient', type: 'color' },
+      ],
+      outputs: [{ id: 'out', label: 'Color', type: 'color' }],
+      defaults: { posA: 0.0, posB: 1.0, intensity: 1.0 },
+      params: [
+        { key: 'posA', label: 'Low Stop', kind: 'range', min: 0, max: 0.9, step: 0.02 },
+        { key: 'posB', label: 'High Stop', kind: 'range', min: 0.1, max: 1, step: 0.02 },
+        { key: 'intensity', label: 'Intensity', kind: 'range', min: 0, max: 1, step: 0.02 },
+      ],
+    },
     NormalFromHeight: {
       cat: 'Filter',
+      subcat: 'Effects',
       title: 'Normal (Height)',
       inputs: [{ id: 'in', label: 'Height', type: 'scalar' }],
       outputs: [{ id: 'out', label: 'Normal', type: 'vec' }],
@@ -280,6 +406,7 @@
     },
     AOFromHeight: {
       cat: 'Filter',
+      subcat: 'Effects',
       title: 'AO (Height)',
       inputs: [{ id: 'in', label: 'Height', type: 'scalar' }],
       outputs: [{ id: 'out', label: 'AO', type: 'scalar' }],
@@ -544,6 +671,34 @@
     }
     c[idx[0]] = 0;
     return c;
+  }
+  function shiftHslRgb(r, g, b, hueShift, satScale, lightShift) {
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+    let h = 0, s = 0, l = (mx + mn) * 0.5;
+    const d = mx - mn;
+    if (d > 1e-6) {
+      s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+      if (mx === r) h = (g - b) / d + (g < b ? 6 : 0);
+      else if (mx === g) h = (b - r) / d + 2;
+      else h = (r - g) / d + 4;
+      h /= 6;
+    }
+    h = h + hueShift;
+    h = h - Math.floor(h);
+    s = clamp(s * satScale, 0, 1);
+    l = clamp(l + lightShift, 0, 1);
+    if (s <= 1e-6) return [l, l, l];
+    const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+    const p = 2 * l - q;
+    const hue2rgb = (t) => {
+      if (t < 0) t += 1;
+      if (t > 1) t -= 1;
+      if (t < 1 / 6) return p + (q - p) * 6 * t;
+      if (t < 0.5) return q;
+      if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+      return p;
+    };
+    return [clamp(hue2rgb(h + 1 / 3), 0, 1), clamp(hue2rgb(h), 0, 1), clamp(hue2rgb(h - 1 / 3), 0, 1)];
   }
 
   function blendCh(mode, a, b) {
@@ -1492,6 +1647,164 @@
           }
           break;
         }
+        case 'Shape': {
+          const shape = p.shape || 'circle';
+          const sc = Math.max(0.1, Number(p.scale ?? 0.72));
+          const soft = clamp(Number(p.softness ?? 0.08), 0.005, 0.5);
+          const ang = (Number(p.angle) || 0) * Math.PI / 180;
+          const ca = Math.cos(ang), sa = Math.sin(ang);
+          for (let y = 0; y < H; y++) {
+            const py0 = (y / H - 0.5) * 2;
+            for (let x = 0; x < W; x++) {
+              const px0 = (x / W - 0.5) * 2;
+              const rx = (px0 * ca - py0 * sa) / sc;
+              const ry = (px0 * sa + py0 * ca) / sc;
+              let d = Math.hypot(rx, ry);
+              if (shape === 'square') d = Math.max(Math.abs(rx), Math.abs(ry));
+              else if (shape === 'diamond') d = Math.abs(rx) + Math.abs(ry);
+              else if (shape === 'hexagon') d = Math.max(Math.abs(rx) * 0.8660254 + Math.abs(ry) * 0.5, Math.abs(ry));
+              else if (shape === 'ring') d = Math.abs(Math.hypot(rx, ry) - 0.68) / 0.28;
+              else if (shape === 'cross') d = Math.max(Math.min(Math.abs(rx), Math.abs(ry)) / 0.34, Math.max(Math.abs(rx), Math.abs(ry)));
+              else if (shape === 'star') {
+                const a = Math.atan2(ry, rx);
+                const k = Math.abs(Math.cos(a * 2.5));
+                d = Math.hypot(rx, ry) / (0.45 + 0.55 * k * k);
+              }
+              const v = 1 - smoothstep(1 - soft, 1 + soft * 0.1, d);
+              const i = (y * W + x) * 4;
+              buf[i] = buf[i + 1] = buf[i + 2] = v; buf[i + 3] = 1;
+            }
+          }
+          break;
+        }
+        case 'TileGenerator': {
+          const cx = Math.max(1, Math.round(Number(p.countX ?? 4)));
+          const cy = Math.max(1, Math.round(Number(p.countY ?? 4)));
+          const gap = clamp(Number(p.gap ?? 0.08), 0, 0.42);
+          const jit = clamp(Number(p.jitter ?? 0.25), 0, 1);
+          const seed = Number(p.seed ?? 17) | 0;
+          for (let y = 0; y < H; y++) {
+            const fy = (y / H) * cy;
+            const iy = Math.floor(fy), ly = fy - iy;
+            for (let x = 0; x < W; x++) {
+              const fx = (x / W) * cx;
+              const ix = Math.floor(fx), lx = fx - ix;
+              const rnd = hash2(wrapInt(ix, cx), wrapInt(iy, cy), seed);
+              const mask = (lx < gap || lx > 1 - gap || ly < gap || ly > 1 - gap) ? 0 : 1;
+              const bevel = smoothstep(gap, gap + 0.08, lx) * smoothstep(gap, gap + 0.08, 1 - lx) *
+                            smoothstep(gap, gap + 0.08, ly) * smoothstep(gap, gap + 0.08, 1 - ly);
+              const v = mask * (1 - jit * 0.55 + jit * 0.55 * rnd) * (0.65 + 0.35 * bevel);
+              const i = (y * W + x) * 4;
+              buf[i] = buf[i + 1] = buf[i + 2] = clamp(v, 0, 1); buf[i + 3] = 1;
+            }
+          }
+          break;
+        }
+        case 'HSL': {
+          const inp = getInput('in');
+          const hShift = Number(p.hueShift ?? 0);
+          const sat = clamp(Number(p.saturation ?? 1), 0, 2);
+          const light = clamp(Number(p.lightness ?? 0), -0.8, 0.8);
+          for (let i = 0; i < total * 4; i += 4) {
+            const [r, g1, b] = shiftHslRgb(inp ? inp[i] : 0.5, inp ? inp[i + 1] : 0.5, inp ? inp[i + 2] : 0.5, hShift, sat, light);
+            buf[i] = r; buf[i + 1] = g1; buf[i + 2] = b; buf[i + 3] = 1;
+          }
+          break;
+        }
+        case 'GrayscaleConversion': {
+          const inp = getInput('in');
+          const mode = p.mode || 'luma';
+          for (let i = 0; i < total * 4; i += 4) {
+            const r = inp ? inp[i] : 0.5, g1 = inp ? inp[i + 1] : 0.5, b = inp ? inp[i + 2] : 0.5;
+            let v = 0.2126 * r + 0.7152 * g1 + 0.0722 * b;
+            if (mode === 'average') v = (r + g1 + b) / 3;
+            else if (mode === 'max') v = Math.max(r, g1, b);
+            else if (mode === 'red') v = r;
+            else if (mode === 'green') v = g1;
+            else if (mode === 'blue') v = b;
+            buf[i] = buf[i + 1] = buf[i + 2] = clamp(v, 0, 1); buf[i + 3] = 1;
+          }
+          break;
+        }
+        case 'Curve': {
+          const inp = getInput('in');
+          const p0 = clamp(Number(p.shadow ?? 0), 0, 1);
+          const p1 = clamp(Number(p.mid ?? 0.5), 0, 1);
+          const p2 = clamp(Number(p.highlight ?? 1), 0, 1);
+          for (let i = 0; i < total * 4; i += 4) {
+            for (let ch = 0; ch < 3; ch++) {
+              const t = clamp(inp ? inp[i + ch] : 0.5, 0, 1);
+              const u = 1 - t;
+              buf[i + ch] = clamp(u * u * p0 + 2 * u * t * p1 + t * t * p2, 0, 1);
+            }
+            buf[i + 3] = 1;
+          }
+          break;
+        }
+        case 'DirectionalBlur': {
+          const inp = getInput('in');
+          const ang = (Number(p.angle) || 0) * Math.PI / 180;
+          const dist = clamp(Number(p.distance ?? 0.06), 0, 0.35);
+          const samples = Math.max(3, Math.min(15, Math.round(Number(p.samples ?? 7))));
+          const dx = Math.cos(ang) * dist, dy = Math.sin(ang) * dist;
+          for (let y = 0; y < H; y++) {
+            for (let x = 0; x < W; x++) {
+              const i = (y * W + x) * 4;
+              if (!inp) { buf[i] = buf[i + 1] = buf[i + 2] = 0.5; buf[i + 3] = 1; continue; }
+              let sr = 0, sg = 0, sb = 0;
+              for (let s = 0; s < samples; s++) {
+                const t = s / (samples - 1) - 0.5;
+                const nu = x / W + dx * t, nv = y / H + dy * t;
+                sr += sampleBilinear(inp, nu, nv, 0);
+                sg += sampleBilinear(inp, nu, nv, 1);
+                sb += sampleBilinear(inp, nu, nv, 2);
+              }
+              buf[i] = sr / samples; buf[i + 1] = sg / samples; buf[i + 2] = sb / samples; buf[i + 3] = 1;
+            }
+          }
+          break;
+        }
+        case 'Distance': {
+          const inp = getInput('in');
+          const thr = clamp(Number(p.threshold ?? 0.5), 0.02, 0.98);
+          const rad = Math.max(1, Math.min(8, Math.round(Number(p.radius ?? 5))));
+          const sH = (x, y) => (inp ? inp[(wrapInt(y, H) * W + wrapInt(x, W)) * 4] : 0.5);
+          for (let y = 0; y < H; y++) {
+            for (let x = 0; x < W; x++) {
+              let minD = rad + 1;
+              for (let oy = -rad; oy <= rad; oy++) {
+                for (let ox = -rad; ox <= rad; ox++) {
+                  if (sH(x + ox, y + oy) >= thr) {
+                    const d = Math.hypot(ox, oy);
+                    if (d < minD) minD = d;
+                  }
+                }
+              }
+              const i = (y * W + x) * 4;
+              buf[i] = buf[i + 1] = buf[i + 2] = clamp(1 - minD / rad, 0, 1); buf[i + 3] = 1;
+            }
+          }
+          break;
+        }
+        case 'GradientDynamic': {
+          const inp = getInput('in');
+          const gMap = getInput('grad');
+          const pA = clamp(Number(p.posA ?? 0), 0, 0.98);
+          const pB = clamp(Number(p.posB ?? 1), pA + 0.01, 1);
+          const inten = clamp(Number(p.intensity ?? 1), 0, 1);
+          for (let i = 0; i < total * 4; i += 4) {
+            const f = inp ? inp[i] : 0.5;
+            const t = smoothstep(pA, pB, f);
+            const gx = Math.max(0, Math.min(W - 1, Math.floor(t * (W - 1))));
+            const gi = gx * 4;
+            const gr = gMap ? gMap[gi] : t, gg = gMap ? gMap[gi + 1] : t, gb = gMap ? gMap[gi + 2] : t;
+            buf[i] = lerp(inp ? inp[i] : f, gr, inten);
+            buf[i + 1] = lerp(inp ? inp[i + 1] : f, gg, inten);
+            buf[i + 2] = lerp(inp ? inp[i + 2] : f, gb, inten);
+            buf[i + 3] = 1;
+          }
+          break;
+        }
         case 'OutputPBR':
         default: {
           const aBuf = getInput('albedo');
@@ -1681,6 +1994,28 @@
         lines.push(`  let ${v} = vec3<f32>(fm_ao_from_height((${src('in') || 'vec3<f32>(0.5)'}).x, ${Number(p.depth ?? 1).toFixed(2)}));`);
       } else if (n.kind === 'HeightBlend') {
         lines.push(`  let ${v} = vec3<f32>(fm_height_blend((${src('a') || 'vec3<f32>(0.5)'}).x, (${src('b') || 'vec3<f32>(0.5)'}).x, (${src('mask') || 'vec3<f32>(0.5)'}).x, ${Number(p.contrast ?? 0.25).toFixed(2)}));`);
+      } else if (n.kind === 'Shape') {
+        lines.push(`  let ${v} = vec3<f32>(fm_shape_${p.shape || 'circle'}(uv, ${Number(p.scale ?? 0.72).toFixed(2)}, ${Number(p.softness ?? 0.08).toFixed(3)})); // ${n.title}`);
+      } else if (n.kind === 'TileGenerator') {
+        lines.push(`  let ${v} = vec3<f32>(fm_tile_generator(uv, ${Math.round(p.countX ?? 4)}, ${Math.round(p.countY ?? 4)}, ${Number(p.gap ?? 0.08).toFixed(3)})); // ${n.title}`);
+      } else if (n.kind === 'HSL') {
+        lines.push(`  let ${v} = fm_hsl(${src('in') || 'vec3<f32>(0.5)'}, ${Number(p.hueShift ?? 0).toFixed(3)}, ${Number(p.saturation ?? 1).toFixed(3)}, ${Number(p.lightness ?? 0).toFixed(3)}); // ${n.title}`);
+      } else if (n.kind === 'GrayscaleConversion') {
+        lines.push(`  let ${v} = vec3<f32>(fm_grayscale_${p.mode || 'luma'}(${src('in') || 'vec3<f32>(0.5)'})); // ${n.title}`);
+      } else if (n.kind === 'Curve') {
+        lines.push(`  let ${v} = fm_curve(${src('in') || 'vec3<f32>(0.5)'}, ${Number(p.shadow ?? 0).toFixed(2)}, ${Number(p.mid ?? 0.5).toFixed(2)}, ${Number(p.highlight ?? 1).toFixed(2)}); // ${n.title}`);
+      } else if (n.kind === 'DirectionalBlur') {
+        lines.push(`  let ${v} = fm_directional_blur(${src('in') || 'vec3<f32>(0.5)'}, ${Number(p.angle ?? 0).toFixed(1)}, ${Number(p.distance ?? 0.06).toFixed(3)}); // ${n.title}`);
+      } else if (n.kind === 'Distance') {
+        lines.push(`  let ${v} = vec3<f32>(fm_distance_field((${src('in') || 'vec3<f32>(0.5)'}).x, ${Number(p.threshold ?? 0.5).toFixed(2)}, ${Math.round(p.radius ?? 5)})); // ${n.title}`);
+      } else if (n.kind === 'GradientDynamic') {
+        lines.push(`  let ${v} = fm_gradient_dynamic((${src('in') || 'vec3<f32>(0.5)'}).x, ${src('grad') || 'vec3<f32>(uv.x)'}, ${Number(p.intensity ?? 1).toFixed(2)}); // ${n.title}`);
+      } else if (n.kind === 'EdgeDamage') {
+        lines.push(`  let ${v} = vec3<f32>(fm_edge_damage((${src('in') || 'vec3<f32>(0.5)'}).x, ${Number(p.width ?? 1.5).toFixed(2)}, ${Number(p.wear ?? 0.65).toFixed(2)})); // ${n.title}`);
+      } else if (n.kind === 'SlopeBlur') {
+        lines.push(`  let ${v} = fm_slope_blur(${src('in') || 'vec3<f32>(0.5)'}, (${src('slope') || src('in') || 'vec3<f32>(0.5)'}).x, ${Number(p.intensity ?? 0.12).toFixed(3)}); // ${n.title}`);
+      } else if (n.kind === 'ChannelShuffle') {
+        lines.push(`  let ${v} = fm_channel_shuffle(${src('in') || 'vec3<f32>(0.5)'}, (${src('b') || 'vec3<f32>(0.5)'}).x); // ${n.title}`);
       } else if (n.kind === 'Blend') {
         lines.push(`  let ${v} = mix(${src('a') || 'vec3<f32>(0.4)'}, ${src('b') || 'vec3<f32>(0.7)'}, clamp((${src('mask') || 'vec3<f32>(1.0)'}).x * ${Number(p.opacity ?? 0.7).toFixed(2)}, 0.0, 1.0)); // ${p.mode || 'normal'}`);
       } else if (n.kind === 'OutputPBR') {
