@@ -24,6 +24,7 @@
 #include "editor/WebRenderPass.h"
 #include "rhi/webgl2/WebGL2CommandStream.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -55,6 +56,9 @@ struct Rng {
 };
 
 int gFail = 0, gOps = 0, gHangs = 0;
+// Hang budget per call. main() raises it to 4x the slowest normal operation measured on
+// this machine (see the calibration there), never below 3000 ms.
+double gHangMs = 3000.0;
 std::string gWhere;
 
 void failure(const std::string& what, const std::string& op, const std::string& input) {
@@ -66,7 +70,7 @@ void failure(const std::string& what, const std::string& op, const std::string& 
     }
 }
 
-// Runs fn; reports escaped exceptions and calls slower than the hang budget.
+// Runs fn; reports escaped exceptions and calls slower than the hang budget (gHangMs).
 template <class Fn> void guarded(const std::string& op, const std::string& input, Fn fn) {
     ++gOps;
     const auto t0 = std::chrono::steady_clock::now();
@@ -78,9 +82,9 @@ template <class Fn> void guarded(const std::string& op, const std::string& input
         failure("escaped non-std exception", op, input);
     }
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-    if (ms > 3000.0) {
+    if (ms > gHangMs) {
         ++gHangs;
-        failure("call took " + std::to_string(int(ms)) + " ms (hang budget 3000 ms)", op, input);
+        failure("call took " + std::to_string(int(ms)) + " ms (hang budget " + std::to_string(int(gHangMs)) + " ms)", op, input);
     }
 }
 
@@ -278,6 +282,28 @@ int main() {
         for (const char* k : kinds) h.executeCommand("node.create", std::string(R"({"type":")") + k + R"("})");
     };
     seedScene(*host);
+    {
+        // Calibrate the hang budget on this machine. The seeded scene's play op (Water3D
+        // ocean FFT + FluidVolume3D SPH for 5 ticks) and a full-HD render are the heaviest
+        // normal operations: ~1.5 s under ASan -O0 locally, and slower on loaded CI runners,
+        // so a fixed 3000 ms budget failed at random (A-13). A call is a hang when it takes
+        // more than 4x the slowest of these; exceptions and invalid JSON fail exactly as before.
+        WebEditorHost& h = *host;
+        double slowest = 0.0;
+        for (int k = 0; k < 2; ++k) {
+            auto t0 = std::chrono::steady_clock::now();
+            h.executeCommand("game.play", "{}");
+            for (int i = 0; i < 5; ++i) h.tick(1.0f / 60.0f);
+            renderFrame(h, 320, 200);
+            h.executeCommand("game.stop", "{}");
+            slowest = std::max(slowest, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+            t0 = std::chrono::steady_clock::now();
+            renderFrame(h, 1920, 1080);
+            slowest = std::max(slowest, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+        }
+        gHangMs = std::max(3000.0, 4.0 * slowest);
+        std::printf("editor fuzz: slowest normal operation %.0f ms -> hang budget %.0f ms\n", slowest, gHangMs);
+    }
     std::string lastScene = host->sceneExport(), lastProject = host->projectExport();
 
     for (int it = 0; it < iters; ++it) {

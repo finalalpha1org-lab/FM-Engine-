@@ -52,15 +52,24 @@ jobs:
                 -DFM_BUILD_DESKTOP_EDITOR=OFF -DFM_ENABLE_JOLT=${{ matrix.jolt }} 2>&1 | tee configure.log
           grep "Jolt Physics backend" configure.log
 
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # 2 jobs: project_manager_test compiles all of WebEditor.h in one translation unit
+      # (several GB at -O3); more parallel jobs ran the Linux runner out of memory.
       - name: Build test targets
         run: |
           set -o pipefail
-          cmake --build build --config Release --parallel --target $TESTS 2>&1 | tee build.log
+          cmake --build build --config Release --parallel 2 --target $TESTS 2>&1 | tee build.log \
+            || { python tools/ci/annotate_log.py build.log "build ${{ matrix.os }} jolt=${{ matrix.jolt }}"; exit 1; }
 
       - name: Run tests
         run: |
+          set -o pipefail
           regex="^($(echo $TESTS | tr ' ' '|'))$"
-          ctest --test-dir build -C Release -R "$regex" --output-on-failure --timeout 900
+          ctest --test-dir build -C Release -R "$regex" --output-on-failure --timeout 900 2>&1 | tee ctest.log \
+            || { python tools/ci/annotate_log.py ctest.log "ctest ${{ matrix.os }} jolt=${{ matrix.jolt }}"; exit 1; }
           n=$(ctest --test-dir build -C Release -R "$regex" -N | grep -c 'Test *#')
           echo "registered: $n of $(echo $TESTS | wc -w)"
           [ "$n" -eq "$(echo $TESTS | wc -w)" ]
