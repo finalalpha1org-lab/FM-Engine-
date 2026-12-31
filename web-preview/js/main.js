@@ -3015,19 +3015,24 @@
   // ---------------------------------------------------------------- boot
   async function boot() {
     try {
+      // The C++ editor (Wasm) is the only engine. There is no JS fallback: if the
+      // module cannot be loaded, the exact loader error is shown and the editor stops.
       try {
         ed = await FMWasm.load(WASM_URL, {
           onProgress: (m) => { $('boot-status').textContent = m; bootLog('info', m); },
           onStdout: (l) => console.log('[fm]', l),
           onStderr: (l) => console.warn('[fm]', l),
         });
-        const man = ed.abiManifest();
-        bootLog('info', 'C++ module: ABI ' + man.abi + ', ' + man.editor + ', ' + man.toolchain + ', RHI ' + man.rhi + ', WebAudio ' + man.webaudio);
       } catch (wasmErr) {
-        if (!window.FMJsEngine) throw wasmErr;
-        bootLog('warning', 'Native C++ Wasm module not found (' + wasmErr.message.split('.')[0] + '). Starting FM Engine open-source web host…');
-        ed = window.FMJsEngine.create();
+        const why = (wasmErr && wasmErr.message) ? wasmErr.message : String(wasmErr);
+        bootLog('error', 'C++ Wasm module failed to load from ' + WASM_URL + ': ' + why);
+        bootLog('info', 'Build it with: bash web-preview/build-wasm.sh  (writes web-preview/wasm/fm_engine.js)');
+        const err = new Error('FM Engine C++ Wasm module failed to load (' + WASM_URL + '): ' + why);
+        if (wasmErr && wasmErr.stack) err.stack = err.message + '\n' + wasmErr.stack;
+        throw err;
       }
+      const man = ed.abiManifest();
+      bootLog('info', 'C++ module: ABI ' + man.abi + ', ' + man.editor + ', ' + man.toolchain + ', RHI ' + man.rhi + ', WebAudio ' + man.webaudio);
       // Viewport materials are baked by C++ LayeredMaterial::bakeChannels (seamless, per-cell variation,
       // relief-driven masks) — the same maps the material editor and the exporter see.
       if (typeof ed.materialBake === 'function') window.FMMaterialBaker = (id, size) => ed.materialBake(id, size);
