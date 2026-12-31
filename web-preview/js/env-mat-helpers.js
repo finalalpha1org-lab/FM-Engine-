@@ -303,10 +303,24 @@
   }
 
   // ------------------------------------------------------------------ Layered Material & Nodes
-  const LAYER_PATTERNS = ['solid', 'fbm', 'checker', 'brick', 'worley', 'stripes', 'grunge', 'ripples'];
-  const BLEND_MODES = ['normal', 'multiply', 'screen', 'overlay', 'add', 'subtract', 'soft_light', 'height_blend'];
+  const LAYER_PATTERNS = ['solid', 'fbm', 'checker', 'brick', 'worley', 'stripes', 'grunge', 'ripples', 'decal'];
+  const BLEND_MODES = ['normal', 'multiply', 'screen', 'overlay', 'add', 'subtract', 'soft_light', 'linear_burn', 'height_blend'];
   const MASK_TYPES = ['none', 'edge_wear', 'cavity_dirt', 'slope', 'noise', 'checker'];
+  const CHANNEL_KEYS = ['color', 'metal', 'rough', 'normal', 'height', 'alpha', 'emissive'];
   const MATERIAL_PRESETS = ['clean_pbr', 'mossy_brick', 'brushed_steel', 'aged_wood', 'volcanic_rock', 'painted_metal'];
+
+  function normalizeLayerChannels(layer) {
+    const src = (layer && layer.channels && typeof layer.channels === 'object') ? layer.channels : {};
+    return {
+      color: src.color !== false,
+      metal: src.metal !== false,
+      rough: src.rough !== false,
+      normal: src.normal !== false,
+      height: src.height !== false,
+      alpha: src.alpha !== false,
+      emissive: !!src.emissive,
+    };
+  }
 
   function createMaterial(preset = 'clean_pbr', id = 'mat_1', name = '') {
     const p = MATERIAL_PRESETS.includes(preset) ? preset : 'clean_pbr';
@@ -464,12 +478,44 @@
       case 'overlay': out = base < 0.5 ? 2 * base * top : 1 - 2 * (1 - base) * (1 - top); break;
       case 'add': out = clamp(base + top, 0, 1); break;
       case 'subtract': out = clamp(base - top, 0, 1); break;
+      case 'linear_burn': out = clamp(base + top - 1.0, 0, 1); break;
       case 'soft_light': out = lerp(base, base * (1 - (1 - base) * (1 - 2 * top)), 0.85); break;
       case 'height_blend': return hTop * t >= hBase * (1 - t) ? lerp(base, top, Math.min(1, t * 1.2)) : base;
       case 'normal':
       default: out = top; break;
     }
     return lerp(base, out, t);
+  }
+
+  function renderDecalBuffer(L, W, H) {
+    if (typeof document === 'undefined' || !L) return null;
+    const text = String(L.decalText || L.text || 'FM').slice(0, 48);
+    if (!text) return null;
+    try {
+      const cv = document.createElement('canvas');
+      cv.width = W; cv.height = H;
+      const ctx = cv.getContext('2d');
+      if (!ctx) return null;
+      ctx.clearRect(0, 0, W, H);
+      const fam = L.decalFont === 'mono' ? 'monospace' : L.decalFont === 'serif' ? 'Georgia, serif' : 'system-ui, sans-serif';
+      const weight = L.decalBold !== false ? '700' : '400';
+      const px = Math.max(10, Math.round(W * clamp(Number(L.decalScale) || 0.24, 0.08, 0.65)));
+      ctx.font = `${weight} ${px}px ${fam}`;
+      ctx.textAlign = (L.decalAlign === 'left' || L.decalAlign === 'right') ? L.decalAlign : 'center';
+      ctx.textBaseline = 'middle';
+      const x = ctx.textAlign === 'left' ? Math.round(W * 0.08) : ctx.textAlign === 'right' ? Math.round(W * 0.92) : Math.round(W * 0.5);
+      const y = Math.round(H * 0.5);
+      if (L.decalStroke) {
+        ctx.lineWidth = Math.max(2, Math.round(px * 0.14));
+        ctx.strokeStyle = 'rgba(0,0,0,0.85)';
+        ctx.strokeText(text, x, y);
+      }
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(text, x, y);
+      return ctx.getImageData(0, 0, W, H).data;
+    } catch (_) {
+      return null;
+    }
   }
 
   function synthesizeMaterialMaps(mat, size = 128) {
@@ -485,7 +531,16 @@
 
     const uvScale = Number(mat && mat.uvScale) || 1.0;
     const seed = Number(mat && mat.seed) || 42;
-    const layers = (mat && Array.isArray(mat.layers) ? mat.layers : []).filter((l) => l && l.enabled !== false);
+    const rawLayers = (mat && Array.isArray(mat.layers) ? mat.layers : []).filter((l) => l && l.enabled !== false && l.visible !== false);
+    const hasSolo = rawLayers.some((l) => !!l.solo);
+    const layers = hasSolo ? rawLayers.filter((l) => !!l.solo) : rawLayers;
+    const layerMeta = layers.map((L) => ({
+      L,
+      ch: normalizeLayerChannels(L),
+      decalBuf: (L.kind === 'decal' || L.pattern === 'decal') ? renderDecalBuffer(L, W, H) : null,
+      fill: clamp(Number(L.fill ?? 1.0), 0, 1),
+    }));
+    const emissive = new Uint8Array(total * 4);
 
     for (let y = 0; y < H; y++) {
       const v = y / H;
@@ -493,42 +548,62 @@
         const u = x / W;
         const idx = y * W + x;
         const p4 = idx * 4;
-        let r = 0.5, g = 0.5, b = 0.5, rough = 0.5, met = 0.0, hAcc = 0.5, aoAcc = 1.0;
-        let first = true;
-        for (let li = 0; li < layers.length; li++) {
-          const L = layers[li];
-          const pat = evalPattern(L.pattern || 'fbm', u, v, (Number(L.scale) || 2.0) * uvScale, seed + li * 31);
+        // Safe order-independent fallback PBR baseline
+        let r = 0.5, g = 0.5, b = 0.5, rough = 0.5, met = 0.0, hAcc = 0.5, aoAcc = 1.0, alp = 1.0, emR = 0.0, emG = 0.0, emB = 0.0;
+        let hasColorBase = false;
+        for (let li = 0; li < layerMeta.length; li++) {
+          const { L, ch, decalBuf, fill } = layerMeta[li];
+          const isDecal = L.kind === 'decal' || L.pattern === 'decal';
+          const pat = isDecal
+            ? (decalBuf ? decalBuf[p4 + 3] / 255 : 0.0)
+            : evalPattern(L.pattern || 'fbm', u, v, (Number(L.scale) || 2.0) * uvScale, seed + li * 31);
           const col = Array.isArray(L.color) ? L.color : [0.7, 0.7, 0.7];
-          const shade = 0.76 + 0.42 * pat;
+          const shade = isDecal ? 1.0 : (0.76 + 0.42 * pat);
           const lr = clamp(col[0] * shade, 0, 1);
           const lg = clamp(col[1] * shade, 0, 1);
           const lb = clamp(col[2] * shade, 0, 1);
-          const lRough = clamp((Number(L.roughness ?? 0.5)) * (0.85 + 0.3 * (1 - pat)), 0.04, 1);
+          const lRough = clamp((Number(L.roughness ?? 0.5)) * (isDecal ? 1.0 : (0.85 + 0.3 * (1 - pat))), 0.04, 1);
           const lMet = clamp(Number(L.metallic ?? 0.0), 0, 1);
-          const lH = clamp((Number(L.height ?? 0.5)) * (0.65 + 0.55 * pat), 0, 1);
-          const lAo = clamp(Number(L.ao ?? 0.95) * (0.82 + 0.18 * pat), 0.1, 1);
+          const lH = clamp((Number(L.height ?? 0.5)) * (isDecal ? 1.0 : (0.65 + 0.55 * pat)), 0, 1);
+          const lAo = clamp(Number(L.ao ?? 0.95) * (isDecal ? 1.0 : (0.82 + 0.18 * pat)), 0.1, 1);
 
-          if (first) {
-            r = lr; g = lg; b = lb; rough = lRough; met = lMet; hAcc = lH; aoAcc = lAo;
-            first = false;
-          } else {
-            const m = evalMask(L.maskType || 'none', u, v, hAcc, pat, Number(L.maskThreshold ?? 0.45), Number(L.maskSoftness ?? 0.2), seed + li * 19);
-            const alpha = clamp(Number(L.opacity ?? 1.0) * m, 0, 1);
-            const bm = L.blendMode || 'normal';
-            r = blendScalar(bm, r, lr, alpha, hAcc, lH);
-            g = blendScalar(bm, g, lg, alpha, hAcc, lH);
-            b = blendScalar(bm, b, lb, alpha, hAcc, lH);
-            rough = lerp(rough, lRough, alpha);
-            met = lerp(met, lMet, alpha);
+          let m = L.maskEnabled === false ? 1.0 : evalMask(L.maskType || 'none', u, v, hAcc, pat, Number(L.maskThreshold ?? 0.45), Number(L.maskSoftness ?? 0.2), seed + li * 19);
+          if (L.maskInvert) m = 1.0 - m;
+          const cov = isDecal ? pat : 1.0;
+          const alpha = clamp(Number(L.opacity ?? 1.0) * fill * m * cov, 0, 1);
+          if (alpha <= 1e-4) continue;
+          const bm = L.blendMode || 'normal';
+
+          if (ch.color) {
+            if (!hasColorBase && bm === 'normal' && !isDecal && m >= 0.99 && alpha >= 0.99) {
+              r = lr; g = lg; b = lb;
+            } else if (!hasColorBase && !isDecal) {
+              r = lerp(r, lr, alpha); g = lerp(g, lg, alpha); b = lerp(b, lb, alpha);
+            } else {
+              r = blendScalar(bm, r, lr, alpha, hAcc, lH);
+              g = blendScalar(bm, g, lg, alpha, hAcc, lH);
+              b = blendScalar(bm, b, lb, alpha, hAcc, lH);
+            }
+            hasColorBase = true;
+          }
+          if (ch.rough) rough = lerp(rough, lRough, alpha);
+          if (ch.metal) met = lerp(met, lMet, alpha);
+          if (ch.height || ch.normal) {
             hAcc = lerp(hAcc, lH, alpha);
             aoAcc = Math.min(aoAcc, lerp(aoAcc, lAo, alpha));
+          }
+          if (ch.alpha && isDecal) alp = clamp(Math.max(alp, alpha), 0, 1);
+          if (ch.emissive) {
+            emR = clamp(emR + lr * alpha, 0, 1);
+            emG = clamp(emG + lg * alpha, 0, 1);
+            emB = clamp(emB + lb * alpha, 0, 1);
           }
         }
         hScalar[idx] = hAcc;
         albedo[p4] = Math.round(clamp(r, 0, 1) * 255);
         albedo[p4 + 1] = Math.round(clamp(g, 0, 1) * 255);
         albedo[p4 + 2] = Math.round(clamp(b, 0, 1) * 255);
-        albedo[p4 + 3] = 255;
+        albedo[p4 + 3] = Math.round(clamp(alp, 0, 1) * 255);
 
         const r8 = Math.round(clamp(rough, 0, 1) * 255);
         roughness[p4] = r8; roughness[p4 + 1] = r8; roughness[p4 + 2] = r8; roughness[p4 + 3] = 255;
@@ -542,6 +617,11 @@
 
         const h8 = Math.round(clamp(hAcc, 0, 1) * 255);
         height[p4] = h8; height[p4 + 1] = h8; height[p4 + 2] = h8; height[p4 + 3] = 255;
+
+        emissive[p4] = Math.round(emR * 255);
+        emissive[p4 + 1] = Math.round(emG * 255);
+        emissive[p4 + 2] = Math.round(emB * 255);
+        emissive[p4 + 3] = 255;
       }
     }
 
@@ -577,6 +657,7 @@
       metallic,
       ao,
       heightMap: height,
+      emissive,
     };
   }
 
@@ -728,7 +809,9 @@
     LAYER_PATTERNS,
     BLEND_MODES,
     MASK_TYPES,
+    CHANNEL_KEYS,
     MATERIAL_PRESETS,
+    normalizeLayerChannels,
     createDefaultEnvironment,
     applyEnvPreset,
     sanitizeEnvironment,

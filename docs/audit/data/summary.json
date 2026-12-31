@@ -1,94 +1,193 @@
 {
- "engine_shared_files": 363,
- "engine_shared_lines": 168718,
- "test_files": 270,
- "headers": 336,
- "cpp": 27,
- "cpp_not_in_cmake": [
-  "engine/rendering/PrimitiveMeshes.cpp"
- ],
- "untested_files": [
-  "engine/core/FMEngine.h",
-  "engine/core/SaveSystem.h",
-  "engine/platform/Window.h",
-  "engine/rhi/opengl/OpenGLBackend.cpp",
-  "engine/rhi/opengl/OpenGLBackend.h",
-  "engine/rhi/vulkan/VulkanBackend.cpp",
-  "engine/rhi/vulkan/VulkanBackend.h"
- ],
- "orphan_files": [
-  "engine/core/SaveSystem.h",
-  "engine/platform/Window.h",
-  "engine/rhi/opengl/OpenGLBackend.cpp",
-  "engine/rhi/vulkan/VulkanBackend.cpp"
- ],
- "module_cycles": [
-  [
-   "engine/animation",
-   "engine/asset",
-   "engine/audio",
-   "engine/core",
-   "engine/ecs",
-   "engine/editor",
-   "engine/material",
-   "engine/physics",
-   "engine/platform",
-   "engine/rendering",
-   "engine/rhi",
-   "engine/scripting",
-   "shared"
-  ]
- ],
- "layer_violations": [
-  [
-   "engine/core",
-   "engine/audio",
-   1
+  "engine_shared_files": 364,
+  "engine_shared_lines": 169138,
+  "desktop_files": 8,
+  "test_files": 274,
+  "headers": 337,
+  "cpp": 27,
+  "cpp_not_in_cmake": [],
+  "untested_files": [
+    "engine/core/FMEngine.h",
+    "engine/core/SaveSystem.h",
+    "engine/platform/Window.h",
+    "engine/rhi/opengl/OpenGLBackend.cpp",
+    "engine/rhi/opengl/OpenGLBackend.h",
+    "engine/rhi/vulkan/VulkanBackend.cpp",
+    "engine/rhi/vulkan/VulkanBackend.h"
   ],
-  [
-   "engine/core",
-   "engine/rendering",
-   1
-  ]
- ],
- "layer_violation_files": [
-  [
-   "engine/core/FMEngine.h",
-   "engine/audio/Audio.h"
+  "orphan_files": [
+    "engine/core/SaveSystem.h",
+    "engine/platform/Window.h",
+    "engine/rhi/opengl/OpenGLBackend.cpp",
+    "engine/rhi/vulkan/VulkanBackend.cpp"
   ],
-  [
-   "engine/core/ReplicationGraph.h",
-   "engine/rendering/Frustum.h"
-  ]
- ],
- "duplicate_type_count": 42,
- "unresolved_includes": [],
- "provenance_mentions": {
-  "Godot": 136,
-  "Unreal": 72,
-  "Unity": 59,
-  "Stride": 10,
-  "FMOD": 9,
-  "imgui": 6,
-  "Mirror": 5,
-  "Bullet": 5,
-  "Chaos": 4,
-  "Jolt": 3,
-  "Wwise": 2,
-  "EnTT": 2,
-  "Ogre": 2,
-  "Box2D": 2,
-  "Chipmunk": 2,
-  "Lua": 2,
-  "tinygltf": 1,
-  "stb_image": 1,
-  "miniaudio": 1,
-  "Source engine": 1,
-  "flecs": 1,
-  "Bevy": 1,
-  "bgfx": 1,
-  "FidelityFX": 1,
-  "DLSS": 1
- },
- "reached_by_entry_points": 68
+  "module_cycles": [
+    [
+      "engine/animation",
+      "engine/asset",
+      "engine/audio",
+      "engine/core",
+      "engine/ecs",
+      "engine/editor",
+      "engine/material",
+      "engine/physics",
+      "engine/platform",
+      "engine/rendering",
+      "engine/rhi",
+      "engine/scripting",
+      "shared"
+    ]
+  ],
+  "layer_violations": [
+    [
+      "engine/core",
+      "engine/audio",
+      1
+    ],
+    [
+      "engine/core",
+      "engine/ecs",
+      4
+    ],
+    [
+      "engine/core",
+      "engine/platform",
+      2
+    ],
+    [
+      "engine/core",
+      "engine/rendering",
+      1
+    ],
+    [
+      "engine/core",
+      "shared",
+      3
+    ]
+  ],
+  "layer_violation_files": [
+    [
+      "engine/core/Config.h",
+      "shared/Json.h"
+    ],
+    [
+      "engine/core/ConfigFile.h",
+      "engine/platform/FileSystem.h"
+    ],
+    [
+      "engine/core/EventSystem.h",
+      "engine/ecs/Entity.h"
+    ],
+    [
+      "engine/core/EventSystem.h",
+      "engine/platform/Input.h"
+    ],
+    [
+      "engine/core/FMEngine.h",
+      "engine/audio/Audio.h"
+    ],
+    [
+      "engine/core/NetworkReplication.h",
+      "engine/ecs/ECS.h"
+    ],
+    [
+      "engine/core/PackedScene.h",
+      "engine/ecs/Scene.h"
+    ],
+    [
+      "engine/core/PackedScene.h",
+      "shared/SceneFormat.h"
+    ],
+    [
+      "engine/core/ReplicationGraph.h",
+      "engine/rendering/Frustum.h"
+    ],
+    [
+      "engine/core/SaveSystem.h",
+      "shared/Json.h"
+    ],
+    [
+      "engine/core/SceneManagerSystem.h",
+      "engine/ecs/SceneManager.h"
+    ],
+    [
+      "shared/AssetManager.h",
+      "engine/editor/AssetInspector.h"
+    ],
+    [
+      "shared/AssetManager.h",
+      "engine/rendering/MaterialNodes.h"
+    ],
+    [
+      "shared/AssetManager.h",
+      "engine/scripting/Flow.h"
+    ],
+    [
+      "shared/SceneFormat.h",
+      "engine/ecs/Scene.h"
+    ]
+  ],
+  "duplicate_type_count": 42,
+  "duplicate_header_basenames": {
+    "SaveSystem.h": [
+      "engine/core/SaveSystem.h",
+      "engine/gameplay/SaveSystem.h"
+    ],
+    "Texture.h": [
+      "engine/rendering/Texture.h",
+      "shared/Texture.h"
+    ]
+  },
+  "unresolved_includes": [],
+  "evidence_status_counts": {
+    "Implemented & verified": 333,
+    "Partially implemented": 18,
+    "Duplicate / obsolete": 7,
+    "Stub / placeholder": 5,
+    "Implemented, not verified": 1
+  },
+  "licensing_category_counts": {
+    "FM_ORIGINAL_PROPRIETARY_CANDIDATE": 203,
+    "GODOT_MIT_DERIVED": 81,
+    "FM_ORIGINAL_WITH_GODOT_REF": 38,
+    "FLAGGED_PROPRIETARY_CLAIM": 22,
+    "PERMISSIVE_OSS_PORT": 13,
+    "CRAFT_DUAL_MIT_APACHE": 7
+  },
+  "proprietary_ported_flagged_count": 22,
+  "provenance_mentions": {
+    "Godot": 136,
+    "Unreal": 72,
+    "Unity": 59,
+    "Stride": 10,
+    "FMOD": 9,
+    "imgui": 6,
+    "Mirror": 5,
+    "Bullet": 5,
+    "Material Maker": 4,
+    "Chaos": 4,
+    "Jolt": 3,
+    "TextureCraft": 3,
+    "MaterialCraft": 3,
+    "Wwise": 2,
+    "EnTT": 2,
+    "Ogre": 2,
+    "Box2D": 2,
+    "Chipmunk": 2,
+    "Lua": 2,
+    "tinygltf": 1,
+    "stb_image": 1,
+    "miniaudio": 1,
+    "Source engine": 1,
+    "flecs": 1,
+    "Bevy": 1,
+    "bgfx": 1,
+    "FidelityFX": 1,
+    "DLSS": 1
+  },
+  "reached_by_entry_points": 69,
+  "ctest_registered_count": 6,
+  "tests_not_in_cmake_count": 43,
+  "cmake_executable_targets": 235,
+  "cxx_standard": "20"
 }

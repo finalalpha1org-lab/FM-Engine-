@@ -274,7 +274,7 @@
 
     const hint = document.createElement('span');
     hint.className = 'dim vp2d-hint';
-    hint.textContent = 'Gizmo drag to transform · drag empty to pan · pinch/wheel zoom';
+    hint.textContent = 'Drag pan · Scroll zoom';
 
     bar.append(btnSnap, sep0, selShape, btnNode2d, selUI2d, sep, btnGrid, btnReset, btnZoomOut, zoomLbl, btnZoomIn, grow, hint);
 

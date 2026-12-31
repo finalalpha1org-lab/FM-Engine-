@@ -56,6 +56,16 @@ CI runs it with `FM_FUZZ_ITERS=1500`; raise the value locally for a deeper run.
 - **Wasm:** `fm_editor.wasm` 2,621,713 bytes (sha256 `3348f755…`), ABI 5. `e2e_wasm`
   194 passed / 0 failed, up from 188.
 - `npm run lint`: 16/0.
+- **CMake + Ninja (`-j1`, full configure):** 84/84 build steps for the affected
+  targets. The only failures are the 4 known A-13 link errors (`pbr_gbuffer_test`,
+  `anim_layers_test`, `godot_core_test`, `project_manager_test`), which existed before
+  this change. The new `fm_web_runtime_objs` OBJECT library compiles `web_main.cpp`
+  once for the 4 web tests, instead of once per test (that ran out of memory at `-j2`).
+- **CTest:** `ctest -R 'number_parse|editor_fuzz|wasm_abi|asset_loader'` 4/4 passed.
+- **Relinked tests:** 51 existing test executables were relinked by this change. 50
+  pass. `audio_gltf_port_test` passes 74 and fails 3: its stale codec checks at lines
+  287, 310 and 354 also fail on `bab8a9b`.
+- **Native `web_main.cpp`** built with `g++ -std=c++20` and its own `main()`: exit 0.
 
 ## Decisions and open items
 

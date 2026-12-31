@@ -5,6 +5,7 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const GE = require('../web-preview/js/material-graph-engine.js');
 const H = require('../web-preview/js/env-mat-helpers.js');
+const CS = require('../web-preview/js/craft-shared.js');
 
 test('All Material Graph presets evaluate cleanly to RGBA8 PBR maps', () => {
   const presets = Object.keys(GE.GRAPH_PRESETS);
@@ -90,9 +91,9 @@ test('env-mat-helpers exposes .size and builds valid sized PNG exports from pre-
   assert.equal(h, 32, 'Exported PNG height should match passed maps (32, not 8)');
 });
 
-test('MaterialCraft 28 nodes, content-addressed cache, histogram, and 32 TextureCraft blend modes work cleanly', () => {
+test('MaterialCraft 36 nodes, content-addressed cache, histogram, and 32 TextureCraft blend modes work cleanly', () => {
   const kinds = Object.keys(GE.NODE_DEFS);
-  assert.equal(kinds.length, 28, `Expected 28 node definitions, got ${kinds.length}`);
+  assert.equal(kinds.length, 36, `Expected 36 node definitions, got ${kinds.length}`);
   assert.equal(GE.BLEND_MODES.length, 32, `Expected 32 TextureCraft blend modes, got ${GE.BLEND_MODES.length}`);
 
   const hist = GE.computeHistogramBins(new Uint8Array([255, 0, 0, 255, 0, 255, 0, 255]), 16);
@@ -186,5 +187,70 @@ test('MaterialCraft 28 nodes, content-addressed cache, histogram, and 32 Texture
     wgsl.includes('fm_sharpen') && wgsl.includes('fm_emboss') &&
     wgsl.includes('fm_normal_from_height')
   );
+});
+
+test('8 newly added MaterialCraft nodes evaluate cleanly and emit WGSL helpers', () => {
+  const added = ['Shape', 'TileGenerator', 'HSL', 'GrayscaleConversion', 'Curve', 'DirectionalBlur', 'Distance', 'GradientDynamic'];
+  for (const kind of added) {
+    assert.ok(GE.NODE_DEFS[kind], `Missing NODE_DEFS.${kind}`);
+  }
+  const g = {
+    nodes: [
+      { id: 'sh', kind: 'Shape', params: { shape: 'polygon', scale: 0.7, sides: 6 } },
+      { id: 'tg', kind: 'TileGenerator', params: { xAmount: 3, yAmount: 3, gap: 0.08 } },
+      { id: 'hsl', kind: 'HSL', params: { hue: 0.15, saturation: 1.2, lightness: 0.05 } },
+      { id: 'gs', kind: 'GrayscaleConversion', params: { r: 0.3, g: 0.59, b: 0.11 } },
+      { id: 'cv', kind: 'Curve', params: { low: 0.1, mid: 0.65, high: 0.95 } },
+      { id: 'db', kind: 'DirectionalBlur', params: { angle: 45, radius: 1 } },
+      { id: 'ds', kind: 'Distance', params: { threshold: 0.5, range: 0.4 } },
+      { id: 'gd', kind: 'GradientDynamic', params: { contrast: 1.1 } },
+      { id: 'ed', kind: 'EdgeDamage', params: { width: 0.15, strength: 0.6 } },
+      { id: 'sb', kind: 'SlopeBlur', params: { intensity: 0.04, samples: 4 } },
+      { id: 'cs', kind: 'ChannelShuffle', params: { rSrc: 1, gSrc: 2, bSrc: 0 } },
+      { id: 'out', kind: 'OutputPBR', params: { albedo: [0.5, 0.5, 0.5], roughness: 0.5, metallic: 0 } },
+    ],
+    wires: [
+      { from: 'sh', out: 'out', to: 'ds', in: 'in' },
+      { from: 'ds', out: 'out', to: 'db', in: 'in' },
+      { from: 'db', out: 'out', to: 'cv', in: 'in' },
+      { from: 'tg', out: 'out', to: 'hsl', in: 'in' },
+      { from: 'hsl', out: 'out', to: 'cs', in: 'in' },
+      { from: 'cs', out: 'out', to: 'gs', in: 'in' },
+      { from: 'gs', out: 'out', to: 'gd', in: 'in' },
+      { from: 'cv', out: 'out', to: 'gd', in: 'grad' },
+      { from: 'gd', out: 'out', to: 'ed', in: 'in' },
+      { from: 'ed', out: 'out', to: 'sb', in: 'in' },
+      { from: 'cv', out: 'out', to: 'sb', in: 'slope' },
+      { from: 'sb', out: 'out', to: 'out', in: 'albedo' },
+      { from: 'cv', out: 'out', to: 'out', in: 'height' },
+    ],
+  };
+  const maps = GE.evaluateGraph(g, 16, { includePreviews: true });
+  assert.equal(maps.albedo.length, 16 * 16 * 4);
+  assert.equal(maps.heightMap.length, 16 * 16 * 4);
+
+  const wgsl = GE.emitGraphWgsl(g, 'MaterialCraft 36 Nodes');
+  for (const sym of ['fm_shape_', 'fm_tile_generator', 'fm_hsl', 'fm_grayscale_', 'fm_curve', 'fm_directional_blur', 'fm_distance_field', 'fm_gradient_dynamic', 'fm_edge_damage', 'fm_slope_blur', 'fm_channel_shuffle']) {
+    assert.ok(wgsl.includes(sym), `WGSL missing helper ${sym}`);
+  }
+});
+
+test('craft-shared exposes 21 brush alphas, 17 presets with jFlow, and combineCoverage', () => {
+  assert.equal(CS.ALPHA_SHAPES.length, 21, `Expected 21 alpha shapes, got ${CS.ALPHA_SHAPES.length}`);
+  assert.equal(CS.BRUSH_PRESETS.length, 17, `Expected 17 brush presets, got ${CS.BRUSH_PRESETS.length}`);
+  for (const p of CS.BRUSH_PRESETS) {
+    assert.equal(typeof p.jFlow, 'number', `Preset ${p.id} missing numeric jFlow`);
+  }
+  assert.ok(Math.abs(CS.combineCoverage(0.4, 0.5, 'normal') - 0.7) < 1e-6);
+  assert.ok(Math.abs(CS.combineCoverage(0.4, 0.5, 'lighten') - 0.5) < 1e-6);
+  assert.ok(Math.abs(CS.combineCoverage(0.4, 0.8, 'add') - 1.0) < 1e-6);
+
+  for (const a of CS.ALPHA_SHAPES) {
+    const v = CS.sampleBrushAlpha(a.id, 0.0, 0.0, 0.8, 7, false, 0.0);
+    assert.ok(Number.isFinite(v) && v >= 0 && v <= 1, `Alpha ${a.id} center sample out of [0,1]: ${v}`);
+  }
+  const base = CS.sampleBrushAlpha('soft_round', 0.25, 0.25, 0.5, 1, false, 0.0);
+  const inv = CS.sampleBrushAlpha('soft_round', 0.25, 0.25, 0.5, 1, true, 0.0);
+  assert.ok(Math.abs((base + inv) - 1.0) < 1e-5, 'alphaInvert should invert coverage');
 });
 

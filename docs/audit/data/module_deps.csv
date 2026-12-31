@@ -55,7 +55,7 @@ engine/rendering,shared,2
 engine/rhi,engine/core,4
 engine/rhi,shared,3
 engine/scripting,engine/audio,1
-engine/scripting,engine/core,5
+engine/scripting,engine/core,6
 engine/scripting,engine/ecs,3
 engine/scripting,engine/physics,2
 engine/scripting,engine/rendering,2

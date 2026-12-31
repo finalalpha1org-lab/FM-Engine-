@@ -2245,9 +2245,25 @@
     let playState = 'stopped';   // stopped | playing | paused
     let runTime = 0;
     let savedPlayScene = null;
-    let runtimeBodies = new Map(); // nodeId -> { body, pos, rot, vel, angVel, sleeping }
+    let runtimeBodies = new Map(); // nodeId -> { body, isStatic, isCharacter, grounded, spawnPos, pos, rot, vel, angVel, sleeping }
     let scriptVMs = new Map();     // nodeId -> { ast, vars }
     let activeKeys = new Set();
+    let playScore = 0;
+    let playerGrounded = false;
+    let goalIdx = 0;
+    let gameEvents = [];
+    let lastBumpAt = -1;
+    let runtimeCrateSeq = 1;
+    const GOAL_SPOTS = [
+      [-3.2, 1.72, -2.0],
+      [3.6, 1.15, 2.4],
+      [0.2, 1.15, -4.6],
+      [-4.2, 1.15, 3.0],
+    ];
+    function pushGameEvent(ev) {
+      gameEvents.push(ev);
+      if (gameEvents.length > 64) gameEvents.shift();
+    }
 
     // Pluggable physics adapter (set from vendor-bundle via window.FMPhysics)
     let physicsAdapter = null;
@@ -2289,11 +2305,45 @@
     const H = global.FMEnvMatHelpers;
     let env = H ? H.createDefaultEnvironment('studio') : { skyEnabled: false, skyPreset: 'studio', zenithColor: [0.14, 0.17, 0.23], horizonColor: [0.22, 0.26, 0.34], groundColor: [0.09, 0.10, 0.13], sunColor: [1, 0.96, 0.9], sunElevation: 38, sunAzimuth: 140, sunEnergy: 1.5, rayleigh: 1.2, mie: 0.004, mieG: 0.78, cloudsEnabled: false, cloudCoverage: 0.35, cloudDensity: 0.7, cloudSpeed: 0.2, weatherType: 'clear', weatherIntensity: 0, giMode: 'ibl', giBounces: 2, giIntensity: 1.0, ptSamplesPerPixel: 8, ptDenoiser: true, ptTemporalReuse: true, tonemap: 'aces', exposure: 1.08, bloomIntensity: 0.22, bloomThreshold: 0.85, fogDensity: 0, fogColor: [0.15, 0.18, 0.24], ssaoEnabled: true, vignette: 0.1 };
     let giSummary = H ? H.evaluateGIKernel(env) : { mode: 'ibl', bounces: 2, directEnergy: 1.5, bounceGain: 1.55, totalIndirectEnergy: 0.69, skyFill: [0.2, 0.25, 0.35], groundFill: [0.1, 0.1, 0.12] };
-    let materials = H ? [
-      H.createMaterial('clean_pbr', 'mat_1', 'Standard PBR'),
-      H.createMaterial('mossy_brick', 'mat_2', 'Mossy Brick'),
-      H.createMaterial('brushed_steel', 'mat_3', 'Brushed Steel'),
-    ] : [];
+    function buildStarterMaterials() {
+      if (!H) return [];
+      const mossy = H.createMaterial('mossy_brick', 'mat_2', 'Mossy Brick');
+      mossy.uvScale = 2.6;
+      mossy.normalStrength = 1.25;
+      mossy.layers = [
+        { id: 'l1', name: 'Kiln Brick Base', enabled: true, pattern: 'brick', blendMode: 'normal', maskType: 'none', opacity: 1.0, scale: 3.2, maskThreshold: 0.4, maskSoftness: 0.25, color: [0.54, 0.27, 0.20], roughness: 0.78, metallic: 0.0, height: 0.72, ao: 0.92 },
+        { id: 'l2', name: 'Mortar & Dirt', enabled: true, pattern: 'fbm', blendMode: 'multiply', maskType: 'cavity_dirt', opacity: 0.65, scale: 5.0, maskThreshold: 0.45, maskSoftness: 0.22, color: [0.32, 0.30, 0.28], roughness: 0.92, metallic: 0.0, height: 0.28, ao: 0.68 },
+        { id: 'l3', name: 'Edge Moss', enabled: true, pattern: 'worley', blendMode: 'height_blend', maskType: 'slope', opacity: 0.38, scale: 4.2, maskThreshold: 0.56, maskSoftness: 0.22, color: [0.18, 0.33, 0.15], roughness: 0.88, metallic: 0.0, height: 0.52, ao: 0.85 },
+      ];
+      const steel = H.createMaterial('brushed_steel', 'mat_3', 'Brushed Steel');
+      steel.uvScale = 2.4;
+      const slate = H.createMaterial('volcanic_rock', 'mat_5', 'Arena Basalt');
+      slate.emissive = [0, 0, 0];
+      slate.emissiveEnergy = 0.0;
+      slate.uvScale = 4.0;
+      slate.normalStrength = 0.85;
+      slate.layers = [
+        { id: 's1', name: 'Basalt Tile', enabled: true, pattern: 'checker', blendMode: 'normal', maskType: 'none', opacity: 1.0, scale: 2.0, maskThreshold: 0.5, maskSoftness: 0.08, color: [0.22, 0.26, 0.32], roughness: 0.68, metallic: 0.08, height: 0.55, ao: 0.92 },
+        { id: 's2', name: 'Stone Grain', enabled: true, pattern: 'fbm', blendMode: 'overlay', maskType: 'noise', opacity: 0.42, scale: 6.0, maskThreshold: 0.45, maskSoftness: 0.25, color: [0.14, 0.17, 0.22], roughness: 0.82, metallic: 0.04, height: 0.45, ao: 0.80 },
+      ];
+      const beacon = H.createMaterial('clean_pbr', 'mat_7', 'Beacon Gold');
+      beacon.emissive = [1.0, 0.72, 0.14];
+      beacon.emissiveEnergy = 2.1;
+      beacon.normalStrength = 0.25;
+      beacon.layers = [
+        { id: 'g1', name: 'Amber Gold', enabled: true, pattern: 'solid', blendMode: 'normal', maskType: 'none', opacity: 1.0, scale: 1.0, maskThreshold: 0.4, maskSoftness: 0.2, color: [1.0, 0.80, 0.22], roughness: 0.18, metallic: 0.85, height: 0.5, ao: 1.0 },
+      ];
+      return [
+        H.createMaterial('clean_pbr', 'mat_1', 'Standard PBR'),
+        mossy,
+        steel,
+        H.createMaterial('aged_wood', 'mat_4', 'Aged Timber'),
+        slate,
+        H.createMaterial('painted_metal', 'mat_6', 'Weathered Paint'),
+        beacon,
+      ];
+    }
+    let materials = buildStarterMaterials();
     let activeMaterialId = materials[0] ? materials[0].id : 'mat_1';
 
     // Animation clips
@@ -2580,12 +2630,30 @@
       } else if (tid === 'starter_3d') {
         mode = '3d';
         const root = makeNode('Node3D', 'Main', 0);
-        makeNode('DirectionalLight3D', 'SunLight', root.id, { position: [5, 8, 4], rotation: [-50, 38, 0], color: [1.0, 0.96, 0.88], energy: 1.8 });
-        makeNode('WorldEnvironment', 'WorldEnv', root.id, { skyPreset: 'clear_day', sunElevation: 28, bloomIntensity: 0.30, exposure: 1.08, fogDensity: 0.004 });
-        makeNode('Camera3D', 'MainCamera', root.id, { position: [6.0, 4.0, 8.2], rotation: [-21, 35, 0], fov: 55 });
-        makeNode('StaticBody3D', 'Ground', root.id, { position: [0, -0.25, 0], scale: [14, 0.5, 14], color: [0.28, 0.34, 0.42] });
-        makeNode('CharacterBody3D', 'Player', root.id, { position: [0, 1.0, 0], color: [0.36, 0.74, 0.96] });
-        makeNode('RigidBody3D', 'PhysicsCrate', root.id, { position: [2.2, 2.4, -0.8], color: [0.92, 0.54, 0.28] });
+        makeNode('DirectionalLight3D', 'SunLight', root.id, { position: [7, 11, 6], rotation: [-46, 34, 0], color: [1.0, 0.95, 0.86], energy: 1.55 });
+        makeNode('PointLight3D', 'BeaconLight', root.id, { position: [-3.2, 2.2, -2.0], color: [1.0, 0.78, 0.30], energy: 2.6 });
+        makeNode('WorldEnvironment', 'WorldEnv', root.id, { skyPreset: 'clear_day', sunElevation: 28, bloomIntensity: 0.22, exposure: 0.96, fogDensity: 0.004 });
+        makeNode('Camera3D', 'MainCamera', root.id, { position: [7.6, 5.2, 10.4], rotation: [-23, 35, 0], fov: 50 });
+        makeNode('StaticBody3D', 'Ground', root.id, { mesh: 'box', position: [0, -0.25, 0], scale: [16, 0.5, 16], materialId: 'mat_5', color: [0.34, 0.38, 0.44] });
+        makeNode('StaticBody3D', 'ArenaWallNorth', root.id, { mesh: 'box', position: [0, 0.85, -7.6], scale: [15.2, 1.7, 0.8], materialId: 'mat_2', color: [0.78, 0.72, 0.66] });
+        makeNode('StaticBody3D', 'PillarLeft', root.id, { mesh: 'box', position: [-5.8, 1.4, -3.8], scale: [1.2, 2.8, 1.2], materialId: 'mat_2', color: [0.80, 0.76, 0.70] });
+        makeNode('StaticBody3D', 'PillarRight', root.id, { mesh: 'box', position: [5.8, 1.4, -3.8], scale: [1.2, 2.8, 1.2], materialId: 'mat_2', color: [0.80, 0.76, 0.70] });
+        makeNode('StaticBody3D', 'JumpPlatform', root.id, { mesh: 'box', position: [-3.2, 0.55, -2.0], scale: [3.6, 0.46, 2.8], materialId: 'mat_3', color: [0.76, 0.82, 0.88] });
+        makeNode('CharacterBody3D', 'Player', root.id, {
+          mesh: 'capsule',
+          position: [0, 0.9, 1.8],
+          scale: [0.85, 1.0, 0.85],
+          materialId: 'mat_6',
+          color: [0.22, 0.68, 0.96],
+          script: '# Player script — WASD/Arrows & Space handled by built-in CharacterBody3D controller\nfunc update(dt)\n  return 0\nend\n',
+        });
+        makeNode('RigidBody3D', 'WoodCrate', root.id, { mesh: 'box', position: [2.2, 0.52, -0.5], scale: [1.0, 1.0, 1.0], materialId: 'mat_4', color: [0.82, 0.58, 0.34], mass: 1.0, restitution: 0.25, friction: 0.6 });
+        makeNode('RigidBody3D', 'SteelCrate', root.id, { mesh: 'box', position: [3.6, 0.52, -1.7], scale: [1.05, 1.05, 1.05], materialId: 'mat_3', color: [0.70, 0.76, 0.84], mass: 1.8, restitution: 0.2, friction: 0.5 });
+        makeNode('MeshInstance3D', 'GoalOrb', root.id, { mesh: 'sphere', position: GOAL_SPOTS[0].slice(), scale: [0.68, 0.68, 0.68], materialId: 'mat_7', color: [1.0, 0.80, 0.20] });
+        camYaw = 0.62;
+        camPitch = 0.42;
+        camDist = 11.4;
+        camTarget = [0, 0.7, -0.6];
         selection = root.id;
       } else {
         mode = '3d';
@@ -2595,14 +2663,16 @@
         selection = root.id;
       }
       if (H) {
-        if (tid === 'starter_3d') env = H.createDefaultEnvironment('clear_day');
-        else env = H.createDefaultEnvironment('studio');
+        if (tid === 'starter_3d') {
+          env = H.createDefaultEnvironment('clear_day');
+          env.exposure = 0.96;
+          env.bloomIntensity = 0.22;
+          env.fogDensity = 0.004;
+        } else {
+          env = H.createDefaultEnvironment('studio');
+        }
         giSummary = H.evaluateGIKernel(env);
-        materials = [
-          H.createMaterial('clean_pbr', 'mat_1', 'Standard PBR'),
-          H.createMaterial('mossy_brick', 'mat_2', 'Mossy Brick'),
-          H.createMaterial('brushed_steel', 'mat_3', 'Brushed Steel'),
-        ];
+        materials = buildStarterMaterials();
         activeMaterialId = 'mat_1';
       }
       dirty = false;
@@ -2767,6 +2837,27 @@
     }
 
     // ---------------------------------------------------------------- Physics Runtime (Jolt / Rapier / FM Reference)
+    function addNodeToPhysicsAdapter(ad, n) {
+      if (!ad || !n || (n.type !== 'RigidBody3D' && n.type !== 'StaticBody3D')) return;
+      const isStatic = n.type === 'StaticBody3D';
+      const shape = n.mesh === 'sphere' ? 'sphere' : n.mesh === 'cylinder' ? 'cylinder' : 'box';
+      const half = [Math.max(0.05, Math.abs(n.scale[0]) * 0.5), Math.max(0.05, Math.abs(n.scale[1]) * 0.5), Math.max(0.05, Math.abs(n.scale[2]) * 0.5)];
+      ad.createBody({
+        id: n.id,
+        shape,
+        halfExtents: half,
+        radius: Math.max(0.05, Math.max(Math.abs(n.scale[0]), Math.abs(n.scale[1]), Math.abs(n.scale[2])) * 0.5),
+        cylRadius: Math.max(0.05, Math.abs(n.scale[0]) * 0.5),
+        cylHalfHeight: Math.max(0.05, Math.abs(n.scale[1]) * 0.5),
+        pos: n.position.slice(),
+        rot: n.rotation.slice(),
+        mass: isStatic ? 0 : Math.max(0.05, n.mass || 1),
+        isStatic,
+        friction: n.friction ?? 0.5,
+        restitution: n.restitution ?? 0.35,
+      });
+    }
+
     async function initPhysicsRuntime() {
       const want = settings['physics/3d/backend'] || 'jolt';
       const gravity = Number(settings['physics/3d/gravity']);
@@ -2784,27 +2875,7 @@
             physicsAdapter = ad;
             physicsBackendActive = want;
             physicsStatusNote = (want === 'jolt' ? 'Jolt Physics WASM' : 'Rapier 3D WASM') + ' active';
-            for (const n of nodes) {
-              if (n.type === 'RigidBody3D' || n.type === 'StaticBody3D') {
-                const isStatic = n.type === 'StaticBody3D';
-                const shape = n.mesh === 'sphere' ? 'sphere' : n.mesh === 'cylinder' ? 'cylinder' : 'box';
-                const half = [Math.max(0.05, Math.abs(n.scale[0]) * 0.5), Math.max(0.05, Math.abs(n.scale[1]) * 0.5), Math.max(0.05, Math.abs(n.scale[2]) * 0.5)];
-                ad.createBody({
-                  id: n.id,
-                  shape,
-                  halfExtents: half,
-                  radius: Math.max(0.05, Math.max(Math.abs(n.scale[0]), Math.abs(n.scale[1]), Math.abs(n.scale[2])) * 0.5),
-                  cylRadius: Math.max(0.05, Math.abs(n.scale[0]) * 0.5),
-                  cylHalfHeight: Math.max(0.05, Math.abs(n.scale[1]) * 0.5),
-                  pos: n.position.slice(),
-                  rot: n.rotation.slice(),
-                  mass: isStatic ? 0 : Math.max(0.05, n.mass || 1),
-                  isStatic,
-                  friction: n.friction ?? 0.5,
-                  restitution: n.restitution ?? 0.35,
-                });
-              }
-            }
+            for (const n of nodes) addNodeToPhysicsAdapter(ad, n);
             log('info', 'physics', physicsStatusNote + ' (' + runtimeBodies.size + ' bodies)');
             return;
           }
@@ -2816,31 +2887,39 @@
       physicsStatusNote = 'FM Reference solver (g=' + g + ')';
     }
 
-    function startGame(fromCurrent) {
-      if (playState !== 'stopped') return { ok: false, error: 'Already running' };
-      if (!fromCurrent && settings['application/run/main_scene'] && files.has(settings['application/run/main_scene']) && scenePath !== settings['application/run/main_scene']) {
-        const f = files.get(settings['application/run/main_scene']);
-        if (f && f.bytes) sceneImport(f.bytes, settings['application/run/main_scene']);
+    let nextBodyId = 1;
+    function registerRuntimeBody(n) {
+      if (n.type === 'RigidBody3D' || n.type === 'StaticBody3D' || n.type === 'CharacterBody3D') {
+        runtimeBodies.set(n.id, {
+          body: nextBodyId++,
+          isStatic: n.type === 'StaticBody3D',
+          isCharacter: n.type === 'CharacterBody3D',
+          grounded: false,
+          spawnPos: n.position.slice(),
+          pos: n.position.slice(),
+          rot: n.rotation.slice(),
+          vel: [0, 0, 0],
+          angVel: [0, 0, 0],
+          sleeping: false,
+        });
       }
-      savedPlayScene = clone(nodes);
+    }
+
+    function initPlayEntities() {
       runtimeBodies.clear();
       scriptVMs.clear();
       pendingWaits = [];
       runTime = 0;
+      playScore = 0;
+      playerGrounded = false;
+      goalIdx = 0;
+      lastBumpAt = -1;
+      runtimeCrateSeq = 1;
+      nextBodyId = 1;
+      gameEvents = [];
 
-      let bodyId = 1;
       for (const n of nodes) {
-        if (n.type === 'RigidBody3D' || n.type === 'StaticBody3D') {
-          runtimeBodies.set(n.id, {
-            body: bodyId++,
-            isStatic: n.type === 'StaticBody3D',
-            pos: n.position.slice(),
-            rot: n.rotation.slice(),
-            vel: [0, 0, 0],
-            angVel: [0, 0, 0],
-            sleeping: false,
-          });
-        }
+        registerRuntimeBody(n);
         if (n.script && n.script.trim()) {
           const c = compileScript(n.script);
           if (c.errors.length) {
@@ -2850,8 +2929,19 @@
           }
         }
       }
+    }
+
+    function startGame(fromCurrent) {
+      if (playState !== 'stopped') return { ok: false, error: 'Already running' };
+      if (!fromCurrent && settings['application/run/main_scene'] && files.has(settings['application/run/main_scene']) && scenePath !== settings['application/run/main_scene']) {
+        const f = files.get(settings['application/run/main_scene']);
+        if (f && f.bytes) sceneImport(f.bytes, settings['application/run/main_scene']);
+      }
+      savedPlayScene = clone(nodes);
+      initPlayEntities();
 
       playState = 'playing';
+      pushGameEvent({ type: 'start' });
       // Init external physics WASM asynchronously; FM Reference steps smoothly until ready
       initPhysicsRuntime();
 
@@ -2872,6 +2962,52 @@
       return { ok: true };
     }
 
+    function resetPlay() {
+      if (playState === 'stopped' || !savedPlayScene) return { ok: false, error: 'Not running' };
+      nodes = clone(savedPlayScene);
+      activeKeys.clear();
+      initPlayEntities();
+      pushGameEvent({ type: 'start' });
+      if (physicsAdapter && typeof physicsAdapter.dispose === 'function') {
+        try { physicsAdapter.dispose(); } catch (_) { /* ignore */ }
+        physicsAdapter = null;
+        initPhysicsRuntime();
+      }
+      log('info', 'game', 'Arena reset.');
+      bump();
+      return { ok: true };
+    }
+
+    function spawnRuntimeCrate() {
+      if (playState === 'stopped') return { ok: false, error: 'Start Play mode first' };
+      const player = nodes.find((n) => n.type === 'CharacterBody3D');
+      const rootId = nodes[0] ? nodes[0].id : 0;
+      const idx = runtimeCrateSeq++;
+      const angle = idx * 1.15;
+      const baseX = player ? player.position[0] : 0;
+      const baseZ = player ? player.position[2] : 0;
+      const sx = Math.max(-5.5, Math.min(5.5, baseX + Math.cos(angle) * 1.7));
+      const sz = Math.max(-5.5, Math.min(5.5, baseZ + Math.sin(angle) * 1.7));
+      const useSteel = idx % 2 === 0;
+      const crate = makeNode('RigidBody3D', 'Crate_' + idx, rootId, {
+        mesh: 'box',
+        position: [sx, 3.6 + (idx % 3) * 0.45, sz],
+        scale: useSteel ? [0.95, 0.95, 0.95] : [0.88, 0.88, 0.88],
+        materialId: useSteel ? 'mat_3' : 'mat_4',
+        color: useSteel ? [0.72, 0.78, 0.86] : [0.84, 0.58, 0.32],
+        mass: useSteel ? 1.5 : 0.95,
+        restitution: 0.28,
+        friction: 0.55,
+      });
+      registerRuntimeBody(crate);
+      if (physicsAdapter && typeof physicsAdapter.createBody === 'function') {
+        try { addNodeToPhysicsAdapter(physicsAdapter, crate); } catch (_) { /* fallback */ }
+      }
+      pushGameEvent({ type: 'bump', strength: 0.5 });
+      bump();
+      return { ok: true, id: crate.id, name: crate.name, bodies: runtimeBodies.size };
+    }
+
     function stopGame() {
       if (playState === 'stopped') return { ok: true };
       if (physicsAdapter && typeof physicsAdapter.dispose === 'function') {
@@ -2886,6 +3022,10 @@
       scriptVMs.clear();
       pendingWaits = [];
       activeKeys.clear();
+      gameEvents = [];
+      playScore = 0;
+      playerGrounded = false;
+      goalIdx = 0;
       playState = 'stopped';
       runTime = 0;
       physicsBackendActive = settings['physics/3d/backend'] || 'jolt';
@@ -3042,13 +3182,109 @@
       }
       lastScriptMs = performance.now() - s0;
 
-      // 2) Physics
+      // 2) Physics & CharacterBody3D controller
       const p0 = performance.now();
+      const gravity = Number(settings['physics/3d/gravity']) || -9.81;
+      const statics = nodes.filter((n) => n.type === 'StaticBody3D');
+      const playerNode = nodes.find((n) => n.type === 'CharacterBody3D');
+      const camNode = nodes.find((n) => n.type === 'Camera3D' && n.visible);
+
+      // Compute horizontal move direction aligned to the active camera view
+      let fwdX = 0, fwdZ = -1, rightX = 1, rightZ = 0;
+      if (camNode) {
+        const cm = worldMatrix(camNode);
+        const cf = m4transformDir(cm, [0, 0, -1]);
+        const fl = Math.hypot(cf[0], cf[2]);
+        if (fl > 1e-4) {
+          fwdX = cf[0] / fl;
+          fwdZ = cf[2] / fl;
+          rightX = -fwdZ;
+          rightZ = fwdX;
+        }
+      }
+
+      if (playerNode) {
+        let prb = runtimeBodies.get(playerNode.id);
+        if (!prb) {
+          registerRuntimeBody(playerNode);
+          prb = runtimeBodies.get(playerNode.id);
+        }
+        let moveF = 0, moveR = 0;
+        if (activeKeys.has('w') || activeKeys.has('up')) moveF += 1;
+        if (activeKeys.has('s') || activeKeys.has('down')) moveF -= 1;
+        if (activeKeys.has('d') || activeKeys.has('right')) moveR += 1;
+        if (activeKeys.has('a') || activeKeys.has('left')) moveR -= 1;
+        const ml = Math.hypot(moveF, moveR);
+        if (ml > 1e-4) { moveF /= ml; moveR /= ml; }
+        const speed = 6.2;
+        const tx = (fwdX * moveF + rightX * moveR) * speed;
+        const tz = (fwdZ * moveF + rightZ * moveR) * speed;
+        const accel = prb.grounded ? 14 : 6;
+        const blend = Math.min(1, accel * dt);
+        prb.vel[0] += (tx - prb.vel[0]) * blend;
+        prb.vel[2] += (tz - prb.vel[2]) * blend;
+        if (ml > 1e-4) {
+          const targetYaw = Math.atan2(tx, tz) * (180 / Math.PI);
+          playerNode.rotation[1] = targetYaw;
+        }
+        if (activeKeys.has('space') && prb.grounded) {
+          prb.vel[1] = 6.8;
+          prb.grounded = false;
+          pushGameEvent({ type: 'jump' });
+        }
+        prb.vel[1] += gravity * 1.45 * dt;
+        const prevY = playerNode.position[1];
+        playerNode.position[0] += prb.vel[0] * dt;
+        playerNode.position[1] += prb.vel[1] * dt;
+        playerNode.position[2] += prb.vel[2] * dt;
+
+        const pRad = Math.max(0.32, Math.abs(playerNode.scale[0] || 1) * 0.42);
+        const pHalfY = Math.max(0.5, Math.abs(playerNode.scale[1] || 1) * 0.85);
+        prb.grounded = false;
+        for (const st of statics) {
+          const hsx = Math.abs(st.scale[0]) * 0.5;
+          const hsy = Math.abs(st.scale[1]) * 0.5;
+          const hsz = Math.abs(st.scale[2]) * 0.5;
+          const topY = st.position[1] + hsy;
+          const dx = playerNode.position[0] - st.position[0];
+          const dz = playerNode.position[2] - st.position[2];
+          const inXZ = Math.abs(dx) <= hsx + pRad * 0.7 && Math.abs(dz) <= hsz + pRad * 0.7;
+          if (!inXZ) continue;
+          const wasAbove = prevY - pHalfY >= topY - 0.18;
+          if (playerNode.position[1] - pHalfY <= topY && prb.vel[1] <= 0 && (wasAbove || st.name === 'Ground')) {
+            playerNode.position[1] = topY + pHalfY;
+            prb.vel[1] = 0;
+            prb.grounded = true;
+          } else if (playerNode.position[1] - pHalfY < topY - 0.05 && playerNode.position[1] + pHalfY > st.position[1] - hsy) {
+            // Horizontal wall/pillar push-out
+            const ox = (hsx + pRad) - Math.abs(dx);
+            const oz = (hsz + pRad) - Math.abs(dz);
+            if (ox > 0 && oz > 0) {
+              if (ox < oz) {
+                playerNode.position[0] += (dx >= 0 ? ox : -ox);
+                prb.vel[0] = 0;
+              } else {
+                playerNode.position[2] += (dz >= 0 ? oz : -oz);
+                prb.vel[2] = 0;
+              }
+            }
+          }
+        }
+        // Safe respawn if fallen off the arena
+        if (playerNode.position[1] < -6) {
+          playerNode.position = prb.spawnPos.slice();
+          prb.vel = [0, 0, 0];
+          prb.grounded = false;
+          pushGameEvent({ type: 'bump', strength: 0.4 });
+        }
+        playerGrounded = prb.grounded;
+      }
+
       if (physicsAdapter) {
         physicsAdapter.step(dt);
         for (const n of nodes) {
           const rb = runtimeBodies.get(n.id);
-          if (!rb || rb.isStatic) continue;
+          if (!rb || rb.isStatic || rb.isCharacter) continue;
           const st = physicsAdapter.getBodyState(n.id);
           if (st) {
             n.position = st.pos;
@@ -3065,29 +3301,150 @@
           if (b) emitSignal(b, 'body_entered');
         }
       } else {
-        // FM Reference simple rigid body vs static ground solver
-        const gravity = Number(settings['physics/3d/gravity']) || -9.81;
-        const statics = nodes.filter((n) => n.type === 'StaticBody3D');
-        for (const n of nodes) {
+        // FM Reference solver: RigidBody3D vs StaticBody3D, Character push, and Rigid↔Rigid separation
+        const rigids = nodes.filter((n) => n.type === 'RigidBody3D');
+        for (const n of rigids) {
           const rb = runtimeBodies.get(n.id);
-          if (!rb || rb.isStatic) continue;
+          if (!rb || rb.isStatic || rb.isCharacter) continue;
           rb.vel[1] += gravity * dt;
           n.position[0] += rb.vel[0] * dt;
           n.position[1] += rb.vel[1] * dt;
           n.position[2] += rb.vel[2] * dt;
+          const halfX = Math.abs(n.scale[0]) * 0.5;
           const halfY = Math.abs(n.scale[1]) * 0.5;
+          const halfZ = Math.abs(n.scale[2]) * 0.5;
           for (const st of statics) {
-            const topY = st.position[1] + Math.abs(st.scale[1]) * 0.5;
-            const sx = Math.abs(st.scale[0]) * 0.5, sz = Math.abs(st.scale[2]) * 0.5;
-            if (Math.abs(n.position[0] - st.position[0]) <= sx &&
-                Math.abs(n.position[2] - st.position[2]) <= sz &&
-                n.position[1] - halfY < topY && rb.vel[1] < 0) {
-              n.position[1] = topY + halfY;
-              rb.vel[1] = -rb.vel[1] * (n.restitution ?? 0.35);
-              if (Math.abs(rb.vel[1]) < 0.15) rb.vel[1] = 0;
-              rb.vel[0] *= (1 - (n.friction ?? 0.5) * dt * 4);
-              rb.vel[2] *= (1 - (n.friction ?? 0.5) * dt * 4);
+            const hsx = Math.abs(st.scale[0]) * 0.5;
+            const hsy = Math.abs(st.scale[1]) * 0.5;
+            const hsz = Math.abs(st.scale[2]) * 0.5;
+            const topY = st.position[1] + hsy;
+            const dx = n.position[0] - st.position[0];
+            const dz = n.position[2] - st.position[2];
+            if (Math.abs(dx) <= hsx + halfX * 0.35 && Math.abs(dz) <= hsz + halfZ * 0.35) {
+              if (n.position[1] - halfY < topY && n.position[1] > topY - 0.8 && rb.vel[1] <= 0) {
+                n.position[1] = topY + halfY;
+                rb.vel[1] = -rb.vel[1] * (n.restitution ?? 0.25);
+                if (Math.abs(rb.vel[1]) < 0.22) rb.vel[1] = 0;
+                const drag = Math.max(0, 1 - (n.friction ?? 0.55) * dt * 4.5);
+                rb.vel[0] *= drag;
+                rb.vel[2] *= drag;
+              } else if (st.name !== 'Ground' && n.position[1] - halfY < topY - 0.1 && n.position[1] + halfY > st.position[1] - hsy) {
+                const ox = (hsx + halfX) - Math.abs(dx);
+                const oz = (hsz + halfZ) - Math.abs(dz);
+                if (ox > 0 && oz > 0) {
+                  if (ox < oz) { n.position[0] += (dx >= 0 ? ox : -ox); rb.vel[0] *= -0.3; }
+                  else { n.position[2] += (dz >= 0 ? oz : -oz); rb.vel[2] *= -0.3; }
+                }
+              }
             }
+          }
+          // Gentle respawn if pushed off edge
+          if (n.position[1] < -6) {
+            n.position = rb.spawnPos.slice();
+            rb.vel = [0, 0, 0];
+          }
+        }
+        // CharacterBody3D -> RigidBody3D push
+        if (playerNode) {
+          const prb = runtimeBodies.get(playerNode.id);
+          const pRad = Math.max(0.35, Math.abs(playerNode.scale[0] || 1) * 0.45);
+          for (const n of rigids) {
+            const rb = runtimeBodies.get(n.id);
+            if (!rb) continue;
+            const halfY = Math.abs(n.scale[1]) * 0.5;
+            if (Math.abs(playerNode.position[1] - n.position[1]) > halfY + 0.75) continue;
+            const dx = n.position[0] - playerNode.position[0];
+            const dz = n.position[2] - playerNode.position[2];
+            const dist = Math.hypot(dx, dz);
+            const minD = pRad + Math.max(Math.abs(n.scale[0]), Math.abs(n.scale[2])) * 0.48;
+            if (dist < minD) {
+              const nx = dist > 1e-4 ? dx / dist : 1;
+              const nz = dist > 1e-4 ? dz / dist : 0;
+              const overlap = minD - dist;
+              n.position[0] += nx * overlap * 0.75;
+              n.position[2] += nz * overlap * 0.75;
+              playerNode.position[0] -= nx * overlap * 0.25;
+              playerNode.position[2] -= nz * overlap * 0.25;
+              const invM = 1 / Math.max(0.4, n.mass || 1);
+              const push = Math.max(2.6, Math.hypot(prb.vel[0], prb.vel[2]) * 1.15) * invM;
+              rb.vel[0] = nx * push;
+              rb.vel[2] = nz * push;
+              if (runTime - lastBumpAt > 0.16) {
+                lastBumpAt = runTime;
+                pushGameEvent({ type: 'bump', strength: Math.min(1, push / 5) });
+                emitSignal(n, 'body_entered');
+              }
+            }
+          }
+        }
+        // RigidBody3D <-> RigidBody3D separation & momentum transfer
+        for (let i = 0; i < rigids.length; i++) {
+          const a = rigids[i], ra = runtimeBodies.get(a.id);
+          if (!ra) continue;
+          const ar = Math.max(Math.abs(a.scale[0]), Math.abs(a.scale[2])) * 0.48;
+          for (let j = i + 1; j < rigids.length; j++) {
+            const b = rigids[j], rb = runtimeBodies.get(b.id);
+            if (!rb) continue;
+            if (Math.abs(a.position[1] - b.position[1]) > (Math.abs(a.scale[1]) + Math.abs(b.scale[1])) * 0.5) continue;
+            const br = Math.max(Math.abs(b.scale[0]), Math.abs(b.scale[2])) * 0.48;
+            const dx = b.position[0] - a.position[0];
+            const dz = b.position[2] - a.position[2];
+            const dist = Math.hypot(dx, dz);
+            const minD = ar + br;
+            if (dist < minD) {
+              const nx = dist > 1e-4 ? dx / dist : 1;
+              const nz = dist > 1e-4 ? dz / dist : 0;
+              const overlap = (minD - dist) * 0.5;
+              a.position[0] -= nx * overlap;
+              a.position[2] -= nz * overlap;
+              b.position[0] += nx * overlap;
+              b.position[2] += nz * overlap;
+              const rvx = rb.vel[0] - ra.vel[0];
+              const rvz = rb.vel[2] - ra.vel[2];
+              const vn = rvx * nx + rvz * nz;
+              if (vn < 0) {
+                const ma = Math.max(0.2, a.mass || 1);
+                const mb = Math.max(0.2, b.mass || 1);
+                const jImp = -1.2 * vn / (1 / ma + 1 / mb);
+                ra.vel[0] -= (jImp / ma) * nx;
+                ra.vel[2] -= (jImp / ma) * nz;
+                rb.vel[0] += (jImp / mb) * nx;
+                rb.vel[2] += (jImp / mb) * nz;
+              }
+            }
+          }
+        }
+      }
+
+      // 3) GoalOrb bob, spin & pickup scoring
+      const orb = nodes.find((n) => n.name === 'GoalOrb' && n.visible !== false);
+      const beacon = nodes.find((n) => n.name === 'BeaconLight');
+      if (orb) {
+        const spot = GOAL_SPOTS[goalIdx % GOAL_SPOTS.length];
+        orb.position[0] = spot[0];
+        orb.position[1] = spot[1] + Math.sin(runTime * 3.1) * 0.16;
+        orb.position[2] = spot[2];
+        orb.rotation[1] = (runTime * 72) % 360;
+        if (beacon) {
+          beacon.position[0] = spot[0];
+          beacon.position[1] = spot[1] + 0.55;
+          beacon.position[2] = spot[2];
+        }
+        if (playerNode) {
+          const d = Math.hypot(
+            playerNode.position[0] - orb.position[0],
+            playerNode.position[1] - orb.position[1],
+            playerNode.position[2] - orb.position[2]
+          );
+          if (d < 1.38) {
+            playScore += 100;
+            goalIdx = (goalIdx + 1) % GOAL_SPOTS.length;
+            const nextSpot = GOAL_SPOTS[goalIdx];
+            orb.position = nextSpot.slice();
+            if (beacon) beacon.position = [nextSpot[0], nextSpot[1] + 0.55, nextSpot[2]];
+            pushGameEvent({ type: 'pickup', score: playScore });
+            emitSignal(orb, 'body_entered');
+            log('info', 'game', 'Goal Orb collected! Score: ' + playScore);
           }
         }
       }
@@ -3910,6 +4267,8 @@
         snapScale,
         playState,
         runTime,
+        playScore,
+        playerGrounded,
         scenePath,
         sceneTitle: scenePath ? scenePath.slice(6) : (nodes.length ? nodes[0].name : '[empty]'),
         dirty,
@@ -4566,6 +4925,9 @@
       },
       setPhysicsAdapterFactory(fn) { physicsAdapterFactory = fn; },
       getPhysicsBackend() { return physicsBackendActive; },
+      spawnRuntimeCrate,
+      resetPlay,
+      drainGameEvents() { const out = gameEvents; gameEvents = []; return out; },
       onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     };
 

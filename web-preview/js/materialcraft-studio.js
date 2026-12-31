@@ -4,7 +4,7 @@
 // Complete Substance-Designer / MaterialCraft-class procedural node studio:
 //   * Top Toolbar + Atomic Quick-Add Strip + Parent Size (256..2048)
 //   * Left Package Explorer (multi-graph switching, + New Graph, Dup, Rename)
-//   * Left Searchable Category Tree + Visual Preview Node Library (28 nodes)
+//   * Left Searchable Category Tree + Visual Preview Node Library (36 nodes)
 //   * Center Top Square-Grid Node Graph (pan/zoom, drag-to-wire, Undo/Redo)
 //   * Center Bottom Split 3D VIEW (Rounded Cube + ACES + Render time) &
 //     2D VIEW (RGBA/R/G/B/A isolation, 2x2 Tile, Live RGBA Histogram overlay)
@@ -35,12 +35,14 @@
   ];
 
   const LIB_CATEGORIES = [
-    { id: 'all',     label: 'All nodes' },
-    { id: 'Pattern', label: 'Patterns & Noises' },
-    { id: 'Filter',  label: 'Filters & Effects' },
-    { id: 'Mix',     label: 'Blending' },
-    { id: 'Math',    label: 'Math & Channels' },
-    { id: 'Source',  label: 'Sources' },
+    { id: 'all',         label: 'All nodes' },
+    { id: 'Source',      label: 'Sources' },
+    { id: 'Pattern',     label: 'Patterns' },
+    { id: 'Adjustments', label: 'Adjustments' },
+    { id: 'Blurs',       label: 'Blurs' },
+    { id: 'Effects',     label: 'Effects' },
+    { id: 'Mix',         label: 'Blending' },
+    { id: 'Math',        label: 'Math & Chan' },
   ];
 
   function create(api) {
@@ -253,6 +255,14 @@
           cookAndUpdate();
           drawWires();
         });
+        path.addEventListener('contextmenu', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          pushGraphUndo();
+          GE.disconnectWire(g, w.to, w.in);
+          cookAndUpdate();
+          drawWires();
+        });
         svgWires.append(path);
       }
 
@@ -361,6 +371,13 @@
             GE.disconnectWire(g, n.id, pin.id);
             cookAndUpdate(); drawWires();
           });
+          dot.addEventListener('contextmenu', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            pushGraphUndo();
+            GE.disconnectWire(g, n.id, pin.id);
+            cookAndUpdate(); drawWires();
+          });
           pinEls.set(n.id + ':in:' + pin.id, dot);
           insCol.append(h('div', { class: 'mc-pin-row' }, dot, h('span', { text: pin.label })));
         }
@@ -417,23 +434,27 @@
         h('div', { class: 'mn-node-tag mono dim', text: fmtTag }),
         h('div', { class: 'mc-mg-body' }, insCol, outsCol));
 
-        let dragging = false, sx = 0, sy = 0, ox = n.x, oy = n.y;
+        let dragging = false, moved = false, sx = 0, sy = 0, ox = n.x, oy = n.y;
         card.addEventListener('pointerdown', (e) => {
           if (e.target.closest('.mc-pin')) return;
           e.stopPropagation();
           selectedId = n.id; highlightSelection(); renderInspector(); updateView2D();
-          dragging = true; sx = e.clientX; sy = e.clientY; ox = n.x; oy = n.y;
+          dragging = true; moved = false; sx = e.clientX; sy = e.clientY; ox = n.x; oy = n.y;
           card.setPointerCapture?.(e.pointerId);
         });
         card.addEventListener('pointermove', (e) => {
           if (!dragging) return;
           const invZ = 1 / Math.max(0.2, zoom);
-          n.x = Math.max(8, Math.round(ox + (e.clientX - sx) * invZ));
-          n.y = Math.max(8, Math.round(oy + (e.clientY - sy) * invZ));
-          card.style.left = n.x + 'px'; card.style.top = n.y + 'px';
-          drawWires();
+          const nx = Math.max(8, Math.round(ox + (e.clientX - sx) * invZ));
+          const ny = Math.max(8, Math.round(oy + (e.clientY - sy) * invZ));
+          if (nx !== n.x || ny !== n.y) {
+            if (!moved) { pushGraphUndo(); moved = true; }
+            n.x = nx; n.y = ny;
+            card.style.left = n.x + 'px'; card.style.top = n.y + 'px';
+            drawWires();
+          }
         });
-        card.addEventListener('pointerup', () => { dragging = false; });
+        card.addEventListener('pointerup', () => { dragging = false; moved = false; });
 
         nodeEls.set(n.id, card);
         stageInner.append(card);
@@ -502,6 +523,8 @@
     };
 
     const renderLibrary = () => {
+      const prevGridScroll = libGridEl.scrollTop;
+      const prevCatScroll = libCatsEl.scrollTop;
       libCatsEl.replaceChildren(...LIB_CATEGORIES.map((c) => h('button', {
         type: 'button',
         class: libCat === c.id ? 'on' : '',
@@ -513,7 +536,7 @@
       const kinds = Object.keys(GE.NODE_DEFS).filter((k) => {
         if (k === 'OutputPBR') return false;
         const def = GE.NODE_DEFS[k];
-        if (libCat !== 'all' && def.cat !== libCat) return false;
+        if (libCat !== 'all' && def.cat !== libCat && def.subcat !== libCat) return false;
         if (q && !def.title.toLowerCase().includes(q) && !k.toLowerCase().includes(q) && !(def.subcat || '').toLowerCase().includes(q)) return false;
         return true;
       });
@@ -528,11 +551,14 @@
           onclick: () => addNodeSmart(k),
         }, imgEl, h('span', { text: def.title }));
       }));
+      libGridEl.scrollTop = prevGridScroll;
+      libCatsEl.scrollTop = prevCatScroll;
     };
     libSearch.addEventListener('input', () => { libQuery = libSearch.value; renderLibrary(); });
 
     // ---- Right Properties Inspector (BASE PARAMETERS + SPECIFIC PARAMETERS) ----
     const renderInspector = () => {
+      const prevInspScroll = inspEl.scrollTop;
       const g = getGraph();
       const entry = activeEntry();
       const n = g.nodes.find((x) => x.id === selectedId);
@@ -593,6 +619,11 @@
       }
 
       const actionsRow = h('div', { class: 'row', style: 'gap:4px;flex-wrap:wrap' },
+        h('button', { type: 'button', text: 'Reset Params', onclick: () => {
+          pushGraphUndo();
+          n.params = JSON.parse(JSON.stringify(def.defaults || {}));
+          renderInspector(); cookAndUpdate();
+        } }),
         h('button', { type: 'button', text: 'Duplicate', disabled: n.kind === 'OutputPBR', onclick: () => {
           pushGraphUndo();
           const c = GE.addNode(g, n.kind, n.x + 175, n.y + 32);
@@ -619,6 +650,7 @@
         h('div', { class: 'mc-props' }, ...specRows),
         actionsRow
       );
+      inspEl.scrollTop = prevInspScroll;
     };
 
     // ---- "New graph" Modal with 12 Visual 3D-Rendered Sphere Templates (IMG_5629.png) ----
@@ -748,6 +780,85 @@
       if (api.onToast) api.onToast(`Saved ${count} files to ${dir}`);
     };
 
+    const triggerJsonDownload = (filename, obj) => {
+      const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    };
+
+    const saveMcraftPackage = () => {
+      const base = safeFile(activeEntry().name || 'materialcraft_package');
+      const payload = {
+        format: 'fm-mcraft-1',
+        name: pkg.name || base,
+        activeIdx: pkg.activeIdx,
+        graphs: pkg.graphs.map((e) => ({
+          id: e.id,
+          name: e.name,
+          parentSize: e.parentSize || 1024,
+          graph: e.graph,
+        })),
+      };
+      if (api?.importFile) {
+        api.importFile('res://materials/materialcraft/' + base + '.mcraft', encText(JSON.stringify(payload, null, 2)));
+      }
+      triggerJsonDownload(base + '.mcraft', payload);
+      if (api?.onToast) api.onToast(`Saved ${base}.mcraft`);
+    };
+
+    const openMcraftPackage = () => {
+      const inp = document.createElement('input');
+      inp.type = 'file';
+      inp.accept = '.mcraft,.mcmat,.json,application/json';
+      inp.addEventListener('change', async () => {
+        const file = inp.files && inp.files[0];
+        if (!file) return;
+        try {
+          const text = await file.text();
+          const data = JSON.parse(text);
+          if (Array.isArray(data.graphs) && data.graphs.length) {
+            pushGraphUndo();
+            pkg.name = String(data.name || file.name.replace(/\.(mcraft|mcmat|json)$/i, ''));
+            pkg.graphs = data.graphs.map((e, i) => ({
+              id: String(e.id || 'g_' + i),
+              name: String(e.name || ('Graph_' + (i + 1))),
+              parentSize: Number(e.parentSize) || 1024,
+              graph: GE.normalizeGraph ? GE.normalizeGraph(e.graph) : e.graph,
+            }));
+            pkg.activeIdx = clamp(Number(data.activeIdx) || 0, 0, pkg.graphs.length - 1);
+            selectedId = getGraph().nodes[0]?.id || 'out';
+            parentSel.value = String(activeEntry().parentSize || 1024);
+            renderExplorer(); rebuildBoard(); renderInspector(); updateView2D();
+            if (api?.onToast) api.onToast(`Opened ${file.name} (${pkg.graphs.length} graphs)`);
+          } else if (Array.isArray(data.nodes)) {
+            pushGraphUndo();
+            const gName = file.name.replace(/\.(mcraft|mcmat|json)$/i, '') || 'Imported_graph';
+            pkg.graphs.push({
+              id: 'g_' + Math.random().toString(36).slice(2, 6),
+              name: gName,
+              parentSize: 1024,
+              graph: GE.normalizeGraph ? GE.normalizeGraph(data) : data,
+            });
+            pkg.activeIdx = pkg.graphs.length - 1;
+            selectedId = getGraph().nodes[0]?.id || 'out';
+            renderExplorer(); rebuildBoard(); renderInspector(); updateView2D();
+            if (api?.onToast) api.onToast(`Imported graph ${gName}`);
+          } else {
+            if (api?.onToast) api.onToast('Invalid .mcraft / .mcmat file format');
+          }
+        } catch {
+          if (api?.onToast) api.onToast('Could not parse .mcraft file');
+        }
+      });
+      inp.click();
+    };
+
     const resSel = h('select', { title: 'Live graph cook preview resolution' },
       h('option', { value: '48', text: '48px' }),
       h('option', { value: '64', text: '64px' }),
@@ -775,6 +886,8 @@
       h('div', { class: 'grow' }),
       h('span', { class: 'dim', style: 'font-size:10px', text: 'Parent:' }),
       parentSel,
+      h('button', { type: 'button', text: 'Open .mcraft', title: 'Open .mcraft package or .mcmat graph', onclick: openMcraftPackage }),
+      h('button', { type: 'button', text: 'Save .mcraft', title: 'Save .mcraft package JSON', onclick: saveMcraftPackage }),
       h('button', { type: 'button', text: 'WGSL', onclick: showWgslDialog }),
       h('button', { type: 'button', class: 'primary', text: 'Sync to FM Layered', onclick: syncToLayered }),
       h('button', { type: 'button', text: 'Save to Project', onclick: saveToProject })
@@ -783,6 +896,7 @@
     const atomicStrip = h('div', { class: 'cs-stage-bar' },
       ...[
         ['SolidColor', 'Color'], ['FBMNoise', 'Clouds'], ['Brick', 'Brick'], ['Voronoi', 'Cells'],
+        ['Shape', 'Shape'], ['TileGenerator', 'Tiles'], ['HSL', 'HSL'],
         ['Levels', 'Levels'], ['ColorRamp', 'Ramp'], ['HistogramScan', 'Scan'], ['Blur', 'Blur'],
         ['Warp', 'Warp'], ['EdgeDamage', 'Edges'], ['SlopeBlur', 'Slope'], ['Blend', 'Blend'],
         ['NormalFromHeight', 'Normal'], ['AOFromHeight', 'AO'],
@@ -839,7 +953,7 @@
             explorerEl
           ),
           h('div', { class: 'mc-lib-box' },
-            h('div', { class: 'mc-sect', text: 'LIBRARY (28)' }),
+            h('div', { class: 'mc-sect', text: `LIBRARY (${Math.max(0, Object.keys(GE.NODE_DEFS).length - 1)})` }),
             libSearch,
             h('div', { class: 'mc-lib-split' }, libCatsEl, libGridEl)
           )
@@ -855,6 +969,47 @@
       ),
       statusBar
     );
+
+    let pointerInside = false;
+    root.addEventListener('pointerenter', () => { pointerInside = true; });
+    root.addEventListener('pointerleave', () => { pointerInside = false; });
+
+    const onKeyDown = (e) => {
+      if (!root.isConnected || root.closest('[hidden]')) return;
+      if (document.querySelector('dialog[open]')) return;
+      const tag = (e.target?.tagName || '').toLowerCase();
+      if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      if (!pointerInside && !root.contains(document.activeElement)) return;
+      const k = e.key.toLowerCase();
+      const g = getGraph();
+      if ((e.ctrlKey || e.metaKey) && k === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) doRedo(); else doUndo();
+      } else if ((e.ctrlKey || e.metaKey) && k === 'y') {
+        e.preventDefault();
+        doRedo();
+      } else if ((e.ctrlKey || e.metaKey) && k === 'd') {
+        const n = g.nodes.find((x) => x.id === selectedId);
+        if (n && n.kind !== 'OutputPBR') {
+          e.preventDefault();
+          pushGraphUndo();
+          const c = GE.addNode(g, n.kind, n.x + 175, n.y + 32);
+          c.params = JSON.parse(JSON.stringify(n.params));
+          selectedId = c.id; rebuildBoard(); renderInspector();
+        }
+      } else if (e.key === 'Delete' || e.key === 'Backspace') {
+        const n = g.nodes.find((x) => x.id === selectedId);
+        if (n && n.kind !== 'OutputPBR') {
+          e.preventDefault();
+          pushGraphUndo();
+          if (GE.removeNode(g, n.id)) {
+            selectedId = g.nodes[0]?.id || 'out';
+            rebuildBoard(); renderInspector();
+          }
+        }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
 
     renderExplorer();
     renderLibrary();
@@ -872,6 +1027,7 @@
         }
       },
       onShow() { requestAnimationFrame(() => { fitView(); drawWires(); }); },
+      dispose() { window.removeEventListener('keydown', onKeyDown); },
     };
   }
 
