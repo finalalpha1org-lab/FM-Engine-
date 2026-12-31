@@ -1,5 +1,6 @@
 type,count,files
 Error,4,engine/asset/PNGDriver.h engine/core/ErrorList.h engine/core/OS.h engine/core/XMLParser.h
+Settings,3,engine/core/Thread.h engine/rendering/OceanFFT.h engine/rendering/SPHFluid3D.h
 Stats,3,engine/core/Profiling.h engine/rendering/Light2D.h engine/rendering/Texture.h
 AABB,2,engine/editor/Gizmo.h engine/rendering/Frustum.h
 Action,2,engine/core/UndoRedo.h engine/editor/Studio.h

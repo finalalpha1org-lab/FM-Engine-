@@ -49,6 +49,21 @@ s = ed.snapshot(); ok(s.nodes.length === 5, '5 nodes ' + s.nodes.length);
 ok(s.inspector.scriptErrors.length === 0, 'script ok');
 const bad = ed.command('script.compile', { source: 'func f(\n' });
 ok(bad.ok && bad.errors.length >= 1, 'compile errors reported ' + JSON.stringify(bad.errors));
+// A-01 regression: a 400-digit literal used to make std::stof throw, which traps the
+// exception-less Wasm module. It must now come back as an exact compile error, and the
+// module must keep working afterwards.
+const huge = '4'.repeat(400);
+for (const src of [`func update(dt)\n  set r ${huge}\nend\n`, `func update(dt)\n  repeat ${huge}\n    print 1\n  end\nend\n`,
+                   `func update(dt)\n  set position 0 -${huge} 0\nend\n`]) {
+    const big = ed.command('script.compile', { source: src });
+    ok(big.ok && big.errors.some((e) => /number literal out of range/.test(e.message || e)), 'huge literal -> exact error ' + JSON.stringify(big).slice(0, 300));
+}
+const bigSet = ed.command('node.set_property', { id: ball.id, key: 'script', value: `func update(dt)\n  set r ${huge}\nend\n` });
+ok(bigSet && typeof bigSet === 'object', 'set_property with huge literal returns');
+ed.command('node.select', { id: ball.id });
+{ const ins = ed.snapshot().inspector; ok(ins.scriptErrors.some((e) => /number literal out of range/.test(e.message || e)), 'inspector shows exact literal error ' + JSON.stringify(bigSet).slice(0, 200) + ' ' + JSON.stringify(ins).slice(0, 400)); }
+ok(ed.command('node.set_property', { id: ball.id, key: 'script', value: 'func update(dt)\n  set r rotate(0, dt, 0)\n  return 0\nend\n' }).ok &&
+   ed.snapshot().inspector.scriptErrors.length === 0, 'module alive after huge literal; script restored');
 const meshes = ed.meshes(); ok(meshes.length >= 6 && meshes[0].vertices.length === 36 * 6, 'meshes');
 let f = ed.render(1280, 720);
 ok(f.drawCount === 2 && f.camera.length === 64 && f.camera[52] === 1280, 'render buffers ' + f.drawCount);
@@ -85,6 +100,29 @@ f = ed.render(1280, 720); ok(f.camera[51] === 2, 'game camera mode');
 ok(ed.command('game.stop').ok, 'stop');
 ok(Math.abs(ed.snapshot().inspector.position[1] - 3) < 1e-5, 'restored after stop');
 const log = ed.drainLog(); ok(Array.isArray(log) && log.length > 0, 'log lines ' + log.length);
+// physics backends inside the real Wasm module (FM_ENABLE_JOLT decides the list)
+{
+  const ps = ed.snapshot();
+  const ids = ps.physicsBackends.map((b) => b.id);
+  const expectJolt = process.env.FM_ENABLE_JOLT !== '0';
+  ok(ids.includes('fm'), 'fm backend in wasm: ' + ids.join(','));
+  ok(ids.includes('jolt') === expectJolt, (expectJolt ? 'jolt compiled into wasm' : 'no jolt in wasm') + ': ' + ids.join(','));
+  ok(ps.physicsBackendDefault === (expectJolt ? 'jolt' : 'fm'), 'default backend ' + ps.physicsBackendDefault);
+  const bad = ed.command('project.set', { key: 'physics/3d/backend', value: 'rapier' });
+  ok(!bad.ok && /not available in this build/.test(bad.error), 'rapier rejected: ' + bad.error);
+  for (const id of ids) {
+    ok(ed.command('project.set', { key: 'physics/3d/backend', value: id }).ok, 'select ' + id);
+    ok(ed.command('game.play').ok, 'play with ' + id);
+    ok(ed.snapshot().physicsBackendActive === id, 'active backend ' + ed.snapshot().physicsBackendActive);
+    for (let i = 0; i < 180; i++) ed.tick(1 / 60);
+    ed.command('node.select', { id: ballId });
+    const p = ed.snapshot().inspector.position;
+    console.log('  wasm backend ' + id + ': ball y after 3 s = ' + p[1].toFixed(3) + ', ' + ed.snapshot().physicsDebug);
+    ok(Number.isFinite(p[1]) && p[1] < 2.0, id + ': ball fell ' + p[1]);
+    ok(ed.command('game.stop').ok, 'stop ' + id);
+  }
+  ed.command('project.set', { key: 'physics/3d/backend', value: ps.physicsBackendDefault });
+}
 // legacy ABI still works
 const x = ed.x; ok(x.fm_engine_get_entity_count() === 5, 'legacy entity count');
 // ============================ ABI v2 ======================================
@@ -223,6 +261,24 @@ bmp[0] = 66; bmp[1] = 77; dv.setUint32(2, 70, true); dv.setUint32(10, 54, true);
 dv.setInt32(18, 2, true); dv.setInt32(22, 2, true); dv.setUint16(26, 1, true); dv.setUint16(28, 24, true); dv.setUint32(34, 16, true);
 const img = outJson(withBytes(bmp, (dp, dl) => x.fm_engine_load_image(dp, dl)));
 ok(img.ok && img.width === 2 && img.height === 2, 'bmp ' + JSON.stringify(img));
+// A-01: JPEG is stb_image now (the old decoder rejected every real JPEG and over-read on bad ones).
+// Same 16x16 fixtures as tests/image_jpeg_fixtures.inc (4:2:0 baseline, progressive).
+for (const [name, b64] of [['jpeg 4:2:0', '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/2wBDAQMDAwQDBAgEBAgQCwkLEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBD/wAARCAAQABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD5V8KfCn7n+jfpXs3hP4U/c/0b9K9i8J/Cn7n+jenavZvCnwp+5/o36V18Q+IG/vk+D3ij/D9/t1P/2Q=='],
+                           ['jpeg progressive', '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/2wBDAQMDAwQDBAgEBAgQCwkLEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBD/wgARCAAQABADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAABgf/xAAVAQEBAAAAAAAAAAAAAAAAAAABA//aAAwDAQACEAMQAAABlTNizqf/xAAWEAADAAAAAAAAAAAAAAAAAAAABAX/2gAIAQEAAQUCVlCkoUlCso//xAAXEQEAAwAAAAAAAAAAAAAAAAAGACEy/9oACAEDAQE/AR6jNz//xAAXEQADAQAAAAAAAAAAAAAAAAAABQZh/9oACAECAQE/AWFBp//EABUQAQEAAAAAAAAAAAAAAAAAAAAy/9oACAEBAAY/ApSlL//EABUQAQEAAAAAAAAAAAAAAAAAAAAx/9oACAEBAAE/IZkSJM//2gAMAwEAAgADAAAAEAv/xAAWEQADAAAAAAAAAAAAAAAAAAAAQaH/2gAIAQMBAT8Qms//xAAVEQEBAAAAAAAAAAAAAAAAAAAAMf/aAAgBAgEBPxCz/8QAFxABAQEBAAAAAAAAAAAAAAAAAPFBof/aAAgBAQABPxCWhuHiW//Z']]) {
+  const jpg = new Uint8Array(Buffer.from(b64, 'base64'));
+  const r = outJson(withBytes(jpg, (dp, dl) => x.fm_engine_load_image(dp, dl)));
+  ok(r.ok && r.width === 16 && r.height === 16 && r.channels === 3, name + ' ' + JSON.stringify(r));
+  let survived = 0;  // every truncation and a header bomb must return an error, not trap
+  for (let n = 0; n < jpg.length; n += 7) { outJson(withBytes(jpg.subarray(0, n), (dp, dl) => x.fm_engine_load_image(dp, dl))); survived++; }
+  const bomb = jpg.slice();
+  for (let i = 0; i + 8 < bomb.length; i++) if (bomb[i] === 0xFF && (bomb[i + 1] === 0xC0 || bomb[i + 1] === 0xC2)) { bomb.set([0xFF, 0xDC, 0xFF, 0xDC], i + 5); break; }
+  ok(survived > 0 && !outJson(withBytes(bomb, (dp, dl) => x.fm_engine_load_image(dp, dl))).ok, name + ': truncations + 65500x65500 header handled');
+}
+const bigBmp = bmp.slice(); new DataView(bigBmp.buffer).setInt32(18, 1375731713, true);
+ok(!outJson(withBytes(bigBmp, (dp, dl) => x.fm_engine_load_image(dp, dl))).ok, 'bmp width 1375731713 rejected');
+const negGltf = JSON.parse(JSON.stringify(gltf)); negGltf.bufferViews[0].byteOffset = -4; negGltf.accessors[0].count = 2000000000;
+const gl2 = outJson(withBytes(enc.encode(JSON.stringify(negGltf)), (dp, dl) => x.fm_engine_load_gltf(dp, dl)));
+ok(gl2.meshes.every((m) => m.vertices === 0), 'gltf negative offset / huge count -> no geometry, no trap ' + JSON.stringify(gl2));
 // --- animation
 const clip = withStr('Bounce', (np, nl) => x.fm_engine_anim_clip_create(np, nl));
 ok(clip === 1 && x.fm_engine_anim_add_key(clip, 0, 0, 0, 0, 0) === 1 && x.fm_engine_anim_add_key(clip, 0, 2, 0, 4, 0) === 1, 'anim keys');
@@ -292,11 +348,22 @@ globalThis.fetch = realFetch;
   const wg = ed.command('mat.wgsl', { id: m0.id });
   ok(wg.ok && /fn /.test(wg.wgsl), 'mat.wgsl from C++ MaterialNodes');
   ok(ed.command('mat.layer.remove', { id: m0.id, layerId: add.layerId }).ok, 'mat.layer.remove');
+  {
+    // Draw record slot 23 = 1 + index of the node's material in snapshot().materials.
+    const mesh = ed.snapshot().nodes.find((n) => n.type === 'StaticBody3D' || n.type === 'RigidBody3D');
+    const ap = mesh ? ed.command('mat.apply', { id: m0.id, nodeId: mesh.id }) : { error: 'no mesh node' };
+    ok(ap.ok, 'mat.apply to a mesh node ' + (ap.error || ''));
+    const mats = ed.snapshot().materials;
+    const fr = ed.render(640, 360);
+    let slot = 0;
+    for (let i = 0; i < fr.drawCount; i++) slot = Math.max(slot, fr.draws[i * 24 + 23]);
+    ok(slot > 0 && mats[slot - 1] && mats[slot - 1].id === m0.id, 'draw record carries the material slot (' + slot + ')');
+  }
   const nm = ed.command('mat.new', { name: 'Tmp', preset: 'brushed_steel' });
   ok(nm.ok && nm.id && ed.snapshot().materials.find((m) => m.id === nm.id).preset === 'brushed_steel', 'mat.new returns id + preset');
   ok(ed.command('mat.delete', { id: nm.id }).ok && !ed.snapshot().materials.some((m) => m.id === nm.id), 'mat.delete');
   // ABI v4: MaterialCraft / TextureCraft maps as the material source (C++ LayeredMaterial)
-  ok(ed.abiManifest().abi === 4 && typeof x.fm_editor_material_set_source === 'function', 'ABI v4 export');
+  ok(ed.abiManifest().abi === 5 && typeof x.fm_editor_material_set_source === 'function' && typeof x.fm_editor_particle_ptr === 'function', 'ABI v5 exports');
   const srcMat = ed.command('mat.new', { name: 'MC Source' });
   const srcPx = new Uint8Array(16 * 16 * 4);
   for (let i = 0; i < 256; i++) srcPx.set([30, 160, 90, 255], i * 4);
@@ -313,6 +380,110 @@ globalThis.fetch = realFetch;
   ok(ed.command('mat.source.clear', { id: srcMat.id }).ok && !ed.snapshot().materials.find((m) => m.id === srcMat.id).source, 'mat.source.clear');
   const fsw = ed.command('fs.write', { path: 'res://materials/materialcraft/e2e.mcraft', base64: 'UEsDBA==' });
   ok(fsw.ok && ed.command('fs.read', { path: 'res://materials/materialcraft/e2e.mcraft', base64: true }).base64 === 'UEsDBA==', 'fs.read base64');
+}
+// ---- FM Flow (Orchestrator-style blueprint) through the real wasm ----
+{
+  ok(ed.command('mode.flow').ok && ed.snapshot().mode === 'flow', 'mode.flow accepted (was "unknown mode")');
+  const cat = ed.command('flow.catalog');
+  ok(cat.ok && cat.catalog.nodes.length >= 100 && cat.catalog.categories.length >= 10, 'flow catalog: ' + (cat.catalog ? cat.catalog.nodes.length : 0) + ' nodes');
+  ok(ed.command('flow.new', { preset: 'Empty', path: 'res://e2e.flow' }).ok, 'flow.new');
+  const ev = ed.command('flow.add', { type: 'OnReady', x: 0, y: 0 }).id;
+  const loop = ed.command('flow.add', { type: 'ForLoop', x: 200, y: 0 }).id;
+  const pr = ed.command('flow.add', { type: 'ExecPrint', x: 400, y: 0 }).id;
+  ok(ev > 0 && loop > 0 && pr > 0, 'flow.add');
+  ok(ed.command('flow.connect', { from: ev, fromPin: 0, to: loop, toPin: 0 }).ok, 'exec wire');
+  ok(ed.command('flow.connect', { from: loop, fromPin: 0, to: pr, toPin: 0 }).ok, 'loop body wire');
+  ok(!ed.command('flow.connect', { from: ev, fromPin: 0, to: pr, toPin: 1 }).ok, 'exec -> data refused');
+  ok(ed.command('flow.set', { id: loop, pin: 'last', value: 2 }).ok, 'flow.set');
+  const run = ed.command('flow.run', { event: 'Ready' });
+  ok(run.ok && run.trace && run.trace[String(pr)] === 3, 'flow.run traces 3 loop iterations');
+  const grp = ed.command('flow.group.collapse', { ids: [loop, pr], name: 'Body' });
+  ok(grp.ok && grp.flow.groups.some((g) => g.name === 'Body'), 'node group collapse');
+  const run2 = ed.command('flow.run', { event: 'Ready' });
+  ok(run2.ok && run2.log.length === run.log.length, 'grouped graph runs the same');
+  ok(ed.command('flow.group.expand', { id: grp.id }).ok, 'node group expand');
+  ok(ed.command('flow.undo').ok && ed.command('flow.state').flow.canRedo, 'flow undo/redo');
+  ok(ed.command('flow.save', { path: 'res://e2e.flow' }).ok && ed.command('fs.read', { path: 'res://e2e.flow' }).ok, 'flow.save writes the file');
+  ed.command('mode.3d');
+}
+// ---- FM Layered PBR: C++ presets / masks / variation ----
+{
+  const snap = ed.snapshot();
+  ok(['ceramic_tiles', 'oak_planks', 'cobblestone_path', 'rusty_iron', 'cliff_rock', 'denim_fabric', 'sci_fi_hex'].every((p) => snap.materialPresets.includes(p)), 'new layered presets in snapshot');
+  ok(['tiles', 'planks', 'hexagons', 'cracks', 'rock', 'rust', 'cobblestone', 'fabric'].every((p) => snap.materialPatterns.includes(p)), 'new layered patterns in snapshot');
+  ok(snap.materialMasks.includes('height') && snap.materialMasks.includes('edge_wear'), 'masks in snapshot');
+  const m = ed.command('mat.new', { name: 'E2E Tiles' });
+  ok(ed.command('mat.preset', { id: m.id, preset: 'ceramic_tiles' }).ok, 'mat.preset ceramic_tiles');
+  const lm = ed.snapshot().materials.find((x) => x.id === m.id);
+  ok(lm.layers.length >= 2 && lm.layers[0].pattern === 'tiles', 'preset layers');
+  ok(ed.command('mat.layer.update', { id: m.id, layerId: lm.layers[0].id, patch: { variation: 0.75 } }).ok, 'variation patch');
+  ok(Math.abs(ed.snapshot().materials.find((x) => x.id === m.id).layers[0].variation - 0.75) < 1e-6, 'variation stored');
+  const t0 = performance.now();
+  const b = ed.materialBake(m.id, 256);
+  const ms = performance.now() - t0;
+  ok(b.size === 256 && b.albedo.length === 256 * 256 * 4 && b.normal.length === 256 * 256 * 4, '256px C++ viewport bake (' + ms.toFixed(0) + ' ms)');
+  let seam = 0, inner = 0;
+  for (let y = 0; y < 256; y++) {
+    seam += Math.abs(b.albedo[(y * 256 + 255) * 4] - b.albedo[(y * 256) * 4]);
+    inner += Math.abs(b.albedo[(y * 256 + 128) * 4] - b.albedo[(y * 256 + 127) * 4]);
+  }
+  ok(seam <= inner * 2.5 + 512, 'bake tiles seamlessly (seam ' + seam + ' vs inner ' + inner + ')');
+}
+// ---- FluidVolume3D: C++ SPH (SPHFluid3D) in wasm -> particle buffer -> RHI particle pass ----
+{
+  const tank = ed.command('node.create', { type: 'FluidVolume3D', name: 'Tank', position: [0, 2, 0] });
+  ok(tank.ok, 'FluidVolume3D created');
+  ok(ed.command('node.set_property', { id: tank.id, key: 'fluid.particles', value: 2000 }).ok, 'fluid.particles');
+  const bad = ed.command('node.set_property', { id: tank.id, key: 'fluid.nope', value: 1 });
+  ok(!bad.ok && /unknown fluid property/.test(bad.error), 'unknown fluid key -> exact error: ' + bad.error);
+  const t0 = performance.now();
+  for (let i = 0; i < 120; i++) ed.tick(1 / 60);
+  const fluidMs = (performance.now() - t0) / 120;
+  const fr = ed.render(640, 360);
+  ok(fr.particleCount >= 2000 && fr.particles.length === fr.particleCount * 8, 'particle buffer (' + fr.particleCount + ' records)');
+  let finite = true, minY = 1e9, maxY = -1e9;
+  for (let i = 0; i < fr.particleCount; i++) {
+    for (let k = 0; k < 8; k++) finite = finite && Number.isFinite(fr.particles[i * 8 + k]);
+    minY = Math.min(minY, fr.particles[i * 8 + 1]); maxY = Math.max(maxY, fr.particles[i * 8 + 1]);
+  }
+  // container: centre y=2, size y=2.5 -> [0.75, 3.25]; the fluid has fallen to the floor
+  ok(finite && minY >= 0.74 && maxY <= 3.26, 'particles finite + inside the container (y ' + minY.toFixed(2) + '..' + maxY.toFixed(2) + ')');
+  ok(minY < 0.9, 'fluid settled on the container floor');
+  // the RHI stream carries PIPELINE(3) -> VERTEX_BUF(0, 4) -> ... -> DRAW(4, n)
+  const s = fr.stream;
+  let found = false;
+  for (let i = 0; i + 3 < s.length; i++) if (s[i] === 5 && s[i + 1] === 3 && s[i + 2] === 8 && s[i + 4] === 4) { found = true; break; }
+  ok(found, 'RHI stream has the particle pipeline + buffer');
+  ed.command('node.select', { id: tank.id });
+  const insp = ed.snapshot().inspector;
+  ok(insp.fluid && insp.fluid.particles === 2000 && insp.fluidStats.particles === 2000 && insp.fluidStats.frames >= 120, 'inspector fluid settings + stats');
+  ok(ed.command('fluid.reset', { id: tank.id }).ok && ed.snapshot().inspector.fluidStats.frames === 0, 'fluid.reset');
+  console.log('fluid: 2000 particles, ' + fluidMs.toFixed(2) + ' ms per editor tick (wasm, 3 substeps + foam)');
+  ok(ed.command('node.delete', { id: tank.id }).ok, 'delete fluid');
+  ed.tick(1 / 60);
+  ok(ed.render(640, 360).particleCount === 0, 'no particles after delete');
+}
+// ---- Water3D: C++ FFT ocean -> generated mesh slot -> frame.meshUpdates ----
+{
+  const n0 = x.fm_editor_mesh_count();
+  ed.render(640, 360);  // settle mesh revisions
+  const sea = ed.command('node.create', { type: 'Water3D', name: 'Sea' });
+  ok(sea.ok, 'Water3D created');
+  ed.tick(1 / 60);
+  let fr = ed.render(640, 360);
+  const up = (fr.meshUpdates || []).find((m) => m.index === n0);
+  ok(up && up.name === 'ocean' && up.vertices.length === 129 * 129 * 6 && up.indices.length === 128 * 128 * 6, 'ocean mesh arrives as a mesh update');
+  let draw = false;
+  for (let i = 0; i < fr.drawCount; i++) if (fr.draws[i * 24 + 20] === n0 && fr.draws[i * 24 + 22] === 2) draw = true;
+  ok(draw, 'ocean draw record uses water shading');
+  const t0 = performance.now();
+  for (let i = 0; i < 30; i++) { ed.tick(1 / 60); fr = ed.render(640, 360); }
+  const oceanMs = (performance.now() - t0) / 30;
+  ok(fr.meshUpdates && fr.meshUpdates.length === 1 && fr.meshUpdates[0].index === n0, 'only the animated ocean re-uploads each frame');
+  fr = ed.render(640, 360);
+  ok(!fr.meshUpdates, 'no updates without changes');
+  console.log('ocean: 3 cascades 64^2 + 129^2 mesh, ' + oceanMs.toFixed(2) + ' ms per tick+render (wasm)');
+  ok(ed.command('node.delete', { id: sea.id }).ok, 'delete ocean');
 }
 // strict errors
 ok(!ed.command('node.create', { type: 'Nope' }).ok, 'strict type');

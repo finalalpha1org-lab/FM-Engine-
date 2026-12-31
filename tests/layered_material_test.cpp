@@ -326,6 +326,96 @@ int main() {
               "C++ DAG evaluates all 11 newly added MaterialCraft kernels");
     }
 
+    // ---- real PBR bake: seamless, anti-repetition, relief-driven masks ----
+    {
+        const int S = 64;
+        auto px = [&](const Image& im, int x, int y) { return int(im.data()[(std::size_t(y) * S + x) * 4]); };
+        // Every procedural pattern tiles: the wrap seam is no rougher than the interior.
+        for (const auto& pn : LayeredMaterial::patternNames()) {
+            LayeredMaterial m;
+            m.layers()[0].pattern = pn;
+            m.layers()[0].uvScale = 3.0f;
+            m.layers()[0].variation = 0.0f;
+            m.uvScale = 1.0f;
+            const BakedMaterialMaps b = m.bakeChannels(S, S);
+            double seam = 0, inner = 0;
+            for (int y = 0; y < S; ++y) {
+                seam += std::abs(px(b.albedo, S - 1, y) - px(b.albedo, 0, y));
+                inner += std::abs(px(b.albedo, S / 2, y) - px(b.albedo, S / 2 - 1, y));
+                seam += std::abs(px(b.albedo, y, S - 1) - px(b.albedo, y, 0));
+                inner += std::abs(px(b.albedo, y, S / 2) - px(b.albedo, y, S / 2 - 1));
+            }
+            check(seam <= inner * 2.5 + 2 * S, (std::string("seamless wrap: ") + pn).c_str());
+            if (pn != "solid") {
+                MaterialLayer L; L.pattern = pn; L.uvScale = 4.0f;
+                float lo = 1.0f, hi = 0.0f;
+                for (int y = 0; y < 32; ++y) for (int x = 0; x < 32; ++x) {
+                    float v = LayeredMaterial::samplePatternForTest(L, (x + 0.5f) / 32.0f, (y + 0.5f) / 32.0f);
+                    lo = std::min(lo, v); hi = std::max(hi, v);
+                }
+                check(lo >= 0.0f && hi <= 1.0f && hi - lo > 0.15f, (std::string("pattern in [0,1] with contrast: ") + pn).c_str());
+            }
+        }
+        // Variation: with 0 the 4 tiles of a 4x pattern are identical, with variation they differ.
+        {
+            LayeredMaterial m;
+            m.layers()[0].pattern = "tiles"; m.layers()[0].uvScale = 4.0f; m.layers()[0].variation = 0.0f; m.uvScale = 1.0f;
+            BakedMaterialMaps a = m.bakeChannels(S, S);
+            long same = 0;
+            for (int y = 0; y < S / 4; ++y) for (int x = 0; x < S / 4; ++x) same += std::abs(px(a.albedo, x, y) - px(a.albedo, x + S / 4, y));
+            m.layers()[0].variation = 0.8f;
+            BakedMaterialMaps b = m.bakeChannels(S, S);
+            long diff = 0;
+            for (int y = 0; y < S / 4; ++y) for (int x = 0; x < S / 4; ++x) diff += std::abs(px(b.albedo, x, y) - px(b.albedo, x + S / 4, y));
+            check(diff > same * 1.3 + 200, "variation breaks tile repetition");
+        }
+        // Edge wear follows relief (bevelled tile borders), not the UV border.
+        {
+            LayeredMaterial m;
+            m.layers()[0].pattern = "tiles"; m.layers()[0].uvScale = 2.0f; m.layers()[0].variation = 0.0f; m.uvScale = 1.0f;
+            m.layers()[0].baseColor = m.layers()[0].accentColor = Vec4(0, 0, 0, 1);
+            MaterialLayer wear; wear.id.clear(); wear.pattern = "solid"; wear.baseColor = wear.accentColor = Vec4(1, 1, 1, 1);
+            wear.maskType = MaterialMaskType::EdgeWear; wear.maskThreshold = 0.5f; wear.maskContrast = 6.0f;
+            m.addLayer(wear);
+            BakedMaterialMaps b = m.bakeChannels(S, S);
+            // tile centre (flat top) stays dark; the inner rim of the bevel gets worn
+            const int c = S / 4;
+            int rimMax = 0;
+            for (int x = 0; x < S / 2; ++x) rimMax = std::max(rimMax, px(b.albedo, x, c));
+            check(px(b.albedo, c, c) < 60, "flat tile top is not worn");
+            check(rimMax > 120, "convex bevel edge is worn");
+        }
+        // Masks: new height mask + names round-trip; variation serialized; old files keep their look.
+        check(maskTypeFromName("height") == MaterialMaskType::Height && std::string(maskTypeName(MaterialMaskType::Height)) == "height", "height mask name");
+        {
+            LayeredMaterial m; m.applyPreset("cliff_rock");
+            m.layers()[0].variation = 0.42f;
+            LayeredMaterial r;
+            check(LayeredMaterial::fromValue(m.toJsonValue(), r) && std::fabs(r.layers()[0].variation - 0.42f) < 1e-6f, "variation round-trips");
+            JsonValue old;
+            parseJson("{\"layers\":[{\"id\":\"layer_1\",\"pattern\":\"brick\"}]}", old);
+            LayeredMaterial o;
+            check(LayeredMaterial::fromValue(old, o) && o.layers()[0].variation == 0.0f, "files without variation load with variation 0");
+        }
+        for (const auto& pn : LayeredMaterial::presetNames()) {
+            LayeredMaterial m; m.applyPreset(pn);
+            check(m.preset == pn, (std::string("preset known: ") + pn).c_str());
+            const BakedMaterialMaps b = m.bakeChannels(32, 32);
+            check(b.summary.roughness > 0.0f && b.summary.roughness <= 1.0f, (std::string("preset bakes: ") + pn).c_str());
+        }
+        // Normals keep their strength across resolutions (texel-scaled Sobel).
+        {
+            LayeredMaterial m; m.applyPreset("cliff_rock");
+            auto tilt = [](const BakedMaterialMaps& b) {
+                double t = 0; const int n = b.width * b.height;
+                for (int i = 0; i < n; ++i) t += std::abs(int(b.normal.data()[i * 4]) - 128) + std::abs(int(b.normal.data()[i * 4 + 1]) - 128);
+                return t / n;
+            };
+            const double t64 = tilt(m.bakeChannels(64, 64)), t256 = tilt(m.bakeChannels(256, 256));
+            check(t256 > t64 * 0.4 && t256 < t64 * 2.5, "normal strength is resolution independent");
+        }
+    }
+
     std::cout << "layered_material_test: " << g_pass << " passed, " << g_fail << " failed\n";
     return g_fail ? 1 : 0;
 }

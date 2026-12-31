@@ -17,7 +17,7 @@ This repository and its web editor include or reference the following open-sourc
 - **WebGPU Headers** (`webgpu-headers`) — BSD 3-Clause License — https://github.com/webgpu-native/webgpu-headers
 - **Godot Engine** (architectural & editor UX patterns, referenced) — MIT License — https://github.com/godotengine/godot
 - **tinygltf** (referenced glTF loader conventions) — MIT License — https://github.com/syoyo/tinygltf
-- **stb** (referenced image decoding conventions) — MIT License / Public Domain — https://github.com/nothings/stb
+- **stb_image** v2.34 (vendored, unmodified: `third_party/stb/stb_image.h`, commit `21866938dc82`) — Public Domain (Unlicense) OR MIT License, at your option — Copyright (c) 2017 Sean Barrett — https://github.com/nothings/stb. Compiled into the engine and `fm_editor.wasm` as the JPEG decoder (`engine/asset/ImageLoader.h`); full text in `third_party/stb/LICENSE`.
 - **OpenAL / Audio concepts** (referenced spatial audio concepts) — MIT / LGPL patterns
 
 ## Built-in Material Tools (Direct C++20 & Web JS Source Ports — Zero Runtime Downloads)
@@ -60,6 +60,24 @@ FM Engine includes built-in **Texture Paint** and **Material Nodes** tools direc
 | `third_party/texturecraft` | TextureCraft (ArtCraft Team) | v0.7.4 `a9bcffc905db` | MIT OR Apache-2.0 (+ `NOTICE`, `ATTRIBUTION.md`) |
 | `third_party/craft-fonts` | craft-fonts (fonts the two UIs embed) | `c1db6d1a8ed7` | SIL Open Font License 1.1 per family (`fonts/*/OFL.txt`) |
 | `third_party/webview` | webview/webview (fm_editor's window) | 0.12.0 `3ab4b5d72243` | MIT (Copyright (c) 2017 Serge Zaitsev, (c) 2022 Steffen André Langnes) |
+
+
+### Vendored source (copied into the repository, compiled into the engine)
+
+| Path | Project | Version | Licence |
+|---|---|---|---|
+| `third_party/Jolt` | Jolt Physics (Jorrit Rouwe), `Jolt/` directory of the release | v5.7.0 (tarball sha256 `9a0a405f2375dc4bd9f72486c56e1cbc7794c6a62e42fc48fadea45dfc93dacc`) | MIT — Copyright 2021 Jorrit Rouwe (`third_party/Jolt/LICENSE`) |
+
+- Jolt is the optional `"jolt"` backend of FM's physics API (`engine/physics/api/`,
+  `engine/physics/Backends/JoltPhysicsBackend.cpp`). It is compiled when `FM_ENABLE_JOLT` is on
+  (default: CMake option, `web-preview/build-wasm.sh`, `tools/ci/web_cpp_tests.sh`). With it off,
+  no Jolt code is built or shipped.
+- FM changes to the upstream files: `Jolt/Core/Core.h` also selects `JPH_PLATFORM_WASM` for
+  `__wasi__` (marked `// FM Engine: WASI`). The single-threaded WASI shims are FM's own headers
+  in `web-preview/wasi/`, force-included only for the Wasm build. `Jolt/Compute/{DX12,VK,MTL}` and
+  `Jolt/Renderer` are vendored but not compiled.
+- Any binary that contains Jolt (the web editor module and Jolt-enabled desktop builds) must carry
+  the MIT notice in `third_party/Jolt/LICENSE`.
 
 - `tools/build-craft-apps.sh` builds the unmodified MaterialCraft / TextureCraft desktop apps and
   CLIs (`cargo build --release --locked`, their own `Cargo.lock`) into `MaterialCraft/` and

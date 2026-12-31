@@ -463,15 +463,12 @@ export class FMBabylonRenderer {
   _getMaterialTexSet(matDef) {
     const helpers = window.FMEnvMatHelpers;
     if (!matDef || !helpers) return null;
-    const key = matDef.id + '@' + (matDef.version || 0) + ':' + (matDef.uvScale || 1);
-    if (this.matTexCache.has(key)) return this.matTexCache.get(key);
-    for (const [k, v] of this.matTexCache.entries()) {
-      if (k.startsWith(matDef.id + '@')) {
-        this._disposeTexSet(v);
-        this.matTexCache.delete(k);
-      }
-    }
-    const maps = helpers.synthesizeMaterialMaps(matDef, 128);
+    const prev = this.matTexCache.get(matDef.id) || null;
+    const plan = helpers.viewportMaterialMaps(matDef, prev, performance.now());
+    if (!plan) return prev && prev.base ? prev : null;
+    if (prev) this._disposeTexSet(prev);
+    const maps = plan.maps;
+    if (!maps) { this.matTexCache.set(matDef.id, plan); return null; }
     const n = maps.size * maps.size;
     const mrData = new Uint8Array(n * 4);
     for (let i = 0; i < n; i++) {
@@ -481,7 +478,7 @@ export class FMBabylonRenderer {
       mrData[p + 2] = maps.metallic[p];  // B: Metallic
       mrData[p + 3] = 255;
     }
-    const rep = Math.max(0.1, Number(matDef.uvScale || 1));
+    const rep = plan.engine ? 1 : Math.max(0.1, Number(matDef.uvScale || 1));
     const mk = (buf) => {
       const t = RawTexture.CreateRGBATexture(buf, maps.size, maps.size, this.scene, true, false, Texture.TRILINEAR_SAMPLINGMODE);
       t.wrapU = Texture.WRAP_ADDRESSMODE;
@@ -490,13 +487,14 @@ export class FMBabylonRenderer {
       t.vScale = rep;
       return t;
     };
-    const set = {
-      key,
+    const set = Object.assign(plan, {
+      key: matDef.id + '@' + plan.version + (plan.full ? '' : ':draft'),
       base: mk(maps.albedo),
       normal: mk(maps.normal),
       mr: mk(mrData),
-    };
-    this.matTexCache.set(key, set);
+    });
+    delete set.maps;
+    this.matTexCache.set(matDef.id, set);
     return set;
   }
 

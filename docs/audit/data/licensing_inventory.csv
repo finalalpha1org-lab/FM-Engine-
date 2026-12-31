@@ -95,6 +95,7 @@ engine/core/Networking.h,engine/core,FM_ORIGINAL_PROPRIETARY_CANDIDATE,,,0
 engine/core/NetworkingRPC.cpp,engine/core,FM_ORIGINAL_PROPRIETARY_CANDIDATE,,,0
 engine/core/NetworkingRPC.h,engine/core,FM_ORIGINAL_PROPRIETARY_CANDIDATE,,,0
 engine/core/NodePath.h,engine/core,GODOT_MIT_DERIVED,core/string/node_path.h,Godot,1
+engine/core/NumberParse.h,engine/core,FM_ORIGINAL_PROPRIETARY_CANDIDATE,,,0
 engine/core/OS.h,engine/core,GODOT_MIT_DERIVED,core/FileAccess.h;core/FileAccessPipe.h;core/PlatformPath.h,Godot,1
 engine/core/ObjectPool.h,engine/core,FM_ORIGINAL_PROPRIETARY_CANDIDATE,,,0
 engine/core/PackedArrays.h,engine/core,GODOT_MIT_DERIVED,core/typedefs.h,Godot,1
@@ -148,6 +149,7 @@ engine/editor/DocGenerator.h,engine/editor,FM_ORIGINAL_WITH_GODOT_REF,core/DocDa
 engine/editor/DocMarkdown.h,engine/editor,FM_ORIGINAL_WITH_GODOT_REF,core/DocData.h,Godot,0
 engine/editor/Editor.h,engine/editor,FM_ORIGINAL_PROPRIETARY_CANDIDATE,,,0
 engine/editor/EnvironmentState.h,engine/editor,FM_ORIGINAL_WITH_GODOT_REF,core/Math.h,Godot,0
+engine/editor/FlowDocument.h,engine/editor,FM_ORIGINAL_PROPRIETARY_CANDIDATE,,,0
 engine/editor/FlowInspector.h,engine/editor,FM_ORIGINAL_PROPRIETARY_CANDIDATE,,,0
 engine/editor/FlowPinUI.h,engine/editor,PERMISSIVE_OSS_PORT,,Godot;Unreal;imgui,0
 engine/editor/Gizmo.h,engine/editor,FM_ORIGINAL_PROPRIETARY_CANDIDATE,,,0
@@ -263,6 +265,7 @@ engine/rendering/MeshMerger.h,engine/rendering,FM_ORIGINAL_WITH_GODOT_REF,core/M
 engine/rendering/MotionBlur.h,engine/rendering,FM_ORIGINAL_PROPRIETARY_CANDIDATE,,,0
 engine/rendering/Noise.h,engine/rendering,CRAFT_DUAL_MIT_APACHE,,Material Maker,0
 engine/rendering/Occlusion.h,engine/rendering,FM_ORIGINAL_PROPRIETARY_CANDIDATE,,,0
+engine/rendering/OceanFFT.h,engine/rendering,GODOT_MIT_DERIVED,core/Math.h,Stride,1
 engine/rendering/OrthoCamera.h,engine/rendering,FM_ORIGINAL_PROPRIETARY_CANDIDATE,,,0
 engine/rendering/ParallaxMapping.h,engine/rendering,FM_ORIGINAL_PROPRIETARY_CANDIDATE,,FMOD,0
 engine/rendering/ParticleSystem.h,engine/rendering,FM_ORIGINAL_PROPRIETARY_CANDIDATE,,,0
@@ -281,6 +284,7 @@ engine/rendering/RenderGraph.h,engine/rendering,FM_ORIGINAL_PROPRIETARY_CANDIDAT
 engine/rendering/RuntimeUI.h,engine/rendering,FM_ORIGINAL_PROPRIETARY_CANDIDATE,,imgui,0
 engine/rendering/SDF.h,engine/rendering,FM_ORIGINAL_PROPRIETARY_CANDIDATE,,,0
 engine/rendering/SDFText.h,engine/rendering,FM_ORIGINAL_PROPRIETARY_CANDIDATE,,Unreal;Unity,0
+engine/rendering/SPHFluid3D.h,engine/rendering,FM_ORIGINAL_PROPRIETARY_CANDIDATE,,,0
 engine/rendering/SSAO.h,engine/rendering,FM_ORIGINAL_PROPRIETARY_CANDIDATE,,,0
 engine/rendering/SSR.h,engine/rendering,GODOT_MIT_DERIVED,core/Math.h,Godot;Unreal;Unity,1
 engine/rendering/SSS.h,engine/rendering,FM_ORIGINAL_PROPRIETARY_CANDIDATE,,,0
@@ -335,6 +339,7 @@ engine/scripting/ClassDB.cpp,engine/scripting,FM_ORIGINAL_PROPRIETARY_CANDIDATE,
 engine/scripting/ClassDB.h,engine/scripting,GODOT_MIT_DERIVED,core/Logger.h;core/Reflection.h,Godot,1
 engine/scripting/Flow.h,engine/scripting,FM_ORIGINAL_WITH_GODOT_REF,core/Math.h,Godot;Unreal,0
 engine/scripting/FlowFunctions.h,engine/scripting,FM_ORIGINAL_PROPRIETARY_CANDIDATE,,Unreal,0
+engine/scripting/FlowGameplay.h,engine/scripting,FM_ORIGINAL_WITH_GODOT_REF,,Godot;Unreal,0
 engine/scripting/FlowGroups.h,engine/scripting,FM_ORIGINAL_PROPRIETARY_CANDIDATE,,,0
 engine/scripting/FlowMacros.h,engine/scripting,FM_ORIGINAL_PROPRIETARY_CANDIDATE,,Unreal,0
 engine/scripting/LuaBridge.h,engine/scripting,FM_ORIGINAL_PROPRIETARY_CANDIDATE,,Lua,0

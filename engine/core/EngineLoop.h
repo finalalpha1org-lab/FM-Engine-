@@ -8,6 +8,8 @@
 #include <utility>
 #include <vector>
 
+#include "core/NumberParse.h"
+
 // Emscripten/Wasm compatibility: std::mutex requires pthread support, which
 // the single-threaded web build does not enable. Use the no-op shims from
 // WasmCompat.h so the same header compiles cleanly for both native and wasm.
@@ -353,13 +355,21 @@ public:
             auto it = vars_.find(name);
             if (it == vars_.end()) continue;
             CVar& cvar = it->second;
+            // Values come from project files: parse without exceptions (the
+            // Wasm build aborts on any throw) and skip malformed numbers
+            // instead of importing them. Int CVars are exported through a
+            // long long cast, so they must stay inside that range.
+            double num = 0.0;
+            const bool numOk = fm::parseDouble(fm::trimNumberText(value), num) == fm::NumberParseResult::Ok;
             switch (cvar.type()) {
                 case CVarType::Int:
-                    cvar.setInt(std::stod(value));
+                    if (!numOk || !(num > -9.2e18 && num < 9.2e18)) break;
+                    cvar.setInt(num);
                     ++imported;
                     break;
                 case CVarType::Float:
-                    cvar.setFloat(std::stod(value));
+                    if (!numOk) break;
+                    cvar.setFloat(num);
                     ++imported;
                     break;
                 case CVarType::Bool:

@@ -49,7 +49,7 @@
 //   1 — editor ABI (fm_editor_*) + legacy fm_engine_* viewport ABI
 //   2 — + scene/selection/command exports, RHI command stream, picking,
 //         dock layout, script/asset/animation/audio subsystem groups
-#define FM_ENGINE_ABI_VERSION 4
+#define FM_ENGINE_ABI_VERSION 5
 
 #if defined(__wasm__)
 #define FM_EXPORT(name) extern "C" __attribute__((export_name(name), used))
@@ -104,6 +104,8 @@ struct RhiState {
     fm::webgl2::StreamPipeline mesh{fm::webgl2::PipelineKind::LitMesh};
     fm::webgl2::StreamPipeline line{fm::webgl2::PipelineKind::Lines};
     fm::webgl2::StreamPipeline overlay{fm::webgl2::PipelineKind::Overlay};
+    fm::webgl2::StreamPipeline particle{fm::webgl2::PipelineKind::Particles};
+    fm::webgl2::StreamBuffer particles{fm::webgl2::kParticles, 0};
     fm::webgl2::StreamBuffer lines{fm::webgl2::kLines, 0};
     fm::webgl2::StreamBuffer overlayBuf{fm::webgl2::kOverlay, 0};
     std::vector<std::unique_ptr<fm::webgl2::StreamBuffer>> meshVB, meshIB, drawViews;
@@ -148,6 +150,11 @@ int runCommand(const std::string& id, const std::string& args) {
 
 // ---- animation clips (AnimationClip / sampleClip) ----
 std::vector<fm::AnimationClip> g_clips;
+// Highest bone index the animation ABI accepts. sampleClip() allocates one
+// pose per bone up to the requested index, so an unchecked index from JS
+// (e.g. INT_MAX) threw std::bad_alloc, which traps the exception-less Wasm
+// module. 65535 matches the 16-bit joint indices glTF skins can address.
+constexpr int kMaxAnimBone = 65535;
 
 } // namespace
 
@@ -222,14 +229,20 @@ FM_EXPORT("fm_editor_line_ptr") const float* fm_editor_line_ptr() { return host(
 FM_EXPORT("fm_editor_line_count") int fm_editor_line_count() { return host().lineVertexCount(); }
 FM_EXPORT("fm_editor_overlay_ptr") const float* fm_editor_overlay_ptr() { return host().overlayBuffer(); }
 FM_EXPORT("fm_editor_overlay_count") int fm_editor_overlay_count() { return host().overlayVertexCount(); }
+// ABI v5: FluidVolume3D particles (SPHFluid3D) — kParticleStride floats each.
+FM_EXPORT("fm_editor_particle_ptr") const float* fm_editor_particle_ptr() { return host().particleBuffer(); }
+FM_EXPORT("fm_editor_particle_count") int fm_editor_particle_count() { return host().particleCount(); }
 FM_EXPORT("fm_editor_layout")
 int fm_editor_layout() {
     using H = fm::web::WebEditorHost;
     return out("{\"camera\":" + std::to_string(H::kCameraFloats) + ",\"draw\":" + std::to_string(H::kDrawStride) +
-               ",\"line\":" + std::to_string(H::kLineStride) + "}");
+               ",\"line\":" + std::to_string(H::kLineStride) + ",\"particle\":" + std::to_string(H::kParticleStride) + "}");
 }
 
 FM_EXPORT("fm_editor_mesh_count") int fm_editor_mesh_count() { return host().meshCount(); }
+// ABI v5: generated meshes — bump on any change / per slot.
+FM_EXPORT("fm_editor_mesh_library_revision") int fm_editor_mesh_library_revision() { return int(host().meshLibraryRevision()); }
+FM_EXPORT("fm_editor_mesh_revision") int fm_editor_mesh_revision(int i) { return int(host().meshRevision(i)); }
 FM_EXPORT("fm_editor_mesh_name")
 int fm_editor_mesh_name(int i) {
     const auto* m = host().mesh(i);
@@ -431,6 +444,12 @@ int fm_editor_rhi_record() {
     auto& h = host();
     auto& r = rhi();
     r.stream.reset();
+    // Generated meshes (Water3D, procedural nodes) grow the mesh library.
+    while (int(r.meshVB.size()) < h.meshCount()) {
+        const std::uint32_t i = std::uint32_t(r.meshVB.size());
+        r.meshVB.push_back(std::make_unique<fm::webgl2::StreamBuffer>(fm::webgl2::kMeshVertexBase + i, 0));
+        r.meshIB.push_back(std::make_unique<fm::webgl2::StreamBuffer>(fm::webgl2::kMeshIndexBase + i, 0));
+    }
     const int draws = h.drawCount();
     while (int(r.drawViews.size()) < draws)
         r.drawViews.push_back(std::make_unique<fm::webgl2::StreamBuffer>(
@@ -444,6 +463,8 @@ int fm_editor_rhi_record() {
     b.meshPipeline = &r.mesh;
     b.linePipeline = &r.line;
     b.overlayPipeline = &r.overlay;
+    b.particles = &r.particles;
+    b.particlePipeline = &r.particle;
     r.ok = fm::web::recordEditorFrame(h, r.stream, b);
     return r.ok ? int(r.stream.words().size()) : 0;
 }
@@ -466,7 +487,8 @@ int fm_editor_rhi_null_check() {
     auto& h = host();
     auto dev = fm::createDefaultBackend(fm::BackendType::Null);
     auto cl = dev->createCommandList();
-    auto mesh = dev->createPipeline(), line = dev->createPipeline(), ov = dev->createPipeline();
+    auto mesh = dev->createPipeline(), line = dev->createPipeline(), ov = dev->createPipeline(), part = dev->createPipeline();
+    auto particles = dev->createBuffer(std::size_t(h.particleCount()) * fm::web::WebEditorHost::kParticleStride * 4 + 4);
     auto lines = dev->createBuffer(std::size_t(h.lineVertexCount()) * 28 + 4);
     auto overlay = dev->createBuffer(std::size_t(h.overlayVertexCount()) * 28 + 4);
     auto records = dev->createBuffer(std::size_t(h.drawCount()) * fm::web::WebEditorHost::kDrawStride * 4 + 4);
@@ -487,6 +509,8 @@ int fm_editor_rhi_null_check() {
     b.meshPipeline = mesh.get();
     b.linePipeline = line.get();
     b.overlayPipeline = ov.get();
+    b.particles = particles.get();
+    b.particlePipeline = part.get();
     bool ok = fm::web::recordEditorFrame(h, *cl, b);
     auto* ncl = dynamic_cast<fm::nullrhi::NullCommandList*>(cl.get());
     unsigned indexed = 0, plain = 0;
@@ -628,7 +652,7 @@ FM_EXPORT("fm_engine_anim_clip_count") int fm_engine_anim_clip_count() { return 
 // Adds a position(+uniform scale 1, identity rotation) key to bone `bone`.
 FM_EXPORT("fm_engine_anim_add_key")
 int fm_engine_anim_add_key(int clip, int bone, float time, float x, float y, float z) {
-    if (clip < 1 || clip > int(g_clips.size()) || bone < 0 || !(time >= 0.0f)) return 0;
+    if (clip < 1 || clip > int(g_clips.size()) || bone < 0 || bone > kMaxAnimBone || !(time >= 0.0f)) return 0;
     auto& c = g_clips[std::size_t(clip - 1)];
     fm::AnimationTrack* t = nullptr;
     for (auto& tr : c.tracks) if (tr.boneIndex == bone) t = &tr;
@@ -643,7 +667,7 @@ int fm_engine_anim_add_key(int clip, int bone, float time, float x, float y, flo
 // Samples bone `bone` at `time`; writes position xyz to o. 1 = animated.
 FM_EXPORT("fm_engine_anim_sample")
 int fm_engine_anim_sample(int clip, int bone, float time, float* o) {
-    if (clip < 1 || clip > int(g_clips.size()) || bone < 0 || !o) return 0;
+    if (clip < 1 || clip > int(g_clips.size()) || bone < 0 || bone > kMaxAnimBone || !o) return 0;
     auto poses = fm::sampleClip(g_clips[std::size_t(clip - 1)], std::size_t(bone) + 1, time);
     const auto& p = poses[std::size_t(bone)];
     o[0] = p.position.x; o[1] = p.position.y; o[2] = p.position.z;
@@ -710,8 +734,9 @@ int fm_engine_audio_buses() {
 FM_EXPORT("fm_engine_audio_available") int fm_engine_audio_available() { return 0; }
 #endif
 
-#if !defined(__wasm__)
-// Native build (CI syntax/link check): exercise the ABI once.
+#if !defined(__wasm__) && !defined(FM_WEB_MAIN_NO_MAIN)
+// Native build (CI syntax/link check): exercise the ABI once. Tests that
+// include this file (tests/wasm_abi_fuzz_test.cpp) define FM_WEB_MAIN_NO_MAIN.
 int main() {
     fm_engine_init();
     fm_editor_project_new("Native", 6);

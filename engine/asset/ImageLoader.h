@@ -1,16 +1,24 @@
 // ============================================================================
-// FM Engine — ImageLoader (ported from Sean Barrett's stb_image, MIT licensed)
+// FM Engine — ImageLoader
 // ----------------------------------------------------------------------------
 // Loads image files (PNG, JPG, BMP, TGA) into the fm::Image class.
-// Ported from stb_image (https://github.com/nothings/stb, MIT licensed),
-// with the decoders adapted to produce fm::Image directly.
+// JPEG decoding is stb_image v2.34 itself (third_party/stb, public domain /
+// MIT, unmodified); BMP, TGA and the zlib inflater are FM's own code; PNG is
+// asset/PNGDriver.h.
 //
 // Supported formats:
 //   * PNG (all colour types / bit depths, Adam7, tRNS, CRC — asset/PNGDriver.h;
 //     built-in inflate, no external zlib dependency)
-//   * JPG (baseline sequential DCT)
-//   * BMP (uncompressed 24/32-bit)
-//   * TGA (uncompressed 24/32-bit)
+//   * JPG (baseline + progressive, all chroma subsamplings — vendored
+//     stb_image v2.34, third_party/stb; FM's previous hand-written decoder
+//     had no bounds checks and is gone)
+//   * BMP (uncompressed 24/32-bit, bottom-up and top-down)
+//   * TGA (uncompressed 24/32-bit true colour, 8-bit grayscale)
+//
+// Untrusted input: every decoder validates sizes with 64-bit arithmetic
+// (wasm32 has a 32-bit size_t) and rejects images over kMaxDimension /
+// kMaxPixels *before* allocating, because the Wasm build has no exceptions —
+// a failed allocation (std::bad_alloc) would abort the module.
 //
 // Usage:
 //   fm::Image img;
@@ -22,13 +30,64 @@
 
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <vector>
+
+// ---- stb_image (JPEG only), static so every translation unit gets a private copy ----
+#ifndef FM_IMAGELOADER_STB_INCLUDED
+#define FM_IMAGELOADER_STB_INCLUDED
+#define STBI_ONLY_JPEG
+#define STBI_NO_STDIO
+#define STBI_NO_HDR
+#define STBI_NO_LINEAR
+#define STB_IMAGE_STATIC
+#define STB_IMAGE_IMPLEMENTATION
+#define STBI_MAX_DIMENSIONS 16384  // == ImageLoader::kMaxDimension
+#if defined(_MSC_VER)
+#pragma warning(push, 0)
+#else
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#pragma GCC diagnostic ignored "-Wsign-compare"
+#pragma GCC diagnostic ignored "-Wmissing-field-initializers"
+#pragma GCC diagnostic ignored "-Wimplicit-fallthrough"
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#pragma GCC diagnostic ignored "-Wcast-qual"
+#pragma GCC diagnostic ignored "-Wshadow"
+#pragma GCC diagnostic ignored "-Wconversion"
+#pragma GCC diagnostic ignored "-Wdouble-promotion"
+#endif
+#include "../../third_party/stb/stb_image.h"
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#else
+#pragma GCC diagnostic pop
+#endif
+#undef STB_IMAGE_IMPLEMENTATION
+#undef STB_IMAGE_STATIC
+#undef STBI_ONLY_JPEG
+#undef STBI_NO_STDIO
+#undef STBI_NO_HDR
+#undef STBI_NO_LINEAR
+#endif
 
 namespace fm {
 
 class ImageLoader {
 public:
+    // Limits for untrusted images (all formats). 16384 matches the largest
+    // texture size WebGL2 / WebGPU guarantee to support anywhere; the pixel
+    // budget keeps a decoded RGBA8 image (plus decoder scratch) well inside
+    // the 32-bit Wasm address space.
+    static constexpr int kMaxDimension = 16384;
+    static constexpr std::uint64_t kMaxPixels = sizeof(void*) >= 8 ? (1ull << 28) : (1ull << 26);
+    static bool dimensionsOk(std::int64_t w, std::int64_t h) {
+        return w > 0 && h > 0 && w <= kMaxDimension && h <= kMaxDimension &&
+               static_cast<std::uint64_t>(w) * static_cast<std::uint64_t>(h) <= kMaxPixels;
+    }
+
     // Load an image file from disk. Returns true on success.
     static bool loadFile(const char* path, Image& out);
 
@@ -118,33 +177,37 @@ inline bool ImageLoader::loadMemory(const std::uint8_t* data, std::size_t size,
 
 inline bool ImageLoader::loadBMP(const std::uint8_t* data, std::size_t size,
                                  Image& out) {
-    if (size < 54) return false;
+    if (!data || size < 54) return false;
 
-    std::uint32_t dataOffset = readU32LE(data + 10);
-    std::uint32_t headerSize = readU32LE(data + 14);
+    const std::uint32_t dataOffset = readU32LE(data + 10);
+    const std::uint32_t headerSize = readU32LE(data + 14);
     if (headerSize < 40) return false;
 
-    int width = static_cast<int>(readU32LE(data + 18));
-    int height = static_cast<int>(readU32LE(data + 22));
-    int bpp = static_cast<int>(readU16LE(data + 28));
-    int compression = static_cast<int>(readU32LE(data + 30));
+    // BITMAPINFOHEADER: width is signed (must be > 0); a negative height means
+    // the rows are stored top-down. All size math is 64-bit: on wasm32 a
+    // 32-bit product could wrap and pass the bounds check below.
+    const std::int64_t width = static_cast<std::int32_t>(readU32LE(data + 18));
+    const std::int64_t rawHeight = static_cast<std::int32_t>(readU32LE(data + 22));
+    const int bpp = static_cast<int>(readU16LE(data + 28));
+    const std::uint32_t compression = readU32LE(data + 30);
 
     if (compression != 0) return false;
-    if (width <= 0 || height == 0) return false;
     if (bpp != 24 && bpp != 32) return false;
+    const bool topDown = rawHeight < 0;
+    const std::int64_t height = topDown ? -rawHeight : rawHeight;
+    if (!dimensionsOk(width, height)) return false;
 
-    int bytesPerPixel = bpp / 8;
-    int rowSize = ((width * bytesPerPixel + 3) / 4) * 4;  // padded to 4
-    if (static_cast<std::size_t>(dataOffset) +
-        static_cast<std::size_t>(rowSize) * static_cast<std::size_t>(std::abs(height)) > size)
+    const std::uint64_t bytesPerPixel = static_cast<std::uint64_t>(bpp / 8);
+    const std::uint64_t rowSize = ((static_cast<std::uint64_t>(width) * bytesPerPixel + 3) / 4) * 4;  // padded to 4
+    if (static_cast<std::uint64_t>(dataOffset) + rowSize * static_cast<std::uint64_t>(height) > size)
         return false;
 
-    Image img(width, height, bpp == 32 ? ImageFormat::RGBA8 : ImageFormat::RGB8);
-    for (int y = 0; y < height; ++y) {
-        int srcY = height - 1 - y;  // BMP is bottom-up
-        const std::uint8_t* row = data + dataOffset +
-                                  static_cast<std::size_t>(srcY) * rowSize;
-        for (int x = 0; x < width; ++x) {
+    const int w = static_cast<int>(width), h = static_cast<int>(height);
+    Image img(w, h, bpp == 32 ? ImageFormat::RGBA8 : ImageFormat::RGB8);
+    for (int y = 0; y < h; ++y) {
+        const int srcY = topDown ? y : h - 1 - y;  // BMP is bottom-up unless height < 0
+        const std::uint8_t* row = data + dataOffset + static_cast<std::size_t>(srcY) * static_cast<std::size_t>(rowSize);
+        for (int x = 0; x < w; ++x) {
             const std::uint8_t* px = row + static_cast<std::size_t>(x) * bytesPerPixel;
             img.put_pixel(x, y, px[2], px[1], px[0],
                           bpp == 32 ? px[3] : 255);
@@ -175,11 +238,15 @@ inline bool ImageLoader::loadTGA(const std::uint8_t* data, std::size_t size,
     if (colorMapType != 0) return false;
     if (imageType != 2 && imageType != 3) return false;  // uncompressed only
     if (width <= 0 || height <= 0) return false;
-    if (bpp != 24 && bpp != 32) return false;
+    // True colour: 24/32-bit. Grayscale (type 3): the standard 8-bit form, or
+    // the 24/32-bit form this loader always accepted (first byte used).
+    if (bpp != 24 && bpp != 32 && !(imageType == 3 && bpp == 8)) return false;
+    if (!dimensionsOk(width, height)) return false;
 
-    int bytesPerPixel = bpp / 8;
-    std::size_t dataStart = 18 + static_cast<std::size_t>(idLength);
-    if (dataStart + static_cast<std::size_t>(width) * height * bytesPerPixel > size)
+    // 64-bit: 65535 * 65535 * 4 overflows wasm32's size_t.
+    const std::uint64_t bytesPerPixel = static_cast<std::uint64_t>(bpp / 8);
+    const std::uint64_t dataStart = 18 + static_cast<std::uint64_t>(idLength);
+    if (dataStart + static_cast<std::uint64_t>(width) * static_cast<std::uint64_t>(height) * bytesPerPixel > size)
         return false;
 
     Image img(width, height, bpp == 32 ? ImageFormat::RGBA8 : ImageFormat::RGB8);
@@ -291,6 +358,7 @@ inline bool inflateBlock(State& st) {
         if (st.inPos + static_cast<std::size_t>(len) > st.inLen) {
             st.error = true; return false;
         }
+        if (st.maxOut && st.out.size() + static_cast<std::size_t>(len) > st.maxOut) { st.error = true; return false; }
         for (int i = 0; i < len; ++i)
             st.out.push_back(st.data[st.inPos++]);
         return bfinal != 0;
@@ -372,6 +440,10 @@ inline bool inflateBlock(State& st) {
         0,0,0,0,1,1,2,2,3,3,4,4,5,5,6,6,7,7,8,8,9,9,10,10,11,11,12,12,13,13};
 
     for (;;) {
+        // Enforce the output bound inside the block: one fixed-Huffman block
+        // can expand ~1000x, so checking only between blocks let a small
+        // stream allocate gigabytes (std::bad_alloc aborts the Wasm build).
+        if (st.maxOut && st.out.size() > st.maxOut) { st.error = true; return false; }
         int sym = decode(st, litHuff);
         if (st.error) return false;
         if (sym == 256) break;
@@ -437,15 +509,10 @@ inline bool inflateZlib(const std::uint8_t* data, std::size_t size,
     if (((cmf << 8) | cml) % 31 != 0) return false;
     st.inPos = 2;
 
-    // Skip preset dictionary if present.
-    if (cml & 0x20) {
-        if (st.inPos + 4 > st.inLen) return false;
-        std::uint32_t dictLen = (static_cast<std::uint32_t>(data[st.inPos]) |
-                                 (static_cast<std::uint32_t>(data[st.inPos + 1]) << 8) |
-                                 (static_cast<std::uint32_t>(data[st.inPos + 2]) << 16) |
-                                 (static_cast<std::uint32_t>(data[st.inPos + 3]) << 24));
-        st.inPos += 4 + dictLen;
-    }
+    // FDICT: the stream needs a preset dictionary we do not have (PNG forbids
+    // it). The old code "skipped" 4 + DICTID bytes — the 4-byte Adler-32 of
+    // the dictionary, not a length — which on wasm32 could wrap inPos.
+    if (cml & 0x20) return false;
 
     bool sawFinal = false;
     while (true) {
@@ -482,393 +549,29 @@ inline bool inflateZlib(const std::uint8_t* data, std::size_t size,
 // loadPNG() is defined in asset/PNGDriver.h (full Godot drivers/png port).
 
 // ============================================================================
-// JPG loader (baseline sequential DCT)
+// JPG loader — stb_image (third_party/stb, public domain / MIT)
 // ============================================================================
-// Ported from stb_image's stbi__jpeg_load. This is a compact but correct
-// baseline JPG decoder handling Huffman-coded sequential DCT images.
-
-namespace img_jpeg {
-
-// Zigzag order of 8x8 DCT block coefficients.
-static const int zigzag[64] = {
-    0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5,
-    12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28,
-    35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51,
-    58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63
-};
-
-// Standard luminance quantization table.
-static const int stdLuminanceQ[64] = {
-    16, 11, 10, 16, 24, 40, 51, 61,
-    12, 12, 14, 19, 26, 58, 60, 55,
-    14, 13, 16, 24, 40, 57, 69, 56,
-    14, 17, 22, 29, 51, 87, 80, 62,
-    18, 22, 37, 56, 68, 109, 103, 77,
-    24, 35, 55, 64, 81, 104, 113, 92,
-    49, 64, 78, 87, 103, 121, 120, 101,
-    72, 92, 95, 98, 112, 100, 103, 99
-};
-
-// Standard chrominance quantization table.
-static const int stdChrominanceQ[64] = {
-    17, 18, 24, 47, 99, 99, 99, 99,
-    18, 21, 26, 66, 99, 99, 99, 99,
-    24, 26, 56, 99, 99, 99, 99, 99,
-    47, 66, 99, 99, 99, 99, 99, 99,
-    99, 99, 99, 99, 99, 99, 99, 99,
-    99, 99, 99, 99, 99, 99, 99, 99,
-    99, 99, 99, 99, 99, 99, 99, 99,
-    99, 99, 99, 99, 99, 99, 99, 99
-};
-
-// Annex K canonical Huffman tables.
-struct HCand {
-    int counts[17] = {0};  // counts[1..16]
-    int symbols[256] = {0};
-};
-
-// Standard luminance DC/AC, chrominance DC/AC canonical Huffman tables
-// (Annex K, Tables K.5–K.8).
-static const int hLuminanceDCLen[16] = {0,0,1,5,1,1,1,1,1,1,0,0,0,0,0,0};
-static const int hLuminanceDCSym[12]  = {0,1,2,3,4,5,6,7,8,9,10,11};
-static const int hLuminanceAcLen[16]  = {0,0,2,1,3,3,2,4,3,5,5,4,4,0,0,1};
-static const int hLuminanceAcSym[256] = {
-    0x01,0x02,0x03,0x00,0x04,0x11,0x05,0x12,0x21,0x31,0x41,0x06,0x13,0x51,0x61,0x07,
-    0x22,0x71,0x14,0x32,0x81,0x91,0xa1,0x08,0x23,0x42,0xb1,0xc1,0x15,0x52,0xd1,0xf0,
-    0x24,0x33,0x62,0x72,0x82,0x09,0x0a,0x16,0x17,0x18,0x19,0x1a,0x25,0x26,0x27,0x28,
-    0x29,0x2a,0x34,0x35,0x36,0x37,0x38,0x39,0x3a,0x43,0x44,0x45,0x46,0x47,0x48,0x49,
-    0x4a,0x53,0x54,0x55,0x56,0x57,0x58,0x59,0x5a,0x63,0x64,0x65,0x66,0x67,0x68,0x69,
-    0x6a,0x73,0x74,0x75,0x76,0x77,0x78,0x79,0x7a,0x83,0x84,0x85,0x86,0x87,0x88,0x89,
-    0x8a,0x92,0x93,0x94,0x95,0x96,0x97,0x98,0x99,0x9a,0xa2,0xa3,0xa4,0xa5,0xa6,0xa7,
-    0xa8,0xa9,0xaa,0xb2,0xb3,0xb4,0xb5,0xb6,0xb7,0xb8,0xb9,0xba,0xc2,0xc3,0xc4,0xc5,
-    0xc6,0xc7,0xc8,0xc9,0xca,0xd2,0xd3,0xd4,0xd5,0xd6,0xd7,0xd8,0xd9,0xda,0xe1,0xe2,
-    0xe3,0xe4,0xe5,0xe6,0xe7,0xe8,0xe9,0xea,0xf1,0xf2,0xf3,0xf4,0xf5,0xf6,0xf7,0xf8,
-    0xf9,0xfa};
-static const int hChrominanceDCLen[16] = {0,0,3,1,1,1,1,1,1,1,1,1,0,0,0,0};
-static const int hChrominanceDCSym[12]  = {0,1,2,3,4,5,6,7,8,9,10,11};
-static const int hChrominanceAcLen[16]  = {0,0,2,1,2,4,4,3,4,7,5,4,4,0,1,2};
-static const int hChrominanceAcSym[256] = {
-    0x00,0x01,0x02,0x03,0x11,0x04,0x05,0x21,0x31,0x06,0x12,0x41,0x51,0x07,0x61,0x71,
-    0x13,0x22,0x32,0x81,0x08,0x14,0x42,0x91,0xa1,0xb1,0xc1,0x09,0x23,0x33,0x52,0xf0,
-    0x15,0x62,0x72,0xd1,0x0a,0x16,0x24,0x34,0xe1,0x25,0xf1,0x17,0x18,0x19,0x1a,0x26,
-    0x27,0x28,0x29,0x2a,0x35,0x36,0x37,0x38,0x39,0x3a,0x43,0x44,0x45,0x46,0x47,0x48,
-    0x49,0x4a,0x53,0x54,0x55,0x56,0x57,0x58,0x59,0x5a,0x63,0x64,0x65,0x66,0x67,0x68,
-    0x69,0x6a,0x73,0x74,0x75,0x76,0x77,0x78,0x79,0x7a,0x82,0x83,0x84,0x85,0x86,0x87,
-    0x88,0x89,0x8a,0x92,0x93,0x94,0x95,0x96,0x97,0x98,0x99,0x9a,0xa2,0xa3,0xa4,0xa5,
-    0xa6,0xa7,0xa8,0xa9,0xaa,0xb2,0xb3,0xb4,0xb5,0xb6,0xb7,0xb8,0xb9,0xba,0xc2,0xc3,
-    0xc4,0xc5,0xc6,0xc7,0xc8,0xc9,0xca,0xd2,0xd3,0xd4,0xd5,0xd6,0xd7,0xd8,0xd9,0xda,
-    0xe2,0xe3,0xe4,0xe5,0xe6,0xe7,0xe8,0xe9,0xea,0xf2,0xf3,0xf4,0xf5,0xf6,0xf7,0xf8,
-    0xf9,0xfa};
-
-struct JpgState {
-    const std::uint8_t* data;
-    std::size_t size;
-    std::size_t pos;
-    int bitBuf;
-    int bitCnt;
-    bool error;
-
-    int bit() {
-        if (bitCnt == 0) {
-            if (pos >= size) { error = true; return 0; }
-            bitBuf = data[pos++];
-            bitCnt = 8;
-        }
-        int v = bitBuf & 1;
-        bitBuf >>= 1;
-        bitCnt--;
-        return v;
-    }
-
-    int bits(int n) {
-        int v = 0;
-        for (int i = 0; i < n; ++i)
-            v = (v << 1) | bit();
-        return v;
-    }
-
-    // Skip 0xFF 0x00 stuffing bytes.
-    void skipStuff() {
-        // In entropy-coded segments, 0xFF 0x00 is stuffed.
-        // We handle this by checking after reading each 0xFF byte.
-    }
-};
-
-// Huffman decode: build from canonical tables.
-inline void buildCanonical(const int* lens, const int* syms, int n, HCand& h) {
-    int offs[17] = {0};
-    for (int i = 1; i < 17; ++i)
-        offs[i] = offs[i - 1] + h.counts[i - 1];
-    for (int i = 0; i < n; ++i)
-        if (lens[i]) h.symbols[offs[lens[i]]++] = syms[i];
-}
-
-inline int huffDecode(JpgState& st, const HCand& h) {
-    int code = 0, first = 0, index = 0;
-    for (int len = 1; len <= 16; ++len) {
-        code = (code << 1) | st.bit();
-        if (st.error) return 0;
-        int count = h.counts[len];
-        if (code - first < count)
-            return h.symbols[index + (code - first)];
-        index += count;
-        first += count;
-        first <<= 1;
-        code <<= 1;
-    }
-    st.error = true;
-    return 0;
-}
-
-// Decode a MCU for the given component.
-inline void decodeBlock(JpgState& st, const HCand& dcHuff, const HCand& acHuff,
-                        const int* quantTable, int* block, int& prevDc) {
-    // DC coefficient.
-    int t = huffDecode(st, dcHuff);
-    if (st.error) return;
-    int diff = 0;
-    if (t > 0) {
-        int bits = st.bits(t);
-        diff = (bits < (1 << (t - 1))) ? bits - (1 << t) + 1 : bits;
-    }
-    prevDc += diff;
-    block[0] = prevDc * quantTable[0];
-
-    // AC coefficients.
-    int k = 1;
-    while (k < 64) {
-        int rs = huffDecode(st, acHuff);
-        if (st.error) return;
-        int r = rs >> 4;
-        int s = rs & 15;
-        if (s == 0) {
-            if (r == 15) { k += 16; continue; }
-            break;
-        }
-        k += r;
-        int val = st.bits(s);
-        if (val < (1 << (s - 1))) val -= (1 << s) + 1;
-        block[zigzag[k]] = val * quantTable[k];
-        ++k;
-    }
-    // Fill remaining with zero.
-    for (; k < 64; ++k) block[zigzag[k]] = 0;
-}
-
-// 8x8 IDCT (separable, AAN-like simplified).
-inline void idctBlock(const int* in, float* out) {
-    float temp[64];
-    // Horizontal IDCT.
-    for (int v = 0; v < 8; ++v) {
-        for (int u = 0; u < 8; ++u) {
-            float sum = 0;
-            for (int x = 0; x < 8; ++x) {
-                sum += static_cast<float>(in[v * 8 + x]) *
-                       std::cos((2 * x + 1) * u * 3.14159265f / 16.0f);
-            }
-            temp[v * 8 + u] = sum;
-        }
-    }
-    // Vertical IDCT.
-    for (int u = 0; u < 8; ++u) {
-        for (int v = 0; v < 8; ++v) {
-            float sum = 0;
-            for (int y = 0; y < 8; ++y) {
-                sum += temp[y * 8 + u] *
-                       std::cos((2 * y + 1) * v * 3.14159265f / 16.0f);
-            }
-            out[v * 8 + u] = 0.5f * sum;
-        }
-    }
-}
-
-} // namespace img_jpeg
-
-// Full JPG loader.
+// The previous in-tree decoder ("simplified 1x1 sampling") rejected every
+// real-world JPEG (4:4:4, 4:2:0, grayscale and progressive files all failed)
+// and read/wrote out of bounds on malformed segments. stb_image is fuzzed
+// upstream; FM adds the dimension / pixel budget check before decoding so a
+// tiny file cannot request a multi-gigabyte buffer.
+// Output stays RGB8 (grayscale is expanded), as before.
 inline bool ImageLoader::loadJPG(const std::uint8_t* data, std::size_t size,
                                  Image& out) {
-    using namespace img_jpeg;
-
-    img_jpeg::JpgState st;
-    st.data = data;
-    st.size = size;
-    st.pos = 0;
-    st.bitBuf = 0;
-    st.bitCnt = 0;
-    st.error = false;
-
-    // SOI marker.
-    if (size < 2 || data[0] != 0xFF || data[1] != 0xD8) return false;
-    st.pos = 2;
-
-    int width = 0, height = 0;
-    int numComponents = 0;
-    int quantLuminance[64], quantChrominance[64];
-    std::memcpy(quantLuminance, stdLuminanceQ, sizeof(quantLuminance));
-    std::memcpy(quantChrominance, stdChrominanceQ, sizeof(quantChrominance));
-
-    HCand dcHuff[3], acHuff[3];  // per-component
-    bool huffSet[3] = {false, false, false};
-
-    // Parse markers.
-    while (st.pos < size) {
-        // Skip non-marker bytes.
-        while (st.pos < size && data[st.pos] != 0xFF) ++st.pos;
-        if (st.pos >= size) return false;
-        // Skip fill bytes.
-        while (st.pos < size && data[st.pos] == 0xFF) ++st.pos;
-        if (st.pos >= size) return false;
-        int marker = data[st.pos++];
-
-        if (marker == 0xD8) continue;  // SOI
-        if (marker == 0xD9) break;    // EOI
-        if (marker == 0x01 || (marker >= 0xD0 && marker <= 0xD7))
-            continue;  // RSTn, TEM — no length
-
-        // Markers with length.
-        if (st.pos + 2 > size) return false;
-        int segLen = (data[st.pos] << 8) | data[st.pos + 1];
-        if (segLen < 2) return false;
-        const std::uint8_t* seg = data + st.pos + 2;
-        std::size_t segDataLen = static_cast<std::size_t>(segLen - 2);
-
-        if (marker == 0xC0 || marker == 0xC1 || marker == 0xC2) {
-            // SOF: baseline/extended/progressive.
-            if (marker == 0xC2) return false;  // progressive not supported
-            height = (seg[0] << 8) | seg[1];
-            width = (seg[2] << 8) | seg[3];
-            numComponents = seg[4];
-            if (numComponents < 1 || numComponents > 3) return false;
-            // Component specs.
-            for (int c = 0; c < numComponents; ++c) {
-                // id, sampling, quant table index
-            }
-        } else if (marker == 0xC4) {
-            // DHT: Huffman table definition.
-            int p = 0;
-            while (p < segDataLen) {
-                int tc = seg[p++];
-                int th = seg[p++];
-                int counts[17] = {0};
-                int total = 0;
-                for (int i = 1; i <= 16; ++i) {
-                    counts[i] = seg[p++];
-                    total += counts[i];
-                }
-                if (p + total > segDataLen) return false;
-                int syms[256] = {0};
-                for (int i = 0; i < total; ++i) syms[i] = seg[p++];
-                // Store in component's DC/AC table.
-                // tc: high nibble = 0 (DC) or 1 (AC). Low nibble = component id.
-                int compId = th & 0x0F;
-                if (compId < 3) {
-                    HCand& h = (tc >> 4) ? acHuff[compId] : dcHuff[compId];
-                    for (int i = 1; i <= 16; ++i) h.counts[i] = counts[i];
-                    for (int i = 0; i < total; ++i) h.symbols[i] = syms[i];
-                    huffSet[compId] = true;
-                }
-            }
-        } else if (marker == 0xDB) {
-            // DQT: quantization table.
-            int p = 0;
-            while (p < segDataLen) {
-                int pq = seg[p] >> 4;
-                int tq = seg[p] & 0x0F;
-                ++p;
-                if (pq != 0) return false;  // 16-bit not supported
-                int* qt = (tq == 0) ? quantLuminance : quantChrominance;
-                for (int i = 0; i < 64; ++i) {
-                    qt[zigzag[i]] = seg[p++];
-                }
-            }
-        } else if (marker == 0xDD) {
-            // DRI: restart interval.
-        } else if (marker == 0xDA) {
-            // SOS: start of scan — decode image data.
-            int numSco = seg[0];
-            // Component selector → Huffman table mapping.
-            int compMap[3] = {0, 1, 2};
-            for (int c = 0; c < numSco && c < numComponents; ++c) {
-                int id = seg[1 + c * 2];
-                int td = seg[1 + c * 2 + 1] >> 4;
-                int ta = seg[1 + c * 2 + 1] & 0x0F;
-                // Find component index by id.
-                for (int ci = 0; ci < numComponents; ++ci) {
-                    // We need component ids from SOF. Store them.
-                }
-            }
-
-            // Skip to end of SOS segment.
-            st.pos += segDataLen;
-            // Now decode entropy-coded data until next marker.
-            // Decode MCUs.
-            int mcuWidth = 8;  // simplified: assume 1x1 sampling for all
-            int mcuHeight = 8;
-            int mcusX = (width + mcuWidth - 1) / mcuWidth;
-            int mcusY = (height + mcuHeight - 1) / mcuHeight;
-
-            // Component data storage.
-            std::vector<float> compData[3];
-            for (int c = 0; c < numComponents; ++c)
-                compData[c].assign(static_cast<std::size_t>(width) * height, 0.0f);
-
-            int prevDc[3] = {0, 0, 0};
-            int blocksPerMcu = numComponents;  // 1x1 sampling assumed
-
-            for (int my = 0; my < mcusY; ++my) {
-                for (int mx = 0; mx < mcusX; ++mx) {
-                    // Decode MCU blocks.
-                    for (int c = 0; c < numComponents && c < 3; ++c) {
-                        int block[64] = {0};
-                        decodeBlock(st, dcHuff[c], acHuff[c],
-                                    (c == 0) ? quantLuminance : quantChrominance,
-                                    block, prevDc[c]);
-                        if (st.error) return false;
-
-                        float outBlock[64];
-                        idctBlock(block, outBlock);
-
-                        // Write to component data (simplified 1x1 sampling).
-                        int bx = mx * 8, by = my * 8;
-                        for (int y = 0; y < 8; ++y) {
-                            for (int x = 0; x < 8; ++x) {
-                                int px = bx + x, py = by + y;
-                                if (px < width && py < height) {
-                                    compData[c][static_cast<std::size_t>(py) * width + px] =
-                                        outBlock[y * 8 + x];
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Convert to RGB.
-            Image img(width, height, ImageFormat::RGB8);
-            for (int y = 0; y < height; ++y) {
-                for (int x = 0; x < width; ++x) {
-                    std::size_t idx = static_cast<std::size_t>(y) * width + x;
-                    float Y = compData[0][idx];
-                    float Cb = compData[1][idx];
-                    float Cr = compData[2][idx];
-                    float r = Y + 1.402f * (Cr - 128.0f);
-                    float g = Y - 0.34414f * (Cb - 128.0f) - 0.71414f * (Cr - 128.0f);
-                    float b = Y + 1.772f * (Cb - 128.0f);
-                    img.put_pixel(x, y,
-                        static_cast<std::uint8_t>(std::max(0.0f, std::min(255.0f, r + 128.0f))),
-                        static_cast<std::uint8_t>(std::max(0.0f, std::min(255.0f, g + 128.0f))),
-                        static_cast<std::uint8_t>(std::max(0.0f, std::min(255.0f, b + 128.0f))),
-                        255);
-                }
-            }
-            out = std::move(img);
-            return true;
-        }
-
-        st.pos += segDataLen;
-    }
-
-    return false;
+    if (!data || size < 4 || size > static_cast<std::size_t>(std::numeric_limits<int>::max())) return false;
+    int w = 0, h = 0, comp = 0;
+    if (!stbi_info_from_memory(data, static_cast<int>(size), &w, &h, &comp)) return false;
+    if (!dimensionsOk(w, h)) return false;
+    int fileChannels = 0;
+    stbi_uc* px = stbi_load_from_memory(data, static_cast<int>(size), &w, &h, &fileChannels, 3);
+    if (!px) return false;
+    if (!dimensionsOk(w, h)) { stbi_image_free(px); return false; }
+    Image img(w, h, ImageFormat::RGB8);
+    std::memcpy(img.data(), px, static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * 3);
+    stbi_image_free(px);
+    out = std::move(img);
+    return true;
 }
 
 } // namespace fm

@@ -420,8 +420,6 @@
   #craftappws { flex: 1; display: flex; flex-direction: column; min-height: 0; background: var(--bg); }
   #craftappws[hidden] { display: none !important; }
   /* MaterialCraft node graph (built in) */
-  #mcnodews { flex: 1; display: flex; flex-direction: column; min-height: 0; background: var(--bg); }
-  #mcnodews[hidden], .mcn-msg[hidden] { display: none; }
   .mcn-bar { display: flex; align-items: center; gap: 6px; padding: 4px 8px; border-bottom: 1px solid var(--line); font-size: 12px; flex-wrap: wrap; }
   .mcn-bar .grow { flex: 1; }
   .mcn-title { font-weight: 600; color: var(--accent2); }
@@ -758,9 +756,7 @@
           <option value="babylon">Babylon.js</option>
         </select>
         <select id="sel-physics" title="3D physics backend" style="padding:2px 4px;font-size:12px">
-          <option value="jolt">Jolt</option>
-          <option value="rapier">Rapier</option>
-          <option value="fm-ref">FM Ref</option>
+          <!-- filled from the C++ snapshot (physicsBackends) -->
         </select>
         <div class="grow"></div>
         <span class="dim" id="vp-hint"></span>
@@ -800,11 +796,9 @@
         <button data-mattab="layered" class="on" role="tab">FM Layered</button>
         <button data-mattab="texturepaint" role="tab" title="TextureCraft (layered PBR texture painting), running inside FM Engine">Texture Paint</button>
         <button data-mattab="materialnodes" role="tab" title="MaterialCraft (node-based procedural materials), running inside FM Engine">Material Nodes</button>
-        <button data-mattab="mcnodes" role="tab" title="MaterialCraft's node engine, built in (Rust → wasm)">Node Graph (MaterialCraft)</button>
       </div>
       <div id="materialws" hidden></div>
       <div id="craftws" hidden></div>
-      <div id="mcnodews" hidden></div>
       <div id="craftappws" hidden></div>
       <div class="splitter h" data-zone="bottom" title="Drag to resize · double-click to collapse"></div>
       <div class="zone bottom" data-zone="bottom"><div class="ztabs"></div><div class="zbody"></div></div>
@@ -913,9 +907,7 @@
     </div>
     <div class="prop"><label for="np-physics">Physics Engine</label>
       <select id="np-physics">
-        <option value="jolt">Jolt Physics WASM</option>
-        <option value="rapier">Rapier 3D WASM</option>
-        <option value="fm-ref">FM Reference Physics</option>
+        <!-- filled from the C++ snapshot (physicsBackends) -->
       </select>
     </div>
     <div class="derr" id="np-err"></div>
@@ -985,12 +977,12 @@
 <script src="js/abi.js?v=5.0"></script>
 <script src="js/wasm.js?v=5.0"></script>
 <script src="js/material-graph-engine.js?v=7.0"></script>
-<script src="js/env-mat-helpers.js?v=7.0"></script>
+<script src="js/env-mat-helpers.js?v=7.1"></script>
 <script src="js/engine-core.js?v=5.0"></script>
 <script src="js/pm-helpers.js?v=5.0"></script>
 <script src="js/editor-2d.js?v=5.1"></script>
-<script src="js/flow-editor.js?v=5.1"></script>
-<script src="js/material-editor.js?v=5.1"></script>
+<script src="js/flow-editor.js?v=7"></script>
+<script src="js/material-editor.js?v=5.2"></script>
 <script src="js/craft-shared.js?v=7.0"></script>
 <script src="js/texturecraft-studio.js?v=7.0"></script>
 <script src="js/materialcraft-studio.js?v=7.0"></script>
@@ -998,11 +990,8 @@
 <script src="js/desktop-bridge.js?v=1"></script>
 <script src="js/craft-apps.js?v=2"></script>
 <script src="js/craft-material-link.js?v=1"></script>
-<script src="js/materialcraft-bridge.js?v=2"></script>
-<script src="js/texturecraft-bridge.js?v=2"></script>
-<script src="js/mc-node-editor.js?v=2"></script>
-<script src="js/renderer.js?v=5.0"></script>
+<script src="js/renderer.js?v=5.1"></script>
 <script type="module" src="vendor/vendor-entry.js?v=5.0"></script>
-<script src="js/main.js?v=5.2"></script>
+<script src="js/main.js?v=5.3"></script>
 </body>
 </html>

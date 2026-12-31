@@ -59,8 +59,7 @@
   let craftLink = null;      // FMCraftLink: app exports -> FM materials (craft-material-link.js)
   // Materials tab -> real app embedded in #craftappws.
   const CRAFT_TAB_APP = { texturepaint: 'texturecraft', materialnodes: 'materialcraft' };
-  let mcNodes = null;        // FMMaterialCraftNodes: MaterialCraft node graph (built-in wasm engine)
-  let matTab = 'layered';    // Materials sub-tab (view only): layered | mcnodes | texturecraft | materialcraft
+  let matTab = 'layered';    // Materials sub-tab (view only): layered | texturepaint | materialnodes
   let snap = null;         // last snapshot from engine
   let snapVersion = -1;
   let project = null;      // {id, name} of the open project record
@@ -274,6 +273,25 @@
     }
   }
 
+
+  // Physics backend <select>s list what the C++ runtime was compiled with
+  // (snapshot().physicsBackends: "fm" always, "jolt" when FM_ENABLE_JOLT=1).
+  // No hard-coded options, so the UI never offers a backend that does not exist.
+  function fillPhysicsSelect(sel, snap, value) {
+    if (!sel || !snap || !Array.isArray(snap.physicsBackends)) return;
+    const ids = snap.physicsBackends.map((b) => b.id).join(',');
+    const known = snap.physicsBackends.some((b) => b.id === value);
+    const key = ids + (known ? '' : '|' + value);
+    if (sel.dataset.backends !== key) {
+      const opts = snap.physicsBackends.map((b) => h('option', { value: b.id, title: b.description }, b.name));
+      // A project may ask for a backend this build lacks (e.g. "jolt" with
+      // FM_ENABLE_JOLT=0). Show that instead of pretending it is another one.
+      if (!known && value) opts.push(h('option', { value, disabled: true }, value + ' (not in this build)'));
+      sel.replaceChildren(...opts);
+      sel.dataset.backends = key;
+    }
+    sel.value = value;
+  }
   function openNewProjectDialog() {
     return new Promise((resolve) => {
       const dlg = $('dlg-newproj');
@@ -286,7 +304,8 @@
       let picked = tpls[1] ? tpls[1].id : tpls[0].id;
       nameIn.value = 'New Game Project';
       renSel.value = ed && ed.isJsFallback ? 'three' : 'fm-rhi';
-      phySel.value = 'jolt';
+      const snap0 = ed.snapshot();
+      fillPhysicsSelect(phySel, snap0, snap0.physicsBackendDefault);
       err.textContent = '';
 
       const drawCards = () => {
@@ -334,8 +353,12 @@
     if (ed.projectNewWithTemplate) {
       ed.projectNewWithTemplate(spec.name, spec.templateId, { renderer: spec.renderer, physics: spec.physics });
     } else {
-      ed.command('project.new_template', { name: spec.name, templateId: spec.templateId });
+      const made = ed.command('project.new_template', { name: spec.name, templateId: spec.templateId });
+      if (!made.ok) { toast('Cannot create project: ' + made.error); return; }
+      const phy = ed.command('project.set', { key: 'physics/3d/backend', value: spec.physics });
+      if (!phy.ok) toast('Physics backend: ' + phy.error);
     }
+    spec.physics = ed.snapshot().project.settings['physics/3d/backend'] || spec.physics;
     const id = newId();
     const rec = {
       id,
@@ -363,7 +386,7 @@
       name: s.project.name || file.name,
       templateId: (s.project.settings && s.project.settings['application/config/template']) || 'empty_3d',
       renderer: (s.project.settings && s.project.settings['rendering/backend']) || 'three',
-      physics: (s.project.settings && s.project.settings['physics/3d/backend']) || 'jolt',
+      physics: (s.project.settings && s.project.settings['physics/3d/backend']) || '',
       starred: false,
       modified: Date.now(),
       bytes,
@@ -381,9 +404,10 @@
     const tplId = rec.templateId || (s.project.settings && s.project.settings['application/config/template']) || 'empty_3d';
     const tpl = pmTemplates().find((t) => t.id === tplId);
     const renBackend = rec.renderer || (s.project.settings && s.project.settings['rendering/backend']) || (ed.isJsFallback ? 'three' : 'fm-rhi');
-    const phyBackend = rec.physics || (s.project.settings && s.project.settings['physics/3d/backend']) || 'jolt';
     ed.command('project.set', { key: 'rendering/backend', value: renBackend });
-    ed.command('project.set', { key: 'physics/3d/backend', value: phyBackend });
+    // physics/3d/backend comes from the project file itself (C++ validates it on
+    // load). The Project Manager record is only a cache and may hold stale ids
+    // ("rapier") written by the old JS engine, so it is not applied.
     if (tpl && tpl.mode && !run) ed.command('mode.' + tpl.mode);
 
     project = {
@@ -391,7 +415,7 @@
       name: rec.name,
       templateId: tplId,
       renderer: renBackend,
-      physics: phyBackend,
+      physics: (s.project.settings && s.project.settings['physics/3d/backend']) || '',
       starred: !!rec.starred,
     };
     ui.script = null;
@@ -448,7 +472,7 @@
     const bytes = ed.projectExport();
     project.name = s.project.name || project.name;
     project.renderer = (s.project.settings && s.project.settings['rendering/backend']) || project.renderer || 'three';
-    project.physics = (s.project.settings && s.project.settings['physics/3d/backend']) || project.physics || 'jolt';
+    project.physics = (s.project.settings && s.project.settings['physics/3d/backend']) || project.physics || '';
     await Store.put({
       id: project.id,
       name: project.name,
@@ -636,11 +660,8 @@
       $('craftappws').hidden = !mats || !app;
       if (mats && app && craftApps) craftApps.show(app);
     }
-    if ($('mcnodews')) {
-      $('mcnodews').hidden = !mats || matTab !== 'mcnodes';
-      if (mats && matTab === 'mcnodes' && mcNodes) mcNodes.show();
-    }
-    if (flow && flowEditor) requestAnimationFrame(() => flowEditor.render());
+    if (flow && flowEditor && !ui.flowShown) requestAnimationFrame(() => flowEditor.render());
+    ui.flowShown = flow;
     if (mats && materialEditor && matTab === 'layered') requestAnimationFrame(() => materialEditor.render());
     if (is2d && editor2D) {
       editor2D.setShowGrid(snap.display.grid);
@@ -656,7 +677,9 @@
       }
     }
     if ($('sel-physics') && snap.project && snap.project.settings['physics/3d/backend']) {
-      $('sel-physics').value = snap.project.settings['physics/3d/backend'];
+      fillPhysicsSelect($('sel-physics'), snap, snap.project.settings['physics/3d/backend']);
+      const active = snap.physicsBackendActive;
+      $('sel-physics').title = '3D physics backend' + (active ? ' (running: ' + active + ')' : '');
     }
     for (const b of document.querySelectorAll('[data-qpanel]')) {
       b.classList.toggle('on', shown(b.dataset.qpanel));
@@ -1347,6 +1370,59 @@
         prop('Fog Density', numInput(insp.fogDensity ?? 0, 0.002, (v) => set('fogDensity', Math.max(0, Math.min(0.08, v)))))
       );
     }
+    if (insp.type === 'Water3D' && insp.water) {
+      // C++ OceanFFT (GodotOceanWaves port): every value goes through node.set_property.
+      const wa = insp.water, ws = insp.waterStats || {};
+      const wset = (k, v) => set('water.' + k, v);
+      const wcol = h('input', { type: 'color', value: toHex(insp.color) });
+      wcol.addEventListener('change', () => set('color', fromHex(wcol.value)));
+      const sim = h('input', { type: 'checkbox' }); sim.checked = !!wa.simulate;
+      sim.addEventListener('change', () => wset('simulate', sim.checked));
+      p.append(h('div', { class: 'sect', text: 'Ocean · FFT (GodotOceanWaves port)' }));
+      p.append(
+        prop('Animate in Editor', sim),
+        prop('Water Color', wcol),
+        prop('Size (m)', numInput(wa.size, 5, (v) => wset('size', v))),
+        prop('Mesh Grid', numInput(wa.grid, 16, (v) => wset('grid', Math.round(v)))),
+        prop('FFT Resolution', numInput(wa.fftResolution, 0, (v) => wset('fftResolution', Math.round(v)))),
+        prop('Wind Speed m/s', numInput(wa.windSpeed, 0.5, (v) => wset('windSpeed', v))),
+        prop('Wind Direction °', numInput(wa.windDirection, 5, (v) => wset('windDirection', v))),
+        prop('Fetch km', numInput(wa.fetch, 10, (v) => wset('fetch', v))),
+        prop('Depth m', numInput(wa.depth, 1, (v) => wset('depth', v))),
+        prop('Swell', numInput(wa.swell, 0.05, (v) => wset('swell', v))),
+        prop('Spread', numInput(wa.spread, 0.05, (v) => wset('spread', v))),
+        prop('Detail', numInput(wa.detail, 0.05, (v) => wset('detail', v))),
+        prop('Choppiness', numInput(wa.choppiness, 0.05, (v) => wset('choppiness', v))),
+        prop('Whitecap', numInput(wa.whitecap, 0.05, (v) => wset('whitecap', v))),
+        prop('Foam Amount', numInput(wa.foamAmount, 0.25, (v) => wset('foamAmount', v))),
+        prop('Time Scale', numInput(wa.timeScale, 0.05, (v) => wset('timeScale', v))),
+        h('div', { class: 'fluid-stats', text: (ws.vertices || 0) + ' vertices · 3 cascades · ' + (ws.stepMs || 0).toFixed(1) + ' ms/step' }));
+    }
+    if (insp.type === 'FluidVolume3D' && insp.fluid) {
+      // C++ SPHFluid3D (double-density SPH, foam); every value goes through node.set_property.
+      const fl = insp.fluid, fs = insp.fluidStats || {};
+      const fset = (k, v) => set('fluid.' + k, v);
+      const check = (val, k) => { const c = h('input', { type: 'checkbox' }); c.checked = !!val; c.addEventListener('change', () => fset(k, c.checked)); return c; };
+      p.append(h('div', { class: 'sect', text: 'Fluid · SPH (SebLague Fluid-Sim port)' }));
+      p.append(
+        prop('Simulate in Editor', check(fl.simulate, 'simulate')),
+        prop('Particles', numInput(fl.particles, 100, (v) => fset('particles', Math.round(v)))),
+        prop('Box Size', vecInput(fl.size, (v) => fset('size', v))),
+        prop('Smoothing Radius', numInput(fl.smoothingRadius, 0.01, (v) => fset('smoothingRadius', v))),
+        prop('Target Density', numInput(fl.targetDensity, 10, (v) => fset('targetDensity', v))),
+        prop('Pressure', numInput(fl.pressure, 4, (v) => fset('pressure', v))),
+        prop('Near Pressure', numInput(fl.nearPressure, 0.05, (v) => fset('nearPressure', v))),
+        prop('Viscosity', numInput(fl.viscosity, 0.0005, (v) => fset('viscosity', v))),
+        prop('Gravity', numInput(fl.gravity, 0.5, (v) => fset('gravity', v))),
+        prop('Wall Damping', numInput(fl.damping, 0.01, (v) => fset('damping', v))),
+        prop('Iterations / Frame', numInput(fl.iterations, 1, (v) => fset('iterations', Math.round(v)))),
+        prop('Time Scale', numInput(fl.timeScale, 0.05, (v) => fset('timeScale', v))),
+        prop('Particle Scale', numInput(fl.particleScale, 0.05, (v) => fset('particleScale', v))),
+        prop('Foam & Spray', check(fl.foam, 'foam')),
+        h('div', { class: 'fluid-stats', id: 'fluid-stats', text: (fs.particles || 0) + ' particles · ' + (fs.foam || 0) + ' foam · avg density ' +
+          (fs.averageDensity || 0).toFixed(0) + ' · ' + (fs.stepMs || 0).toFixed(1) + ' ms/step' }),
+        h('button', { text: 'Reset Simulation', onclick: () => cmd('fluid.reset', { id }) }));
+    }
     if (has('Timer')) {
       const os = h('input', { type: 'checkbox' }); os.checked = !!insp.oneShot;
       os.addEventListener('change', () => set('oneShot', os.checked));
@@ -1379,6 +1455,13 @@
       p.append(h('div', { class: 'row' }, h('button', { onclick: () => openNodeScript(id) }, 'Edit Script'), h('button', { disabled: !editable, onclick: () => set('script', '') }, 'Detach')));
     } else {
       p.append(h('div', { class: 'row' }, h('button', { disabled: !editable, onclick: () => attachScript(id, insp) }, 'Attach Script…')));
+    }
+    p.append(h('div', { class: 'sect', text: 'FM Flow (blueprint)' }));
+    if (insp.flow) {
+      p.append(prop('Graph', h('span', { class: 'mono', text: insp.flow })));
+      p.append(h('div', { class: 'row' }, h('button', { onclick: () => openFlowFile(insp.flow) }, 'Edit Flow'), h('button', { disabled: !editable, onclick: () => set('flow', '') }, 'Detach')));
+    } else {
+      p.append(h('div', { class: 'row' }, h('button', { disabled: !editable, onclick: () => { cmd('mode.flow'); toast('Build the graph, then press “Attach to node”'); } }, 'Attach Flow…')));
     }
     if (insp.runtime) {
       p.append(h('div', { class: 'sect', text: 'Runtime (PhysicsWorld body #' + insp.runtime.body + ')' }));
@@ -1715,11 +1798,8 @@
     if (r && r.ok) { ui.scriptDirty = false; renderScriptWS(); checkScript(); }
   }
   function openFlowFile(path) {
-    const r = ed.command('fs.read', { path });
-    if (r.ok && flowEditor) {
-      try { flowEditor.load(JSON.parse(r.text), path); } catch (e) { toast('Invalid .flow JSON: ' + e.message); }
-    }
     cmd('mode.flow');
+    if (flowEditor) flowEditor.load(path);
   }
   function renderAnimationPanel() {
     if (!snap || !shown('animation')) return;
@@ -2212,6 +2292,7 @@
 
   // ---------------------------------------------------------------- viewport loop
   let lastT = 0, fpsAcc = 0, fpsN = 0, lastLog = 0, lastSnap = 0;
+  let lastFluidStats = 0;
   function frame(now) {
     if (!running || dead) return;
     try {
@@ -2226,7 +2307,9 @@
         if ((rendererKind === 'three' || rendererKind === 'babylon') && rs && renderer.drawScene) {
           renderer.drawScene(rs);
         } else if (renderer.draw) {
-          renderer.draw(f, rs);
+          // The C++ editor has no JS scene mirror: draws carry their material slot, the
+          // material list + environment come from the latest C++ snapshot.
+          renderer.draw(f, rs || (snap ? { materials: snap.materials || [], env: snap.env || snap.environment || null } : null));
         }
         drawNavGizmo(f.camera);
         if (fpsAcc > 0.5) {
@@ -2235,6 +2318,16 @@
             toolLbl + ' · ' + (renderer.stats.backend || 'RHI WebGL2') +
             ' · ' + (fpsN / fpsAcc).toFixed(0) + ' FPS · ' + renderer.stats.draws + ' meshes';
           fpsAcc = 0; fpsN = 0;
+        }
+      }
+      if (now - lastFluidStats > 500) {
+        lastFluidStats = now;
+        const fsEl = document.getElementById('fluid-stats');
+        if (fsEl && snap && snap.inspector && snap.inspector.type === 'FluidVolume3D') {
+          const st = ed.command('fluid.stats', { id: snap.inspector.id });
+          fsEl.textContent = st.ok
+            ? st.particles + ' particles · ' + st.foam + ' foam · avg density ' + st.averageDensity.toFixed(0) + ' · ' + st.stepMs.toFixed(1) + ' ms/step'
+            : st.error;
         }
       }
       if (now - lastLog > 100) { pumpLog(); lastLog = now; }
@@ -2525,7 +2618,7 @@
         name: newName,
         templateId: rec.templateId || 'empty_3d',
         renderer: rec.renderer || 'three',
-        physics: rec.physics || 'jolt',
+        physics: rec.physics || '',
         starred: false,
         modified: Date.now(),
         bytes: ed.projectExport(),
@@ -2586,6 +2679,8 @@
       cmd('project.set', { key: 'rendering/backend', value: val });
       switchRenderer(val);
     });
+    // A rejected id is reported by C++ (toast) and refresh() puts the select back
+    // to the project's real value. A change while running applies on the next run.
     $('sel-physics').addEventListener('change', (e) => cmd('project.set', { key: 'physics/3d/backend', value: e.target.value }));
     $('anim-clip').addEventListener('change', (e) => cmd('anim.select', { index: Number(e.target.value) }));
     $('anim-new').addEventListener('click', async () => {
@@ -2738,7 +2833,7 @@
           if ((rendererKind === 'three' || rendererKind === 'babylon') && rs && renderer.drawScene) {
             renderer.drawScene(rs);
           } else if (renderer.draw) {
-            renderer.draw(fr, rs);
+            renderer.draw(fr, rs || (snap ? { materials: snap.materials || [], env: snap.env || snap.environment || null } : null));
           }
         } catch (_) { /* ignore initial draw error */ }
       }
@@ -2769,63 +2864,19 @@
       });
     }
     if (window.FMFlowEditor && !flowEditor) {
+      // The Flow workspace is a view over the C++ Flow document: every edit is a flow.* command.
       flowEditor = window.FMFlowEditor.create($('flowws'), {
+        command: (id, args) => {
+          const r = ed.command(id, args);
+          if (!/^flow\.(state|catalog)$/.test(id)) refresh();
+          return r;
+        },
+        getFiles: () => ((snap && snap.files) || []).filter((f) => !f.dir).map((f) => f.path),
         onLog: (lvl, msg) => {
           const out = $('pane-output');
           out.append(h('div', { class: 'l ' + lvl }, h('span', { class: 'src', text: '[flow] ' }), msg));
           out.scrollTop = out.scrollHeight;
-        },
-        onSaveFile: (path, text) => cmd('fs.write', { path, text }),
-        onLoadFile: (path) => { const r = ed.command('fs.read', { path }); return r.ok ? r.text : null; },
-        onRunNode: (type, val) => {
-          const selId = snap && snap.selection;
-          const selNode = selId && snap.nodes ? snap.nodes.find((n) => n.id === selId) : null;
-          const cur = (snap && snap.inspector && snap.inspector.kind === 'node') ? snap.inspector : null;
-          if (type === 'GetPosition') return cur ? cur.position.slice() : [0, 0, 0];
-          if (type === 'SpawnNode' && val && val.type) {
-            cmd('node.create', { type: val.type, name: val.name || val.type, parent: selId || 0 });
-            return;
-          }
-          if (!selId) return;
-          if (type === 'SetPosition' && Array.isArray(val)) {
-            cmd('node.set_transform', { id: selId, position: val });
-          } else if (type === 'MoveBy' && Array.isArray(val) && cur) {
-            cmd('node.set_transform', { id: selId, position: [cur.position[0] + val[0], cur.position[1] + val[1], cur.position[2] + val[2]] });
-          } else if (type === 'SetRotation' && Array.isArray(val)) {
-            cmd('node.set_transform', { id: selId, rotation: val });
-          } else if (type === 'RotateBy' && Array.isArray(val) && cur) {
-            cmd('node.set_transform', { id: selId, rotation: [cur.rotation[0] + val[0], cur.rotation[1] + val[1], cur.rotation[2] + val[2]] });
-          } else if (type === 'SetScale' && Array.isArray(val)) {
-            cmd('node.set_transform', { id: selId, scale: val });
-          } else if (type === 'SetColor' && typeof val === 'string') {
-            const presets = { red: [0.95, 0.28, 0.26], green: [0.3, 0.85, 0.45], blue: [0.28, 0.62, 0.96], gold: [0.96, 0.76, 0.22], yellow: [0.98, 0.86, 0.28], orange: [0.95, 0.55, 0.22], purple: [0.72, 0.44, 0.96], cyan: [0.24, 0.88, 0.96], white: [0.96, 0.97, 0.99] };
-            const col = presets[val.toLowerCase()];
-            if (col) cmd('node.set_property', { id: selId, key: 'color', value: col });
-            else if (/^#?[0-9a-f]{6}$/i.test(val)) {
-              const hx = val.replace('#', '');
-              cmd('node.set_property', { id: selId, key: 'color', value: [parseInt(hx.slice(0, 2), 16) / 255, parseInt(hx.slice(2, 4), 16) / 255, parseInt(hx.slice(4, 6), 16) / 255] });
-            }
-          } else if (type === 'SetVisible') {
-            cmd('node.set_property', { id: selId, key: 'visible', value: !!val });
-          } else if (type === 'DestroyNode' && selNode) {
-            cmd('node.delete', { id: selId });
-          } else if (type === 'SetUIText') {
-            cmd('node.set_property', { id: selId, key: 'text', value: String(val) });
-          } else if (type === 'SetUIValue') {
-            cmd('node.set_property', { id: selId, key: 'value', value: Number(val) || 0 });
-          }
-        },
-        onExportScript: (codeText) => {
-          const path = 'res://scripts/flow_generated.fms';
-          cmd('fs.write', { path, text: codeText });
-          cmd('mode.script');
-          if (typeof openFileScript === 'function') openFileScript(path);
-          else {
-            setCodeValue(codeText);
-            ui.scriptDirty = false;
-            checkScript();
-          }
-          toast('Exported FM Flow → ' + path);
+          if (lvl === 'error') toast(msg);
         },
       });
     }
@@ -2974,30 +3025,6 @@
         selectionName: () => (snap && snap.inspector && snap.inspector.name) || 'the selected node',
       });
     }
-    if (window.FMMaterialCraftNodes && window.FMMaterialCraft && $('mcnodews') && !mcNodes) {
-      mcNodes = window.FMMaterialCraftNodes.create($('mcnodews'), {
-        loadBridge: () => window.FMMaterialCraft.load(),
-        loadTextureCraft: () => (window.FMTextureCraft ? window.FMTextureCraft.load() : Promise.reject(new Error('js/texturecraft-bridge.js is not loaded'))),
-        getSnapshot: () => snap,
-        cmd: (id, args) => ed.command(id, args),
-        refresh: () => refresh(),
-        onToast: (m) => toast(m),
-        // MaterialCraft maps -> C++ LayeredMaterial source (ABI v4). Throws the exact C++ error.
-        setSourcePlane: (id, channel, side, rgba) => {
-          if (!ed || typeof ed.materialSetSource !== 'function') throw new Error('this engine build has no material source upload (ABI < 4)');
-          return ed.materialSetSource(id, channel, side, rgba);
-        },
-        writeFile: (path, bytes) => { const r = ed.command('fs.write', { path, base64: b64(bytes) }); refresh(); return r; },
-        readFile: (path) => {
-          const r = ed.command('fs.read', { path, base64: true });
-          if (!r.ok) throw new Error(r.error);
-          const bin = atob(r.base64);
-          const out = new Uint8Array(bin.length);
-          for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-          return out;
-        },
-      });
-    }
     document.querySelectorAll('#matbar [data-mattab]').forEach((b) => {
       b.onclick = () => {
         const prev = matTab;
@@ -3017,19 +3044,27 @@
   // ---------------------------------------------------------------- boot
   async function boot() {
     try {
+      // The C++ editor (Wasm) is the only engine. There is no JS fallback: if the
+      // module cannot be loaded, the exact loader error is shown and the editor stops.
       try {
         ed = await FMWasm.load(WASM_URL, {
           onProgress: (m) => { $('boot-status').textContent = m; bootLog('info', m); },
           onStdout: (l) => console.log('[fm]', l),
           onStderr: (l) => console.warn('[fm]', l),
         });
-        const man = ed.abiManifest();
-        bootLog('info', 'C++ module: ABI ' + man.abi + ', ' + man.editor + ', ' + man.toolchain + ', RHI ' + man.rhi + ', WebAudio ' + man.webaudio);
       } catch (wasmErr) {
-        if (!window.FMJsEngine) throw wasmErr;
-        bootLog('warning', 'Native C++ Wasm module not found (' + wasmErr.message.split('.')[0] + '). Starting FM Engine open-source web host…');
-        ed = window.FMJsEngine.create();
+        const why = (wasmErr && wasmErr.message) ? wasmErr.message : String(wasmErr);
+        bootLog('error', 'C++ Wasm module failed to load from ' + WASM_URL + ': ' + why);
+        bootLog('info', 'Build it with: bash web-preview/build-wasm.sh  (writes web-preview/wasm/fm_engine.js)');
+        const err = new Error('FM Engine C++ Wasm module failed to load (' + WASM_URL + '): ' + why);
+        if (wasmErr && wasmErr.stack) err.stack = err.message + '\n' + wasmErr.stack;
+        throw err;
       }
+      const man = ed.abiManifest();
+      bootLog('info', 'C++ module: ABI ' + man.abi + ', ' + man.editor + ', ' + man.toolchain + ', RHI ' + man.rhi + ', WebAudio ' + man.webaudio);
+      // Viewport materials are baked by C++ LayeredMaterial::bakeChannels (seamless, per-cell variation,
+      // relief-driven masks) — the same maps the material editor and the exporter see.
+      if (typeof ed.materialBake === 'function') window.FMMaterialBaker = (id, size) => ed.materialBake(id, size);
       const vendor = await waitForVendor(3500);
       if (vendor && ed.setPhysicsAdapterFactory) {
         ed.setPhysicsAdapterFactory((backend, opts) => vendor.createPhysicsAdapter(backend, opts));

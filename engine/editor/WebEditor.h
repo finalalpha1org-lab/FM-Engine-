@@ -34,14 +34,19 @@
 #include "ProjectManager.h"
 #include "Studio.h"
 #include "Viewport.h"
+#include "FlowDocument.h"
 #include "../material/LayeredMaterial.h"
+#include "../physics/api/PhysicsWorld.h"
 #include "../rendering/PrimitiveMeshes.h"
+#include "../rendering/SPHFluid3D.h"
+#include "../rendering/OceanFFT.h"
 #include "../scripting/ScriptInterpreter.h"
 #include "../../shared/Json.h"
 
 #include <algorithm>
 #include <array>
 #include <cctype>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -523,9 +528,9 @@ inline const std::vector<NodeTypeInfo>& nodeTypes() {
         {"GPUParticlesCollisionSphere3D", "Node3D", "3D", "", "none", "Sphere bounce collider for GPU particles."},
         {"RibbonTrail3D", "Node3D", "3D", "", "none", "Motion-history ribbon trail for projectiles & swords."},
         {"BeamEffect3D", "Node3D", "3D", "", "none", "Procedural laser/lightning beam VFX."},
-        {"FluidVolume3D", "Node3D", "3D", "", "none", "GPU fluid/smoke simulation volume (GPUFluidSimulation.h)."},
+        {"FluidVolume3D", "Node3D", "3D", "", "none", "SPH liquid in a box container: double-density pressure, viscosity, foam/spray/bubbles (SPHFluid3D.h)."},
         {"Terrain3D", "Node3D", "3D", "plane", "none", "Heightmap chunked 3D terrain (rendering/Terrain.h)."},
-        {"Water3D", "Node3D", "3D", "plane", "none", "Stylized/reflective 3D water surface (rendering/Water.h)."},
+        {"Water3D", "Node3D", "3D", "", "none", "FFT ocean: TMA spectrum, choppy waves, Jacobian foam, fresnel/SSS shading (OceanFFT.h)."},
         {"Decal", "Node3D", "3D", "quad", "none", "Projected 3D surface decal (rendering/Decal.h)."},
         {"Hair3D", "Node3D", "3D", "", "none", "Strand-based 3D hair/fur renderer (rendering/Hair.h)."},
         {"OccluderInstance3D", "Node3D", "3D", "", "none", "Hi-Z / software occlusion blocker (rendering/Occlusion.h)."},
@@ -927,179 +932,191 @@ inline const char* nodeTypeGroup(const std::string& type) {
 
 // Built-in signals per class (Godot 4.x + real FM engine/ callback names), inherited down the chain.
 inline std::vector<std::string> nodeSignals(const std::string& type) {
+    // One row per class: the first row naming t wins, exactly like the if / else-if chain
+    // it replaces (168 links, past MSVC's block nesting limit: error C1061). Unused slots are null.
+    struct SignalRow { const char* types[8]; const char* signals[9]; };
+    static const SignalRow kSignals[] = {
+        {{"Node"}, {"ready", "renamed", "child_entered_tree", "child_exiting_tree", "child_order_changed", "tree_entered", "tree_exiting", "process_frame"}},
+        {{"Timer"}, {"timeout"}},
+        {{"SignalBus"}, {"signal_dispatched"}},
+        {{"EventQueueNode"}, {"event_queued", "event_processed"}},
+        {{"ResourcePreloader"}, {"resource_loaded", "preload_completed"}},
+        {{"InputMapNode"}, {"action_pressed", "action_released", "mapping_changed"}},
+        {{"GamepadNode"}, {"joy_connected", "joy_disconnected", "button_pressed", "axis_changed"}},
+        {{"TouchGestureNode"}, {"swipe", "pinch", "double_tap", "long_press"}},
+        {{"ReplayRecorderNode"}, {"recording_started", "recording_stopped", "playback_finished"}},
+        {{"SceneManager"}, {"scene_state_changed", "scene_loaded", "scene_unloaded", "stream_completed"}},
+        {{"SaveGameNode", "CloudSaveNode"}, {"save_completed", "load_completed", "save_failed"}},
+        {{"LocalizationNode"}, {"locale_changed"}},
+        {{"HTTPRequest"}, {"request_completed", "request_failed", "progress_changed"}},
+        {{"HTTPClient"}, {"connected", "response_received", "request_failed"}},
+        {{"TCPServer", "UDPServer"}, {"client_connected", "packet_received"}},
+        {{"PacketPeer"}, {"packet_received", "connection_changed"}},
+        {{"MultiplayerAPI"}, {"connected_to_server", "connection_failed", "peer_connected", "peer_disconnected", "server_disconnected"}},
+        {{"WebSocketClient"}, {"connected", "disconnected", "message_received", "error_occurred"}},
+        {{"WebSocketServer"}, {"client_connected", "client_disconnected", "message_received"}},
+        {{"WebRTCPeerNode"}, {"peer_ready", "data_received", "connection_failed"}},
+        {{"MultiplayerSpawner"}, {"spawned", "despawned"}},
+        {{"MultiplayerSynchronizer"}, {"synchronized", "delta_synchronized", "state_updated"}},
+        {{"DedicatedServerNode"}, {"peer_connected", "peer_disconnected", "server_started", "server_stopped"}},
+        {{"LobbyNode"}, {"lobby_created", "player_joined", "player_left", "lobby_ready"}},
+        {{"MatchmakingNode"}, {"match_found", "queue_cancelled", "match_failed"}},
+        {{"VoiceChatNode"}, {"speaking_started", "speaking_stopped", "muted_changed"}},
+        {{"LeaderboardNode"}, {"scores_loaded", "score_submitted"}},
+        {{"AnimationPlayer"}, {"animation_started", "animation_finished", "animation_changed", "finished"}},
+        {{"AnimationTree"}, {"state_changed", "transition_started", "transition_finished", "animation_finished"}},
+        {{"Tween"}, {"started", "step_finished", "loop_finished", "finished"}},
+        {{"CutscenePlayer", "TimelinePlayer", "SequencerNode"}, {"started", "stopped", "paused", "resumed", "finished", "track_fired", "time_changed"}},
+        {{"AnimationEventNode"}, {"event_fired"}},
+        {{"MotionMatcher"}, {"pose_matched"}},
+        {{"AudioStreamPlayer", "AudioStreamPlayer3D", "AudioStreamPlayer2D"}, {"started", "stopped", "paused", "resumed", "finished", "loop_finished", "clip_changed"}},
+        {{"MusicPlayer"}, {"state_changed", "track_started", "track_stopped", "transition_complete"}},
+        {{"AudioBusNode"}, {"volume_changed", "muted_changed"}},
+        {{"AudioEffectNode"}, {"parameter_changed", "bypass_changed"}},
+        {{"AudioEffectRecord"}, {"recording_started", "recording_stopped"}},
+        {{"AudioEffectCapture"}, {"buffer_ready"}},
+        {{"AudioSpectrumAnalyzer"}, {"beat_detected"}},
+        {{"VideoPlayer", "VideoStreamPlayer"}, {"playback_started", "playback_stopped", "finished"}},
+        {{"Viewport", "SubViewport", "SubViewport3D"}, {"size_changed", "gui_focus_changed"}},
+        {{"CanvasItem"}, {"draw", "visibility_changed", "item_rect_changed", "hidden"}},
+        {{"SceneTreeTimer"}, {"timeout"}},
+        {{"ResourceNode"}, {"changed", "setup_local_to_scene_requested"}},
+        {{"PerformanceMonitor"}, {"sample_updated"}},
+        {{"ConsoleNode"}, {"command_executed", "output_logged"}},
+        {{"EditorPluginNode"}, {"scene_changed", "selection_changed"}},
+        {{"FileAccessNode", "ConfigFileNode", "JSONStoreNode"}, {"file_loaded", "file_saved", "io_error"}},
+        {{"WorkerThreadPoolNode"}, {"task_completed", "task_failed"}},
+        {{"ExpressionNode"}, {"evaluated", "parse_error"}},
+        {{"UndoRedoNode"}, {"history_changed", "undone", "redone"}},
+        {{"AnalyticsNode"}, {"event_sent"}},
+        {{"CrashReporterNode"}, {"report_captured"}},
+        {{"ModLoaderNode"}, {"mod_loaded", "mod_unloaded"}},
+        {{"WorldEnvironment", "WeatherEnvironment", "ProceduralSkyNode", "PostProcessNode", "ShaderGlobalsNode"}, {"environment_changed"}},
+        {{"TimeOfDayNode"}, {"environment_changed", "dawn_started", "dusk_started", "day_changed"}},
+        {{"WorldPartition", "ProceduralWorld"}, {"cell_loaded", "cell_unloaded", "world_generated"}},
+        {{"SpawnerNode", "WaveSpawnerNode"}, {"entity_spawned", "wave_started", "wave_cleared"}},
+        {{"PoolManagerNode"}, {"pool_expanded", "item_acquired", "item_released"}},
+        {{"GameStateNode"}, {"game_state_changed", "match_started", "match_ended"}},
+        {{"DialogueNode"}, {"dialogue_started", "dialogue_ended", "text_changed", "branch_selected"}},
+        {{"QuestNode", "ObjectiveNode"}, {"quest_started", "quest_completed", "quest_failed", "objective_updated"}},
+        {{"CombatNode"}, {"damage_taken", "health_changed", "combo_changed", "hit_landed", "died"}},
+        {{"StatusEffectsNode"}, {"effect_applied", "effect_removed", "dot_damage", "regen_heal"}},
+        {{"StatsNode"}, {"stat_changed", "modifier_added", "modifier_removed"}},
+        {{"InventoryNode"}, {"item_added", "item_removed", "item_equipped", "inventory_changed"}},
+        {{"LootTableNode"}, {"loot_rolled"}},
+        {{"LootDropNode"}, {"picked_up", "expired"}},
+        {{"DamageDealerNode"}, {"damage_dealt"}},
+        {{"HurtboxNode"}, {"hit_received", "invulnerability_ended"}},
+        {{"ComboTrackerNode"}, {"combo_step", "combo_broken"}},
+        {{"ScoreManagerNode"}, {"score_changed", "high_score_beaten"}},
+        {{"CraftingNode"}, {"item_crafted", "recipe_unlocked"}},
+        {{"EconomyNode"}, {"balance_changed", "purchase_completed", "purchase_failed"}},
+        {{"SkillProgressionNode"}, {"xp_gained", "level_up", "skill_unlocked"}},
+        {{"FactionNode"}, {"reputation_changed"}},
+        {{"AchievementNode"}, {"achievement_unlocked", "progress_updated"}},
+        {{"ProjectileManagerNode"}, {"projectile_fired", "projectile_impact"}},
+        {{"StateMachineNode"}, {"state_entered", "state_exited", "transition_completed"}},
+        {{"BehaviorTreeNode"}, {"tick_completed", "node_succeeded", "node_failed"}},
+        {{"UtilityAINode", "GOAPAgentNode"}, {"plan_changed", "action_selected"}},
+        {{"SteeringControllerNode", "CrowdManagerNode"}, {"steering_updated"}},
+        {{"BlackboardNode"}, {"value_changed"}},
+        {{"AIPerceptionNode"}, {"target_sensed", "target_lost", "sound_heard"}},
+        {{"PathfinderNode"}, {"path_computed", "path_failed"}},
+        {{"Node3D", "Node2D"}, {"visibility_changed", "transform_changed"}},
+        {{"VisualInstance3D", "GeometryInstance3D"}, {"material_changed"}},
+        {{"CSGShape3D"}, {"csg_rebuilt"}},
+        {{"Light3D", "Light2D"}, {"light_changed"}},
+        {{"VisibleOnScreenNotifier3D", "VisibleOnScreenNotifier2D"}, {"screen_entered", "screen_exited"}},
+        {{"Checkpoint3D", "Checkpoint2D"}, {"checkpoint_reached"}},
+        {{"Portal3D"}, {"entity_teleported"}},
+        {{"LODGroup3D"}, {"lod_changed"}},
+        {{"GridMap"}, {"cell_changed", "map_rebuilt"}},
+        {{"CollisionObject3D", "CollisionObject2D"}, {"input_event", "mouse_entered", "mouse_exited"}},
+        {{"PhysicsBody3D", "PhysicsBody2D"}, {"body_entered", "body_exited"}},
+        {{"StaticBody3D", "StaticBody2D", "AnimatableBody3D", "AnimatableBody2D", "SoftBody3D", "Cloth3D", "SpringPlatform2D"}, {"body_entered", "body_exited", "input_event"}},
+        {{"RigidBody3D", "RigidBody2D"}, {"body_entered", "body_exited", "sleeping_state_changed", "input_event"}},
+        {{"CharacterBody3D", "CharacterBody2D"}, {"body_entered", "body_exited", "grounded_changed", "jumped"}},
+        {{"VehicleBody3D"}, {"body_entered", "body_exited", "wheel_slip_changed"}},
+        {{"Destructible3D"}, {"fractured", "piece_detached", "body_entered"}},
+        {{"Ragdoll3D"}, {"ragdoll_activated", "body_entered"}},
+        {{"Area3D", "Area2D"}, {"body_entered", "body_exited", "area_entered", "area_exited", "mouse_entered", "mouse_exited"}},
+        {{"Joint3D", "Joint2D"}, {"joint_broken"}},
+        {{"RayCast3D", "RayCast2D", "ShapeCast3D", "ShapeCast2D"}, {"hit_changed", "target_entered", "target_exited"}},
+        {{"Camera3D"}, {"current_changed", "shake_finished"}},
+        {{"CameraShake3D", "ScreenShake2D"}, {"shake_started", "shake_finished"}},
+        {{"Camera2D"}, {"current_changed", "zoom_changed"}},
+        {{"DirectionalLight3D", "PointLight3D", "SpotLight3D", "PointLight2D", "DirectionalLight2D"}, {"light_changed"}},
+        {{"GPUParticles3D", "CPUParticles3D", "CPUParticles2D", "GPUParticles2D"}, {"emission_started", "finished"}},
+        {{"Terrain3D"}, {"chunk_loaded", "height_changed"}},
+        {{"Path3D", "Path2D"}, {"curve_changed"}},
+        {{"PathFollow3D", "PathFollow2D"}, {"path_completed"}},
+        {{"NavigationRegion3D", "NavigationRegion2D"}, {"navigation_mesh_changed", "bake_finished"}},
+        {{"NavigationAgent3D", "NavigationAgent2D"}, {"target_reached", "path_changed", "navigation_finished", "velocity_computed", "link_reached"}},
+        {{"NavigationLink3D", "NavigationLink2D"}, {"link_traversed"}},
+        {{"Skeleton3D", "Skeleton2D"}, {"pose_updated"}},
+        {{"SkeletonModifier3D", "SkeletonModification2D"}, {"modification_processed"}},
+        {{"IKSolver3D"}, {"target_reached"}},
+        {{"BlendShape3D"}, {"weight_changed"}},
+        {{"AudioOcclusion3D"}, {"occlusion_changed"}},
+        {{"AudioReverbZone3D"}, {"zone_entered", "zone_exited"}},
+        {{"XROrigin3D"}, {"session_started", "session_ended"}},
+        {{"XRController3D"}, {"button_pressed", "button_released", "trigger_changed"}},
+        {{"XRAnchor3D"}, {"anchor_updated", "anchor_lost"}},
+        {{"OpenXRHand", "OpenXRFaceTracker"}, {"tracking_updated"}},
+        {{"Sprite2D", "Sprite3D"}, {"texture_changed"}},
+        {{"AnimatedSprite2D", "AnimatedSprite3D"}, {"animation_changed", "animation_finished", "frame_changed"}},
+        {{"TileMap2D"}, {"cell_changed", "map_rebuilt"}},
+        {{"TouchScreenButton"}, {"pressed", "released"}},
+        {{"TouchJoystick2D", "VirtualJoystickUI"}, {"axis_changed", "released"}},
+        {{"CanvasLayer"}, {"visibility_changed"}},
+        {{"Control"}, {"visibility_changed", "mouse_entered", "mouse_exited", "focus_entered", "focus_exited", "resized", "gui_input", "minimum_size_changed"}},
+        {{"BaseButton", "Button"}, {"pressed", "button_down", "button_up", "toggled"}},
+        {{"Range"}, {"value_changed", "changed"}},
+        {{"Container"}, {"sort_children"}},
+        {{"ColorPicker"}, {"color_changed", "preset_added", "preset_removed"}},
+        {{"CheckBox"}, {"toggled"}},
+        {{"HSlider", "VSlider", "Slider2D"}, {"value_changed", "drag_started", "drag_ended"}},
+        {{"HScrollBar", "VScrollBar", "SpinBox", "ProgressBar"}, {"value_changed"}},
+        {{"TabContainer"}, {"tab_changed", "tab_selected"}},
+        {{"SplitContainer"}, {"dragged"}},
+        {{"FoldableContainer"}, {"folding_changed"}},
+        {{"LineEdit"}, {"text_changed", "text_submitted"}},
+        {{"TextEdit"}, {"text_changed", "caret_changed"}},
+        {{"CodeEdit"}, {"breakpoint_toggled", "symbol_lookup"}},
+        {{"Label", "RichTextLabel"}, {"text_changed", "meta_clicked"}},
+        {{"OptionButton"}, {"item_selected", "item_focused"}},
+        {{"ColorPickerButton"}, {"color_changed", "popup_closed"}},
+        {{"ItemList"}, {"item_selected", "item_activated"}},
+        {{"Tree"}, {"item_selected", "item_collapsed", "item_activated"}},
+        {{"GraphEdit"}, {"connection_request", "disconnection_request", "node_selected"}},
+        {{"GraphNode"}, {"dragged", "resize_request", "close_request"}},
+        {{"CarouselContainer"}, {"slide_changed"}},
+        {{"ToastNotification", "Snackbar"}, {"shown", "dismissed", "action_clicked"}},
+        {{"KeybindButton"}, {"binding_changed"}},
+        {{"CurveEditor", "GradientEditor"}, {"curve_changed"}},
+        {{"TimelineControl"}, {"scrubbed", "keyframe_selected"}},
+        {{"DialogBoxUI"}, {"choice_selected", "dialogue_finished"}},
+        {{"InventoryGridUI"}, {"slot_clicked", "item_dropped"}},
+        {{"ChatBoxUI"}, {"message_submitted"}},
+        {{"Popup"}, {"about_to_popup", "popup_hide"}},
+        {{"PopupMenu"}, {"id_pressed", "index_pressed"}},
+        {{"Window"}, {"close_requested", "size_changed", "about_to_popup"}},
+        {{"AcceptDialog"}, {"confirmed"}},
+        {{"ConfirmationDialog"}, {"canceled"}},
+        {{"FileDialog"}, {"file_selected", "dir_selected"}},
+    };
     std::vector<std::string> out;
     std::vector<const NodeTypeInfo*> chain;
     for (const NodeTypeInfo* i = findNodeType(type); i; i = (*i->base ? findNodeType(i->base) : nullptr)) chain.push_back(i);
     for (auto it = chain.rbegin(); it != chain.rend(); ++it) {
         std::string t = (*it)->type;
-        if (t == "Node") out.insert(out.end(), {"ready", "renamed", "child_entered_tree", "child_exiting_tree", "child_order_changed", "tree_entered", "tree_exiting", "process_frame"});
-        else if (t == "Timer") out.push_back("timeout");
-        else if (t == "SignalBus") out.push_back("signal_dispatched");
-        else if (t == "EventQueueNode") out.insert(out.end(), {"event_queued", "event_processed"});
-        else if (t == "ResourcePreloader") out.insert(out.end(), {"resource_loaded", "preload_completed"});
-        else if (t == "InputMapNode") out.insert(out.end(), {"action_pressed", "action_released", "mapping_changed"});
-        else if (t == "GamepadNode") out.insert(out.end(), {"joy_connected", "joy_disconnected", "button_pressed", "axis_changed"});
-        else if (t == "TouchGestureNode") out.insert(out.end(), {"swipe", "pinch", "double_tap", "long_press"});
-        else if (t == "ReplayRecorderNode") out.insert(out.end(), {"recording_started", "recording_stopped", "playback_finished"});
-        else if (t == "SceneManager") out.insert(out.end(), {"scene_state_changed", "scene_loaded", "scene_unloaded", "stream_completed"});
-        else if (t == "SaveGameNode" || t == "CloudSaveNode") out.insert(out.end(), {"save_completed", "load_completed", "save_failed"});
-        else if (t == "LocalizationNode") out.push_back("locale_changed");
-        else if (t == "HTTPRequest") out.insert(out.end(), {"request_completed", "request_failed", "progress_changed"});
-        else if (t == "HTTPClient") out.insert(out.end(), {"connected", "response_received", "request_failed"});
-        else if (t == "TCPServer" || t == "UDPServer") out.insert(out.end(), {"client_connected", "packet_received"});
-        else if (t == "PacketPeer") out.insert(out.end(), {"packet_received", "connection_changed"});
-        else if (t == "MultiplayerAPI") out.insert(out.end(), {"connected_to_server", "connection_failed", "peer_connected", "peer_disconnected", "server_disconnected"});
-        else if (t == "WebSocketClient") out.insert(out.end(), {"connected", "disconnected", "message_received", "error_occurred"});
-        else if (t == "WebSocketServer") out.insert(out.end(), {"client_connected", "client_disconnected", "message_received"});
-        else if (t == "WebRTCPeerNode") out.insert(out.end(), {"peer_ready", "data_received", "connection_failed"});
-        else if (t == "MultiplayerSpawner") out.insert(out.end(), {"spawned", "despawned"});
-        else if (t == "MultiplayerSynchronizer") out.insert(out.end(), {"synchronized", "delta_synchronized", "state_updated"});
-        else if (t == "DedicatedServerNode") out.insert(out.end(), {"peer_connected", "peer_disconnected", "server_started", "server_stopped"});
-        else if (t == "LobbyNode") out.insert(out.end(), {"lobby_created", "player_joined", "player_left", "lobby_ready"});
-        else if (t == "MatchmakingNode") out.insert(out.end(), {"match_found", "queue_cancelled", "match_failed"});
-        else if (t == "VoiceChatNode") out.insert(out.end(), {"speaking_started", "speaking_stopped", "muted_changed"});
-        else if (t == "LeaderboardNode") out.insert(out.end(), {"scores_loaded", "score_submitted"});
-        else if (t == "AnimationPlayer") out.insert(out.end(), {"animation_started", "animation_finished", "animation_changed", "finished"});
-        else if (t == "AnimationTree") out.insert(out.end(), {"state_changed", "transition_started", "transition_finished", "animation_finished"});
-        else if (t == "Tween") out.insert(out.end(), {"started", "step_finished", "loop_finished", "finished"});
-        else if (t == "CutscenePlayer" || t == "TimelinePlayer" || t == "SequencerNode") out.insert(out.end(), {"started", "stopped", "paused", "resumed", "finished", "track_fired", "time_changed"});
-        else if (t == "AnimationEventNode") out.push_back("event_fired");
-        else if (t == "MotionMatcher") out.push_back("pose_matched");
-        else if (t == "AudioStreamPlayer" || t == "AudioStreamPlayer3D" || t == "AudioStreamPlayer2D") out.insert(out.end(), {"started", "stopped", "paused", "resumed", "finished", "loop_finished", "clip_changed"});
-        else if (t == "MusicPlayer") out.insert(out.end(), {"state_changed", "track_started", "track_stopped", "transition_complete"});
-        else if (t == "AudioBusNode") out.insert(out.end(), {"volume_changed", "muted_changed"});
-        else if (t == "AudioEffectNode") out.insert(out.end(), {"parameter_changed", "bypass_changed"});
-        else if (t == "AudioEffectRecord") out.insert(out.end(), {"recording_started", "recording_stopped"});
-        else if (t == "AudioEffectCapture") out.push_back("buffer_ready");
-        else if (t == "AudioSpectrumAnalyzer") out.push_back("beat_detected");
-        else if (t == "VideoPlayer" || t == "VideoStreamPlayer") out.insert(out.end(), {"playback_started", "playback_stopped", "finished"});
-        else if (t == "Viewport" || t == "SubViewport" || t == "SubViewport3D") out.insert(out.end(), {"size_changed", "gui_focus_changed"});
-        else if (t == "CanvasItem") out.insert(out.end(), {"draw", "visibility_changed", "item_rect_changed", "hidden"});
-        else if (t == "SceneTreeTimer") out.push_back("timeout");
-        else if (t == "ResourceNode") out.insert(out.end(), {"changed", "setup_local_to_scene_requested"});
-        else if (t == "PerformanceMonitor") out.push_back("sample_updated");
-        else if (t == "ConsoleNode") out.insert(out.end(), {"command_executed", "output_logged"});
-        else if (t == "EditorPluginNode") out.insert(out.end(), {"scene_changed", "selection_changed"});
-        else if (t == "FileAccessNode" || t == "ConfigFileNode" || t == "JSONStoreNode") out.insert(out.end(), {"file_loaded", "file_saved", "io_error"});
-        else if (t == "WorkerThreadPoolNode") out.insert(out.end(), {"task_completed", "task_failed"});
-        else if (t == "ExpressionNode") out.insert(out.end(), {"evaluated", "parse_error"});
-        else if (t == "UndoRedoNode") out.insert(out.end(), {"history_changed", "undone", "redone"});
-        else if (t == "AnalyticsNode") out.push_back("event_sent");
-        else if (t == "CrashReporterNode") out.push_back("report_captured");
-        else if (t == "ModLoaderNode") out.insert(out.end(), {"mod_loaded", "mod_unloaded"});
-        else if (t == "WorldEnvironment" || t == "WeatherEnvironment" || t == "ProceduralSkyNode" || t == "PostProcessNode" || t == "ShaderGlobalsNode") out.push_back("environment_changed");
-        else if (t == "TimeOfDayNode") out.insert(out.end(), {"environment_changed", "dawn_started", "dusk_started", "day_changed"});
-        else if (t == "WorldPartition" || t == "ProceduralWorld") out.insert(out.end(), {"cell_loaded", "cell_unloaded", "world_generated"});
-        else if (t == "SpawnerNode" || t == "WaveSpawnerNode") out.insert(out.end(), {"entity_spawned", "wave_started", "wave_cleared"});
-        else if (t == "PoolManagerNode") out.insert(out.end(), {"pool_expanded", "item_acquired", "item_released"});
-        else if (t == "GameStateNode") out.insert(out.end(), {"game_state_changed", "match_started", "match_ended"});
-        else if (t == "DialogueNode") out.insert(out.end(), {"dialogue_started", "dialogue_ended", "text_changed", "branch_selected"});
-        else if (t == "QuestNode" || t == "ObjectiveNode") out.insert(out.end(), {"quest_started", "quest_completed", "quest_failed", "objective_updated"});
-        else if (t == "CombatNode") out.insert(out.end(), {"damage_taken", "health_changed", "combo_changed", "hit_landed", "died"});
-        else if (t == "StatusEffectsNode") out.insert(out.end(), {"effect_applied", "effect_removed", "dot_damage", "regen_heal"});
-        else if (t == "StatsNode") out.insert(out.end(), {"stat_changed", "modifier_added", "modifier_removed"});
-        else if (t == "InventoryNode") out.insert(out.end(), {"item_added", "item_removed", "item_equipped", "inventory_changed"});
-        else if (t == "LootTableNode") out.push_back("loot_rolled");
-        else if (t == "LootDropNode") out.insert(out.end(), {"picked_up", "expired"});
-        else if (t == "DamageDealerNode") out.push_back("damage_dealt");
-        else if (t == "HurtboxNode") out.insert(out.end(), {"hit_received", "invulnerability_ended"});
-        else if (t == "ComboTrackerNode") out.insert(out.end(), {"combo_step", "combo_broken"});
-        else if (t == "ScoreManagerNode") out.insert(out.end(), {"score_changed", "high_score_beaten"});
-        else if (t == "CraftingNode") out.insert(out.end(), {"item_crafted", "recipe_unlocked"});
-        else if (t == "EconomyNode") out.insert(out.end(), {"balance_changed", "purchase_completed", "purchase_failed"});
-        else if (t == "SkillProgressionNode") out.insert(out.end(), {"xp_gained", "level_up", "skill_unlocked"});
-        else if (t == "FactionNode") out.push_back("reputation_changed");
-        else if (t == "AchievementNode") out.insert(out.end(), {"achievement_unlocked", "progress_updated"});
-        else if (t == "ProjectileManagerNode") out.insert(out.end(), {"projectile_fired", "projectile_impact"});
-        else if (t == "StateMachineNode") out.insert(out.end(), {"state_entered", "state_exited", "transition_completed"});
-        else if (t == "BehaviorTreeNode") out.insert(out.end(), {"tick_completed", "node_succeeded", "node_failed"});
-        else if (t == "UtilityAINode" || t == "GOAPAgentNode") out.insert(out.end(), {"plan_changed", "action_selected"});
-        else if (t == "SteeringControllerNode" || t == "CrowdManagerNode") out.push_back("steering_updated");
-        else if (t == "BlackboardNode") out.push_back("value_changed");
-        else if (t == "AIPerceptionNode") out.insert(out.end(), {"target_sensed", "target_lost", "sound_heard"});
-        else if (t == "PathfinderNode") out.insert(out.end(), {"path_computed", "path_failed"});
-        else if (t == "Node3D" || t == "Node2D") out.insert(out.end(), {"visibility_changed", "transform_changed"});
-        else if (t == "VisualInstance3D" || t == "GeometryInstance3D") out.push_back("material_changed");
-        else if (t == "CSGShape3D") out.push_back("csg_rebuilt");
-        else if (t == "Light3D" || t == "Light2D") out.push_back("light_changed");
-        else if (t == "VisibleOnScreenNotifier3D" || t == "VisibleOnScreenNotifier2D") out.insert(out.end(), {"screen_entered", "screen_exited"});
-        else if (t == "Checkpoint3D" || t == "Checkpoint2D") out.push_back("checkpoint_reached");
-        else if (t == "Portal3D") out.push_back("entity_teleported");
-        else if (t == "LODGroup3D") out.push_back("lod_changed");
-        else if (t == "GridMap") out.insert(out.end(), {"cell_changed", "map_rebuilt"});
-        else if (t == "CollisionObject3D" || t == "CollisionObject2D") out.insert(out.end(), {"input_event", "mouse_entered", "mouse_exited"});
-        else if (t == "PhysicsBody3D" || t == "PhysicsBody2D") out.insert(out.end(), {"body_entered", "body_exited"});
-        else if (t == "StaticBody3D" || t == "StaticBody2D" || t == "AnimatableBody3D" || t == "AnimatableBody2D" || t == "SoftBody3D" || t == "Cloth3D" || t == "SpringPlatform2D") out.insert(out.end(), {"body_entered", "body_exited", "input_event"});
-        else if (t == "RigidBody3D" || t == "RigidBody2D") out.insert(out.end(), {"body_entered", "body_exited", "sleeping_state_changed", "input_event"});
-        else if (t == "CharacterBody3D" || t == "CharacterBody2D") out.insert(out.end(), {"body_entered", "body_exited", "grounded_changed", "jumped"});
-        else if (t == "VehicleBody3D") out.insert(out.end(), {"body_entered", "body_exited", "wheel_slip_changed"});
-        else if (t == "Destructible3D") out.insert(out.end(), {"fractured", "piece_detached", "body_entered"});
-        else if (t == "Ragdoll3D") out.insert(out.end(), {"ragdoll_activated", "body_entered"});
-        else if (t == "Area3D" || t == "Area2D") out.insert(out.end(), {"body_entered", "body_exited", "area_entered", "area_exited", "mouse_entered", "mouse_exited"});
-        else if (t == "Joint3D" || t == "Joint2D") out.push_back("joint_broken");
-        else if (t == "RayCast3D" || t == "RayCast2D" || t == "ShapeCast3D" || t == "ShapeCast2D") out.insert(out.end(), {"hit_changed", "target_entered", "target_exited"});
-        else if (t == "Camera3D") out.insert(out.end(), {"current_changed", "shake_finished"});
-        else if (t == "CameraShake3D" || t == "ScreenShake2D") out.insert(out.end(), {"shake_started", "shake_finished"});
-        else if (t == "Camera2D") out.insert(out.end(), {"current_changed", "zoom_changed"});
-        else if (t == "DirectionalLight3D" || t == "PointLight3D" || t == "SpotLight3D" || t == "PointLight2D" || t == "DirectionalLight2D") out.push_back("light_changed");
-        else if (t == "GPUParticles3D" || t == "CPUParticles3D" || t == "CPUParticles2D" || t == "GPUParticles2D") out.insert(out.end(), {"emission_started", "finished"});
-        else if (t == "Terrain3D") out.insert(out.end(), {"chunk_loaded", "height_changed"});
-        else if (t == "Path3D" || t == "Path2D") out.push_back("curve_changed");
-        else if (t == "PathFollow3D" || t == "PathFollow2D") out.push_back("path_completed");
-        else if (t == "NavigationRegion3D" || t == "NavigationRegion2D") out.insert(out.end(), {"navigation_mesh_changed", "bake_finished"});
-        else if (t == "NavigationAgent3D" || t == "NavigationAgent2D") out.insert(out.end(), {"target_reached", "path_changed", "navigation_finished", "velocity_computed", "link_reached"});
-        else if (t == "NavigationLink3D" || t == "NavigationLink2D") out.push_back("link_traversed");
-        else if (t == "Skeleton3D" || t == "Skeleton2D") out.push_back("pose_updated");
-        else if (t == "SkeletonModifier3D" || t == "SkeletonModification2D") out.push_back("modification_processed");
-        else if (t == "IKSolver3D") out.push_back("target_reached");
-        else if (t == "BlendShape3D") out.push_back("weight_changed");
-        else if (t == "AudioOcclusion3D") out.push_back("occlusion_changed");
-        else if (t == "AudioReverbZone3D") out.insert(out.end(), {"zone_entered", "zone_exited"});
-        else if (t == "XROrigin3D") out.insert(out.end(), {"session_started", "session_ended"});
-        else if (t == "XRController3D") out.insert(out.end(), {"button_pressed", "button_released", "trigger_changed"});
-        else if (t == "XRAnchor3D") out.insert(out.end(), {"anchor_updated", "anchor_lost"});
-        else if (t == "OpenXRHand" || t == "OpenXRFaceTracker") out.push_back("tracking_updated");
-        else if (t == "Sprite2D" || t == "Sprite3D") out.push_back("texture_changed");
-        else if (t == "AnimatedSprite2D" || t == "AnimatedSprite3D") out.insert(out.end(), {"animation_changed", "animation_finished", "frame_changed"});
-        else if (t == "TileMap2D") out.insert(out.end(), {"cell_changed", "map_rebuilt"});
-        else if (t == "TouchScreenButton") out.insert(out.end(), {"pressed", "released"});
-        else if (t == "TouchJoystick2D" || t == "VirtualJoystickUI") out.insert(out.end(), {"axis_changed", "released"});
-        else if (t == "CanvasLayer") out.push_back("visibility_changed");
-        else if (t == "Control") out.insert(out.end(), {"visibility_changed", "mouse_entered", "mouse_exited", "focus_entered", "focus_exited", "resized", "gui_input", "minimum_size_changed"});
-        else if (t == "BaseButton" || t == "Button") out.insert(out.end(), {"pressed", "button_down", "button_up", "toggled"});
-        else if (t == "Range") out.insert(out.end(), {"value_changed", "changed"});
-        else if (t == "Container") out.push_back("sort_children");
-        else if (t == "ColorPicker") out.insert(out.end(), {"color_changed", "preset_added", "preset_removed"});
-        else if (t == "CheckBox") out.push_back("toggled");
-        else if (t == "HSlider" || t == "VSlider" || t == "Slider2D") out.insert(out.end(), {"value_changed", "drag_started", "drag_ended"});
-        else if (t == "HScrollBar" || t == "VScrollBar" || t == "SpinBox" || t == "ProgressBar") out.push_back("value_changed");
-        else if (t == "TabContainer") out.insert(out.end(), {"tab_changed", "tab_selected"});
-        else if (t == "SplitContainer") out.push_back("dragged");
-        else if (t == "FoldableContainer") out.push_back("folding_changed");
-        else if (t == "LineEdit") out.insert(out.end(), {"text_changed", "text_submitted"});
-        else if (t == "TextEdit") out.insert(out.end(), {"text_changed", "caret_changed"});
-        else if (t == "CodeEdit") out.insert(out.end(), {"breakpoint_toggled", "symbol_lookup"});
-        else if (t == "Label" || t == "RichTextLabel") out.insert(out.end(), {"text_changed", "meta_clicked"});
-        else if (t == "OptionButton") out.insert(out.end(), {"item_selected", "item_focused"});
-        else if (t == "ColorPickerButton") out.insert(out.end(), {"color_changed", "popup_closed"});
-        else if (t == "ItemList") out.insert(out.end(), {"item_selected", "item_activated"});
-        else if (t == "Tree") out.insert(out.end(), {"item_selected", "item_collapsed", "item_activated"});
-        else if (t == "GraphEdit") out.insert(out.end(), {"connection_request", "disconnection_request", "node_selected"});
-        else if (t == "GraphNode") out.insert(out.end(), {"dragged", "resize_request", "close_request"});
-        else if (t == "CarouselContainer") out.push_back("slide_changed");
-        else if (t == "ToastNotification" || t == "Snackbar") out.insert(out.end(), {"shown", "dismissed", "action_clicked"});
-        else if (t == "KeybindButton") out.push_back("binding_changed");
-        else if (t == "CurveEditor" || t == "GradientEditor") out.push_back("curve_changed");
-        else if (t == "TimelineControl") out.insert(out.end(), {"scrubbed", "keyframe_selected"});
-        else if (t == "DialogBoxUI") out.insert(out.end(), {"choice_selected", "dialogue_finished"});
-        else if (t == "InventoryGridUI") out.insert(out.end(), {"slot_clicked", "item_dropped"});
-        else if (t == "ChatBoxUI") out.push_back("message_submitted");
-        else if (t == "Popup") out.insert(out.end(), {"about_to_popup", "popup_hide"});
-        else if (t == "PopupMenu") out.insert(out.end(), {"id_pressed", "index_pressed"});
-        else if (t == "Window") out.insert(out.end(), {"close_requested", "size_changed", "about_to_popup"});
-        else if (t == "AcceptDialog") out.push_back("confirmed");
-        else if (t == "ConfirmationDialog") out.push_back("canceled");
-        else if (t == "FileDialog") out.insert(out.end(), {"file_selected", "dir_selected"});
+        for (const SignalRow& row : kSignals) {
+            bool match = false;
+            for (const char* const* ty = row.types; *ty && !match; ++ty) match = (t == *ty);
+            if (!match) continue;
+            for (const char* const* s = row.signals; *s; ++s) out.push_back(*s);
+            break;
+        }
     }
     return out;
 }
@@ -1113,6 +1130,211 @@ struct SignalConnection {
     std::string method;
 };
 
+// FluidVolume3D settings (engine/rendering/SPHFluid3D.h). The container is
+// the node's transform applied to a box of `size` metres.
+struct FluidProps {
+    int particles = 3000;
+    Vec3 size{4.0f, 2.5f, 2.0f};
+    float smoothingRadius = 0.2f;
+    float targetDensity = 630.0f;
+    float pressure = 288.0f;
+    float nearPressure = 2.25f;
+    float viscosity = 0.001f;
+    float gravity = -10.0f;
+    float damping = 0.95f;
+    int iterations = 3;
+    float timeScale = 1.0f;
+    float particleScale = 1.0f;  // render radius multiplier
+    bool foam = true;
+    bool simulate = true;        // run in the editor (not only while playing)
+
+    bool operator==(const FluidProps&) const = default;
+    sph::Settings toSettings() const {
+        sph::Settings s;
+        s.particleCount = particles;
+        s.smoothingRadius = smoothingRadius;
+        s.targetDensity = targetDensity;
+        s.pressureMultiplier = pressure;
+        s.nearPressureMultiplier = nearPressure;
+        s.viscosityStrength = viscosity;
+        s.gravity = gravity;
+        s.collisionDamping = damping;
+        s.iterationsPerFrame = iterations;
+        s.timeScale = timeScale;
+        s.foamEnabled = foam;
+        return s;
+    }
+    void write(JsonWriter& w) const {
+        w.beginObject().kv("particles", particles);
+        w.key("size").vec3(size);
+        w.kv("smoothingRadius", smoothingRadius).kv("targetDensity", targetDensity).kv("pressure", pressure)
+         .kv("nearPressure", nearPressure).kv("viscosity", viscosity).kv("gravity", gravity).kv("damping", damping)
+         .kv("iterations", iterations).kv("timeScale", timeScale).kv("particleScale", particleScale)
+         .kv("foam", foam).kv("simulate", simulate);
+        w.endObject();
+    }
+    // Applies one field (key without the "fluid." prefix). Values are clamped.
+    bool set(const std::string& key, const JsonValue& v, std::string& err) {
+        auto num = [&](double lo, double hi, float& out) {
+            if (v.type() != JsonValue::Type::Number || !std::isfinite(v.asNumber())) { err = "fluid." + key + " expects a number"; return false; }
+            out = float(std::max(lo, std::min(hi, v.asNumber())));
+            return true;
+        };
+        auto inum = [&](int lo, int hi, int& out) {
+            float f = 0.0f;
+            if (!num(lo, hi, f)) return false;
+            out = int(std::lround(f));
+            return true;
+        };
+        auto flag = [&](bool& out) {
+            if (v.type() != JsonValue::Type::Bool) { err = "fluid." + key + " expects true/false"; return false; }
+            out = v.asBool();
+            return true;
+        };
+        if (key == "particles") return inum(1, 65536, particles);
+        if (key == "size") {
+            if (v.type() != JsonValue::Type::Array || v.asArray().size() < 3) { err = "fluid.size expects [x,y,z]"; return false; }
+            const auto& a = v.asArray();
+            Vec3 n;
+            float* c[3] = {&n.x, &n.y, &n.z};
+            for (int i = 0; i < 3; ++i) {
+                if (a[std::size_t(i)].type() != JsonValue::Type::Number || !std::isfinite(a[std::size_t(i)].asNumber())) { err = "fluid.size expects numbers"; return false; }
+                *c[i] = float(std::max(0.1, std::min(500.0, a[std::size_t(i)].asNumber())));
+            }
+            size = n;
+            return true;
+        }
+        if (key == "smoothingRadius") return num(0.02, 5.0, smoothingRadius);
+        if (key == "targetDensity") return num(1.0, 100000.0, targetDensity);
+        if (key == "pressure") return num(0.0, 10000.0, pressure);
+        if (key == "nearPressure") return num(0.0, 1000.0, nearPressure);
+        if (key == "viscosity") return num(0.0, 1.0, viscosity);
+        if (key == "gravity") return num(-50.0, 50.0, gravity);
+        if (key == "damping") return num(0.0, 1.0, damping);
+        if (key == "iterations") return inum(1, 8, iterations);
+        if (key == "timeScale") return num(0.0, 4.0, timeScale);
+        if (key == "particleScale") return num(0.1, 4.0, particleScale);
+        if (key == "foam") return flag(foam);
+        if (key == "simulate") return flag(simulate);
+        err = "unknown fluid property '" + key + "'";
+        return false;
+    }
+    void read(const JsonValue& o) {
+        if (o.type() != JsonValue::Type::Object) return;
+        std::string ignored;
+        for (const char* k : {"particles", "size", "smoothingRadius", "targetDensity", "pressure", "nearPressure", "viscosity",
+                              "gravity", "damping", "iterations", "timeScale", "particleScale", "foam", "simulate"})
+            if (const JsonValue* x = o.find(k)) set(k, *x, ignored);
+    }
+};
+
+// Water3D settings (engine/rendering/OceanFFT.h). Water colour = node color.
+struct WaterProps {
+    float size = 60.0f;          // metres (square patch centred on the node)
+    int grid = 128;              // mesh cells per side
+    int fftResolution = 64;      // FFT size per cascade
+    float windSpeed = 10.0f;     // m/s
+    float windDirection = 20.0f; // degrees
+    float fetch = 100.0f;        // km
+    float depth = 20.0f;         // m
+    float swell = 0.8f;
+    float spread = 0.2f;
+    float detail = 1.0f;
+    float whitecap = 0.85f;
+    float foamAmount = 5.0f;
+    float choppiness = 1.3f;     // Tessendorf lambda (horizontal displacement scale)
+    float timeScale = 1.0f;
+    bool simulate = true;
+
+    bool operator==(const WaterProps&) const = default;
+    ocean::Settings toSettings() const {
+        ocean::Settings s;
+        s.resolution = fftResolution;
+        s.depth = depth;
+        const float tiles[3] = {250.0f, 67.0f, 17.0f}, disp[3] = {1.0f, 0.75f, 0.5f};
+        s.cascades.clear();
+        for (int i = 0; i < 3; ++i) {
+            ocean::CascadeParams c;
+            c.tileLength = tiles[i];
+            c.displacementScale = disp[i] * choppiness;
+            c.windSpeed = windSpeed;
+            c.windDirection = windDirection;
+            c.fetchLength = fetch;
+            c.swell = swell;
+            c.spread = spread;
+            c.detail = detail;
+            c.whitecap = whitecap;
+            c.foamAmount = foamAmount;
+            s.cascades.push_back(c);
+        }
+        return s;
+    }
+    void write(JsonWriter& w) const {
+        w.beginObject().kv("size", size).kv("grid", grid).kv("fftResolution", fftResolution).kv("windSpeed", windSpeed)
+         .kv("windDirection", windDirection).kv("fetch", fetch).kv("depth", depth).kv("swell", swell).kv("spread", spread)
+         .kv("detail", detail).kv("whitecap", whitecap).kv("foamAmount", foamAmount).kv("choppiness", choppiness)
+         .kv("timeScale", timeScale).kv("simulate", simulate);
+        w.endObject();
+    }
+    bool set(const std::string& key, const JsonValue& v, std::string& err) {
+        auto num = [&](double lo, double hi, float& out) {
+            if (v.type() != JsonValue::Type::Number || !std::isfinite(v.asNumber())) { err = "water." + key + " expects a number"; return false; }
+            out = float(std::max(lo, std::min(hi, v.asNumber())));
+            return true;
+        };
+        auto inum = [&](int lo, int hi, int& out) {
+            float f = 0.0f;
+            if (!num(lo, hi, f)) return false;
+            out = int(std::lround(f));
+            return true;
+        };
+        if (key == "size") return num(1.0, 2000.0, size);
+        if (key == "grid") return inum(8, 256, grid);
+        if (key == "fftResolution") {
+            int r = 64;
+            if (!inum(16, 256, r)) return false;
+            if (r & (r - 1)) { err = "water.fftResolution must be a power of two (16..256)"; return false; }
+            fftResolution = r;
+            return true;
+        }
+        if (key == "windSpeed") return num(0.5, 60.0, windSpeed);
+        if (key == "windDirection") return num(-360.0, 360.0, windDirection);
+        if (key == "fetch") return num(1.0, 2000.0, fetch);
+        if (key == "depth") return num(0.5, 1000.0, depth);
+        if (key == "swell") return num(0.0, 2.0, swell);
+        if (key == "spread") return num(0.0, 1.0, spread);
+        if (key == "detail") return num(0.0, 1.0, detail);
+        if (key == "whitecap") return num(0.0, 2.0, whitecap);
+        if (key == "foamAmount") return num(0.0, 10.0, foamAmount);
+        if (key == "choppiness") return num(0.0, 3.0, choppiness);
+        if (key == "timeScale") return num(0.0, 4.0, timeScale);
+        if (key == "simulate") {
+            if (v.type() != JsonValue::Type::Bool) { err = "water.simulate expects true/false"; return false; }
+            simulate = v.asBool();
+            return true;
+        }
+        err = "unknown water property '" + key + "'";
+        return false;
+    }
+    void read(const JsonValue& o) {
+        if (o.type() != JsonValue::Type::Object) return;
+        std::string ignored;
+        for (const char* k : {"size", "grid", "fftResolution", "windSpeed", "windDirection", "fetch", "depth", "swell", "spread",
+                              "detail", "whitecap", "foamAmount", "choppiness", "timeScale", "simulate"})
+            if (const JsonValue* x = o.find(k)) set(k, *x, ignored);
+    }
+};
+
+// Water3D runtime (engine/rendering/OceanFFT.h) — one per node.
+struct OceanRuntime {
+    ocean::Ocean ocean;
+    WaterProps props;
+    int slot = -1;
+    int grid = 0;
+    float size = 0.0f;
+    float stepMs = 0.0f;
+};
+
 struct NodeData {
     std::uint64_t uid = 0;
     std::string type = "Node3D";
@@ -1123,6 +1345,7 @@ struct NodeData {
     float restitution = 0.3f;
     float friction = 0.5f;
     std::string script;               // FM Script source
+    std::string flow;                 // FM Flow graph run on this node (res://....flow), "" = none
     std::vector<std::string> groups;
     std::vector<SignalConnection> connections;
     bool visible = true;
@@ -1134,15 +1357,19 @@ struct NodeData {
     float exposure = 1.08f;           // WorldEnvironment: [0.2..3]
     float fogDensity = 0.0f;          // WorldEnvironment: [0..0.08]
     std::string materialId;           // Assigned LayeredMaterial id
+    FluidProps fluid;                 // FluidVolume3D
+    WaterProps water;                 // Water3D
 
     void write(JsonWriter& w) const {
         w.beginObject();
         w.kv("uid", static_cast<unsigned long long>(uid)).kv("type", type).kv("mesh", mesh);
         w.key("color").vec3(color);
         w.kv("body", body).kv("mass", mass).kv("restitution", restitution).kv("friction", friction);
-        w.kv("script", script).kv("visible", visible).kv("fov", fov).kv("energy", energy);
+        w.kv("script", script).kv("flow", flow).kv("visible", visible).kv("fov", fov).kv("energy", energy);
         w.kv("skyPreset", skyPreset).kv("sunElevation", sunElevation).kv("bloomIntensity", bloomIntensity)
          .kv("exposure", exposure).kv("fogDensity", fogDensity).kv("materialId", materialId);
+        if (type == "FluidVolume3D") { w.key("fluid"); fluid.write(w); }
+        if (type == "Water3D") { w.key("water"); water.write(w); }
         w.key("groups").beginArray();
         for (const auto& g : groups) w.value(g);
         w.endArray();
@@ -1179,6 +1406,7 @@ struct NodeData {
         f("restitution", d.restitution);
         f("friction", d.friction);
         s("script", d.script);
+        s("flow", d.flow);
         if (auto* x = v.find("visible")) if (x->type() == JsonValue::Type::Bool) d.visible = x->asBool();
         f("fov", d.fov);
         f("energy", d.energy);
@@ -1189,6 +1417,9 @@ struct NodeData {
         f("exposure", d.exposure);
         f("fogDensity", d.fogDensity);
         s("materialId", d.materialId);
+        if (auto* x = v.find("fluid")) d.fluid.read(*x);
+        if (auto* x = v.find("water")) d.water.read(*x);
+        if (d.type == "Water3D") d.mesh.clear();  // the ocean is a generated mesh
         d.groups.clear();
         if (auto* x = v.find("groups"))
             if (x->type() == JsonValue::Type::Array)
@@ -1234,10 +1465,13 @@ public:
     static constexpr int kCameraFloats = 64;
     static constexpr int kDrawStride = 24;
     static constexpr int kLineStride = 7;
+    // Particle record: world x y z, radius, r g b a (FluidVolume3D fluid + foam).
+    static constexpr int kParticleStride = 8;
 
     WebEditorHost() {
         session_.init(scene_, editWorld_);
         meshes_ = buildPrimitiveMeshes();
+        meshRev_.assign(meshes_.size(), 1u);
         HierarchyHooks hooks;
         hooks.capture = [this](const Entity& e) {
             auto it = nodes_.find(e);
@@ -1309,6 +1543,7 @@ public:
         for (const auto& m : session_.assetRegistry().listAssets()) session_.assetRegistry().unregisterAsset(m.id);
         settings_ = ProjectSettings();
         settings_.name = name.empty() ? std::string("New Project") : name;
+        settings_.physicsBackend = physics::PhysicsWorld::defaultBackend();
         recent_.clear();
         scenePath_.clear();
         dirs_.insert("res://");
@@ -1400,6 +1635,7 @@ public:
             return false;
         }
         projectNew("");
+        settings_.physicsBackend = "fm";  // legacy files have no physics/3d/backend key
         readSettings(root);
         if (auto* r = root.find("recent"))
             if (r->type() == JsonValue::Type::Array)
@@ -1507,7 +1743,7 @@ public:
             log("error", "editor", id + ": " + err);
         }
         w.endObject();
-        if (!(ok && id == "fs.read")) bump();  // a successful read changes nothing
+        if (!(ok && (id == "fs.read" || id == "flow.catalog" || id == "flow.state"))) bump();  // reads change nothing
         return w.str();
     }
 
@@ -1591,6 +1827,173 @@ public:
             stepGame(dt);
             bump();
         }
+        stepFluids(dt);
+        stepWater(dt);
+    }
+
+    // ---- generated mesh slots -------------------------------------------------
+    int allocMeshSlot() {
+        if (!freeMeshSlots_.empty()) {
+            const int i = freeMeshSlots_.back();
+            freeMeshSlots_.pop_back();
+            return i;
+        }
+        meshes_.emplace_back();
+        meshRev_.push_back(0u);
+        return int(meshes_.size()) - 1;
+    }
+    void setMeshSlot(int i, PrimitiveMeshData&& m) {
+        meshes_[std::size_t(i)] = std::move(m);
+        ++meshRev_[std::size_t(i)];
+        ++meshLibRev_;
+    }
+    void touchMeshSlot(int i) { ++meshRev_[std::size_t(i)]; ++meshLibRev_; }
+    void freeMeshSlot(int i) {
+        if (i < 0 || i >= int(meshes_.size())) return;
+        meshes_[std::size_t(i)] = PrimitiveMeshData{};
+        meshes_[std::size_t(i)].name = "(free)";
+        ++meshRev_[std::size_t(i)];
+        ++meshLibRev_;
+        freeMeshSlots_.push_back(i);
+    }
+    std::uint32_t meshLibraryRevision() const { return meshLibRev_; }
+    std::uint32_t meshRevision(int i) const { return i >= 0 && i < int(meshRev_.size()) ? meshRev_[std::size_t(i)] : 0u; }
+
+    // Steps every Water3D ocean and rebuilds its displaced grid mesh.
+    void stepWater(float dt) {
+        for (auto it = oceans_.begin(); it != oceans_.end();) {
+            Entity e = entityOf(it->first);
+            if (!e.isValid() || nodes_[e].type != "Water3D") {
+                freeMeshSlot(it->second.slot);
+                genParts_.erase(it->first);
+                it = oceans_.erase(it);
+            } else ++it;
+        }
+        forEachNode([&](const Entity& e, const NodeData& d) {
+            if (d.type != "Water3D") return;
+            WaterProps sp = d.water;
+            sp.timeScale = 1.0f;
+            sp.simulate = true;
+            auto it = oceans_.find(d.uid);
+            bool rebuilt = false;
+            if (it == oceans_.end() || !(it->second.props == sp)) {
+                OceanRuntime& rt = oceans_[d.uid];
+                if (rt.slot < 0) rt.slot = allocMeshSlot();
+                rt.props = sp;
+                rt.ocean.init(d.water.toSettings());
+                it = oceans_.find(d.uid);
+                rebuilt = true;
+            }
+            OceanRuntime& rt = it->second;
+            const bool run = playState_ == PlayState::Playing || (playState_ == PlayState::Stopped && d.water.simulate);
+            if (run && dt > 0.0f && effectiveVisible(e)) {
+                const auto t0 = std::chrono::steady_clock::now();
+                rt.ocean.update(dt * d.water.timeScale);
+                buildOceanMesh(rt, d.water);
+                rt.stepMs = float(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+            } else if (rebuilt) {
+                buildOceanMesh(rt, d.water);
+            }
+            auto& parts = genParts_[d.uid];
+            parts.assign(1, GenPart{rt.slot, d.color, 2.0f});
+        });
+    }
+
+    // Grid in node-local space: vertex = grid point + choppy displacement;
+    // normal length encodes foam (|n| = 1 + foam) for the water shader.
+    void buildOceanMesh(OceanRuntime& rt, const WaterProps& wp) {
+        PrimitiveMeshData& m = meshes_[std::size_t(rt.slot)];
+        const int g = wp.grid;
+        const int vn = g + 1;
+        if (rt.grid != g || rt.size != wp.size || m.indices.empty()) {
+            m.indices.clear();
+            m.indices.reserve(std::size_t(g) * std::size_t(g) * 6);
+            for (int z = 0; z < g; ++z)
+                for (int x = 0; x < g; ++x) {
+                    const std::uint32_t a = std::uint32_t(z * vn + x), b = a + 1, c = a + std::uint32_t(vn), d2 = c + 1;
+                    m.indices.insert(m.indices.end(), {a, c, b, b, c, d2});
+                }
+            rt.grid = g;
+            rt.size = wp.size;
+        }
+        m.name = "ocean";
+        m.vertices.resize(std::size_t(vn) * std::size_t(vn) * 6);
+        const float half = wp.size * 0.5f, step = wp.size / float(g);
+        float minY = 1e9f, maxY = -1e9f;
+        float* o = m.vertices.data();
+        for (int z = 0; z < vn; ++z)
+            for (int x = 0; x < vn; ++x, o += 6) {
+                const float px = -half + float(x) * step, pz = -half + float(z) * step;
+                const ocean::Sample s = rt.ocean.sample(px, pz);
+                o[0] = px + s.displacement.x; o[1] = s.displacement.y; o[2] = pz + s.displacement.z;
+                const float k = 1.0f + s.foam;
+                o[3] = s.normal.x * k; o[4] = s.normal.y * k; o[5] = s.normal.z * k;
+                minY = std::min(minY, o[1]);
+                maxY = std::max(maxY, o[1]);
+            }
+        m.boundsMin = Vec3(-half, minY, -half);
+        m.boundsMax = Vec3(half, maxY, half);
+        touchMeshSlot(rt.slot);
+    }
+
+    // Water height (world y) at world xz for the Water3D node uid; NaN if none.
+    float waterHeightAt(std::uint64_t uid, float wx, float wz) const {
+        auto it = oceans_.find(uid);
+        Entity e = entityOf(uid);
+        if (it == oceans_.end() || !e.isValid()) return std::nanf("");
+        const Mat4 world = scene_.worldMatrix(e);
+        const Vec3 local = world.inverse().transformPoint(Vec3(wx, 0.0f, wz));
+        const float h = it->second.ocean.heightAt(local.x, local.z);
+        return world.transformPoint(Vec3(local.x, h, local.z)).y;
+    }
+    const ocean::Ocean* oceanOf(std::uint64_t uid) const {
+        auto it = oceans_.find(uid);
+        return it == oceans_.end() ? nullptr : &it->second.ocean;
+    }
+
+    // Steps every visible FluidVolume3D whose simulation is enabled in the
+    // editor (or the scene is playing). Settings changes respawn the fluid;
+    // moving/rotating/scaling the node only moves the container.
+    void stepFluids(float dt) {
+        for (auto it = fluids_.begin(); it != fluids_.end();) {
+            Entity e = entityOf(it->first);
+            if (!e.isValid() || nodes_[e].type != "FluidVolume3D") it = fluids_.erase(it);
+            else ++it;
+        }
+        forEachNode([&](const Entity& e, const NodeData& d) {
+            if (d.type != "FluidVolume3D") return;
+            const Mat4 box = fluidBoxMatrix(e, d);
+            auto it = fluids_.find(d.uid);
+            FluidProps simProps = d.fluid;
+            simProps.particleScale = 1.0f;  // render-only / run-state fields never respawn
+            simProps.simulate = true;
+            simProps.timeScale = 1.0f;
+            if (it == fluids_.end() || !(it->second.props == simProps)) {
+                FluidRuntime& rt = fluids_[d.uid];
+                rt.props = simProps;
+                rt.sim.reset(d.fluid.toSettings(), box);
+                rt.stepMs = 0.0f;
+                it = fluids_.find(d.uid);
+            }
+            FluidRuntime& rt = it->second;
+            rt.sim.setTransform(box);
+            const bool run = playState_ == PlayState::Playing || (playState_ == PlayState::Stopped && d.fluid.simulate);
+            if (!run || !(dt > 0.0f) || !effectiveVisible(e)) return;
+            const auto t0 = std::chrono::steady_clock::now();
+            rt.sim.setTimeScale(d.fluid.timeScale);
+            rt.sim.step(dt);
+            rt.stepMs = float(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+        });
+    }
+
+    Mat4 fluidBoxMatrix(const Entity& e, const NodeData& d) const {
+        return scene_.worldMatrix(e) * Mat4::scale(d.fluid.size);
+    }
+
+    // Read access for tests / tools.
+    const sph::Simulation* fluidSimulation(std::uint64_t uid) const {
+        auto it = fluids_.find(uid);
+        return it == fluids_.end() ? nullptr : &it->second.sim;
     }
 
     // ---- viewport input --------------------------------------------------------
@@ -1618,7 +2021,7 @@ public:
             if (game) return false;
             if (button == 0 && !alt) {
                 Entity sel = selectedEntity();
-                if (!playing() && tool_ != "select" && sel.isValid() && mode_ != "script") {
+                if (!playing() && tool_ != "select" && sel.isValid() && mode_ != "script" && mode_ != "flow") {
                     syncGizmo();
                     auto axis = hitGizmo(x, y);
                     if (axis) {
@@ -1686,7 +2089,32 @@ public:
     }
 
     void key(int code, bool down) {
+        const bool was = keys_.count(code) > 0;
         if (down) keys_.insert(code); else keys_.erase(code);
+        if (playState_ == PlayState::Playing && was != down) {
+            const std::string name = flowKeyName(code);
+            if (!name.empty()) fireFlows((down ? "KeyPressed:" : "KeyReleased:") + name, "", 0.0f);
+        }
+    }
+    // Key names used by Flow key nodes ("space", "left", "a", "1", ...).
+    static std::string flowKeyName(int code) {
+        switch (code) {
+        case 32: return "space"; case 37: return "left"; case 38: return "up"; case 39: return "right"; case 40: return "down";
+        case 13: return "enter"; case 27: return "escape"; case 16: return "shift"; case 17: return "ctrl"; case 18: return "alt";
+        case 9: return "tab"; case 8: return "backspace";
+        default: break;
+        }
+        if (code >= 'A' && code <= 'Z') return std::string(1, char(code - 'A' + 'a'));
+        if (code >= '0' && code <= '9') return std::string(1, char(code));
+        return "";
+    }
+    static int flowKeyCode(const std::string& n) {
+        static const std::pair<const char*, int> named[] = {{"space", 32}, {"left", 37}, {"up", 38}, {"right", 39}, {"down", 40},
+            {"enter", 13}, {"escape", 27}, {"shift", 16}, {"ctrl", 17}, {"alt", 18}, {"tab", 9}, {"backspace", 8}};
+        for (const auto& [k, c] : named) if (n == k) return c;
+        if (n.size() == 1 && std::isalpha(static_cast<unsigned char>(n[0]))) return std::toupper(static_cast<unsigned char>(n[0]));
+        if (n.size() == 1 && std::isdigit(static_cast<unsigned char>(n[0]))) return n[0];
+        return -1;
     }
 
     // ---- render ---------------------------------------------------------------
@@ -1696,6 +2124,7 @@ public:
         draws_.clear();
         lines_.clear();
         overlay_.clear();
+        particles_.clear();
         auto& cam = session_.viewport().camera();
         cam.updateMatrices(vw_, vh_);
         Mat4 view = cam.view(), proj = cam.projection();
@@ -1743,7 +2172,22 @@ public:
         // Draw list.
         const std::uint64_t sel = selectedUid_;
         forEachNode([&](const Entity& e, const NodeData& d) {
-            if (d.mesh.empty() || !effectiveVisible(e)) return;
+            if (!effectiveVisible(e)) return;
+            auto gp = genParts_.find(d.uid);
+            if (gp != genParts_.end()) {
+                const Mat4 gm = scene_.worldMatrix(e);
+                for (const GenPart& part : gp->second) {
+                    if (part.slot < 0 || meshes_[std::size_t(part.slot)].indices.empty()) continue;
+                    std::size_t base = draws_.size();
+                    draws_.resize(base + kDrawStride, 0.0f);
+                    std::memcpy(&draws_[base], &gm.m[0][0], 16 * sizeof(float));
+                    draws_[base + 16] = part.color.x; draws_[base + 17] = part.color.y; draws_[base + 18] = part.color.z; draws_[base + 19] = 1.0f;
+                    draws_[base + 20] = float(part.slot);
+                    draws_[base + 21] = (!game && d.uid == sel) ? 1.0f : 0.0f;
+                    draws_[base + 22] = part.shading;
+                }
+            }
+            if (d.mesh.empty() || d.type == "Water3D") return;
             int mid = primitiveMeshIndex(d.mesh);
             if (mid < 0) return;
             Mat4 m = scene_.worldMatrix(e);
@@ -1754,14 +2198,20 @@ public:
             draws_[base + 20] = float(mid);
             draws_[base + 21] = (!game && d.uid == sel) ? 1.0f : 0.0f;
             draws_[base + 22] = d.type == "Sprite2D" ? 1.0f : 0.0f;  // unshaded
+            // 1 + index into snapshot().materials (0 = no LayeredMaterial) so the web
+            // renderer can bind the C++-baked PBR maps without a JS-side scene mirror.
+            if (!d.materialId.empty())
+                for (std::size_t mi = 0; mi < materials_.size(); ++mi)
+                    if (materials_[mi].id == d.materialId) { draws_[base + 23] = float(mi + 1); break; }
         });
+        buildFluidParticles(game);
         if (!game) {
             buildGrid();
             buildNodeIcons();
             Entity s = selectedEntity();
             if (s.isValid()) {
                 buildSelectionBox(s);
-                if (!playing() && tool_ != "select" && mode_ != "script") buildGizmo();
+                if (!playing() && tool_ != "select" && mode_ != "script" && mode_ != "flow") buildGizmo();
             }
         }
         return int(draws_.size() / kDrawStride);
@@ -1773,6 +2223,46 @@ public:
     const float* lineBuffer() const { return lines_.data(); }
     int lineVertexCount() const { return int(lines_.size() / kLineStride); }
     const float* overlayBuffer() const { return overlay_.data(); }
+    const float* particleBuffer() const { return particles_.data(); }
+    int particleCount() const { return int(particles_.size() / kParticleStride); }
+
+    // Fluid particles (speed-coloured spheres) + foam (small white sprites)
+    // for every visible FluidVolume3D; container outline in the editor.
+    void buildFluidParticles(bool game) {
+        forEachNode([&](const Entity& e, const NodeData& d) {
+            if (d.type != "FluidVolume3D" || !effectiveVisible(e)) return;
+            if (!game) {
+                const Mat4 box = fluidBoxMatrix(e, d);
+                Vec3 c[8];
+                for (int i = 0; i < 8; ++i)
+                    c[i] = box.transformPoint(Vec3((i & 1) ? 0.5f : -0.5f, (i & 2) ? 0.5f : -0.5f, (i & 4) ? 0.5f : -0.5f));
+                static const int edges[12][2] = {{0, 1}, {2, 3}, {4, 5}, {6, 7}, {0, 2}, {1, 3}, {4, 6}, {5, 7}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
+                const bool sel = d.uid == selectedUid_;
+                for (const auto& ed : edges) pushLine(lines_, c[ed[0]], c[ed[1]], Vec3(0.25f, 0.75f, 1.0f), sel ? 1.0f : 0.55f);
+            }
+            auto it = fluids_.find(d.uid);
+            if (it == fluids_.end() || !it->second.sim.initialised()) return;
+            const sph::Simulation& sim = it->second.sim;
+            const float r = std::max(0.005f, sim.spawnSpacing() * 0.5f * d.fluid.particleScale);
+            const auto& P = sim.positions();
+            const auto& V = sim.velocities();
+            const std::size_t base = particles_.size();
+            particles_.resize(base + (P.size() + sim.foam().size()) * kParticleStride);
+            float* o = particles_.data() + base;
+            for (std::size_t i = 0; i < P.size(); ++i, o += kParticleStride) {
+                const Vec3 col = sph::speedColour(V[i].length(), 5.0f);
+                o[0] = P[i].x; o[1] = P[i].y; o[2] = P[i].z; o[3] = r;
+                o[4] = col.x; o[5] = col.y; o[6] = col.z; o[7] = 1.0f;
+            }
+            for (const auto& f : sim.foam()) {
+                o[0] = f.position.x; o[1] = f.position.y; o[2] = f.position.z;
+                o[3] = r * (f.kind == 2 ? 0.3f : 0.45f) * f.scale;
+                o[4] = 0.92f; o[5] = 0.96f; o[6] = 1.0f;
+                o[7] = f.kind == 0 ? 0.9f : (f.kind == 1 ? 0.95f : 0.55f);
+                o += kParticleStride;
+            }
+        });
+    }
     int overlayVertexCount() const { return int(overlay_.size() / kLineStride); }
 
     int meshCount() const { return int(meshes_.size()); }
@@ -1802,7 +2292,7 @@ public:
             w.beginObject();
             w.kv("id", static_cast<unsigned long long>(d.uid)).kv("name", f.name).kv("type", d.type).kv("depth", f.depth);
             w.kv("parent", static_cast<unsigned long long>(p.isValid() && scene_.isAlive(p) ? uidOf(p) : 0));
-            w.kv("visible", d.visible).kv("script", !d.script.empty()).kv("groups", int(d.groups.size()));
+            w.kv("visible", d.visible).kv("script", !d.script.empty()).kv("flow", !d.flow.empty()).kv("groups", int(d.groups.size()));
             w.kv("signals", int(d.connections.size()));
             w.kv("children", int(session_.hierarchyEditor().children(f.entity).size()));
             w.endObject();
@@ -1874,7 +2364,13 @@ public:
         w.kv("scripts", int(runScripts_.size())).kv("undo", static_cast<unsigned long long>(scene_.undoCount()));
         w.endObject();
         w.kv("profiler", session_.formatProfiler());
-        w.kv("physicsDebug", runWorld_ ? std::string("bodies: ") + std::to_string(runWorld_->bodyCount()) : std::string("not running"));
+        w.kv("physicsDebug", runWorld_ ? runWorld_->backend().displayName() + ", bodies: " + std::to_string(runWorld_->bodyCount()) : std::string("not running"));
+        w.key("physicsBackends").beginArray();
+        for (const auto& b : physics::PhysicsWorld::availableBackends())
+            w.beginObject().kv("id", b.id).kv("name", b.displayName).kv("description", b.description).endObject();
+        w.endArray();
+        w.kv("physicsBackendDefault", physics::PhysicsWorld::defaultBackend());
+        w.kv("physicsBackendActive", runWorld_ ? std::string(runWorld_->backend().id()) : std::string());
         w.key("environment").raw(env_.toJson());
         w.key("giSummary").beginObject()
          .kv("baked", giSummary_.baked).kv("bounces", giSummary_.bounces).kv("sampleCount", giSummary_.sampleCount)
@@ -1888,6 +2384,12 @@ public:
         w.kv("activeMaterialId", activeMaterialId_);
         w.key("materialPatterns").beginArray();
         for (const auto& pn : LayeredMaterial::patternNames()) w.value(pn);
+        w.endArray();
+        w.key("materialPresets").beginArray();
+        for (const auto& pn : LayeredMaterial::presetNames()) w.value(pn);
+        w.endArray();
+        w.key("materialMasks").beginArray();
+        for (int mk = 0; mk <= int(MaterialMaskType::Height); ++mk) w.value(maskTypeName(MaterialMaskType(mk)));
         w.endArray();
         w.endObject();
         return w.str();
@@ -1974,6 +2476,10 @@ private:
         std::string mainScene;
         float gravity = 9.8f;
         int physicsFps = 60;
+        // physics::PhysicsWorld backend id. Projects saved before this setting
+        // existed load as "fm" (what they always ran on). New projects get
+        // physics::PhysicsWorld::defaultBackend().
+        std::string physicsBackend = "fm";
         Vec3 clearColor{0.17f, 0.18f, 0.21f};
     };
 
@@ -2068,16 +2574,26 @@ private:
 
     // run
     PlayState playState_ = PlayState::Stopped;
-    std::unique_ptr<PhysicsWorld> runWorld_;
+    std::unique_ptr<physics::PhysicsWorld> runWorld_;
     std::unordered_map<std::uint64_t, std::uint32_t> runBodies_;     // uid -> body
     std::unordered_map<std::uint32_t, std::uint64_t> runBodyOwner_;  // body -> uid
     std::unordered_map<std::uint64_t, Vec3> runVelocity_;            // non-body velocity
     std::vector<RunScript> runScripts_;
     std::unordered_map<std::uint64_t, PlayBackup> playBackup_;
     std::vector<std::uint64_t> runCreated_;
-    std::set<std::pair<std::uint32_t, std::uint32_t>> contacts_, contactsNow_;
     float runTime_ = 0.0f, physicsAccum_ = 0.0f;
     std::set<int> keys_;
+    FlowDocument flow_;
+    struct RunFlow {
+        std::uint64_t uid = 0;
+        std::string path;
+        FlowGraph graph;
+        FlowExecutor exec;
+        FlowContext ctx;
+        std::unique_ptr<FlowHost> host;
+        bool failed = false;
+    };
+    std::vector<std::unique_ptr<RunFlow>> runFlows_;
     float fps_ = 0.0f, fpsAccum_ = 0.0f;
     int fpsFrames_ = 0;
 
@@ -2089,7 +2605,26 @@ private:
     // render
     std::vector<PrimitiveMeshData> meshes_;
     float camera_[kCameraFloats] = {};
-    std::vector<float> draws_, lines_, overlay_;
+    std::vector<float> draws_, lines_, overlay_, particles_;
+
+    // FluidVolume3D runtimes (engine/rendering/SPHFluid3D.h), keyed by node uid.
+    struct FluidRuntime {
+        sph::Simulation sim;
+        FluidProps props;
+        float stepMs = 0.0f;
+    };
+    std::map<std::uint64_t, FluidRuntime> fluids_;
+
+    // Generated (per-node, C++-built) meshes live in mesh-library slots after
+    // the static primitives; each slot has a revision so the renderer only
+    // re-uploads what changed (fm_editor_mesh_revision / _library_revision).
+    std::vector<std::uint32_t> meshRev_;
+    std::vector<int> freeMeshSlots_;
+    std::uint32_t meshLibRev_ = 1;
+    struct GenPart { int slot = -1; Vec3 color{0.8f, 0.8f, 0.8f}; float shading = 0.0f; };  // shading: 0 lit, 2 water
+    std::map<std::uint64_t, std::vector<GenPart>> genParts_;
+
+    std::map<std::uint64_t, OceanRuntime> oceans_;
 
     // world environment + layered material library
     WorldEnvironmentSettings env_;
@@ -2153,6 +2688,7 @@ private:
         f("uvRotationDeg", l.uvRotationDeg, -360.0f, 360.0f);
         f("maskThreshold", l.maskThreshold, 0.0f, 1.0f);
         f("maskContrast", l.maskContrast, 0.0f, 16.0f);
+        f("variation", l.variation, 0.0f, 1.0f);
         if (p.has("seed")) l.seed = std::uint32_t(std::max(0.0, p.num("seed", 42)));
         if (p.has("octaves")) l.octaves = std::max(1, std::min(8, int(p.num("octaves", 4))));
         color("baseColor", l.baseColor);
@@ -2367,6 +2903,7 @@ private:
         w.key("settings").beginObject();
         w.kv("application/config/name", settings_.name).kv("application/run/main_scene", settings_.mainScene);
         w.kv("physics/3d/default_gravity", settings_.gravity).kv("physics/common/physics_ticks_per_second", settings_.physicsFps);
+        w.kv("physics/3d/backend", settings_.physicsBackend);
         w.key("rendering/environment/default_clear_color").vec3(settings_.clearColor);
         w.endObject();
     }
@@ -2376,6 +2913,15 @@ private:
         if (!s || s->type() != JsonValue::Type::Object) return;
         for (const auto& [k, v] : s->asObject()) {
             std::string err;
+            if (k == "physics/3d/backend" && v.type() == JsonValue::Type::String &&
+                !physics::PhysicsWorld::isAvailable(v.asString() == "fm-ref" ? "fm" : v.asString())) {
+                // Keep the project's choice instead of silently switching solvers
+                // (saving must not rewrite it). Run reports that it is missing.
+                settings_.physicsBackend = v.asString();
+                log("warning", "physics", "project uses physics backend '" + v.asString() +
+                    "', which is not compiled into this build; Run will fail until another backend is chosen in Project Settings");
+                continue;
+            }
             setSetting(k, v, err);
         }
     }
@@ -2400,6 +2946,21 @@ private:
         double d = 0;
         if (key == "physics/3d/default_gravity") { if (!number(-1000, 1000, d)) return false; settings_.gravity = float(d); return true; }
         if (key == "physics/common/physics_ticks_per_second") { if (!number(10, 240, d)) return false; settings_.physicsFps = int(d); return true; }
+        if (key == "physics/3d/backend") {
+            if (v.type() != JsonValue::Type::String) { err = key + " expects a backend id string"; return false; }
+            std::string id = v.asString();
+            if (id == "fm-ref") id = "fm";  // id used by older web UIs
+            if (!physics::PhysicsWorld::isAvailable(id)) {
+                std::string list;
+                for (const auto& b : physics::PhysicsWorld::availableBackends()) list += (list.empty() ? "" : ", ") + b.id;
+                err = "physics backend '" + v.asString() + "' is not available in this build (available: " + list + ")";
+                return false;
+            }
+            if (id != settings_.physicsBackend && playState_ != PlayState::Stopped)
+                log("info", "physics", "physics backend '" + id + "' takes effect the next time the scene is run");
+            settings_.physicsBackend = id;
+            return true;
+        }
         if (key == "rendering/environment/default_clear_color") {
             if (v.type() != JsonValue::Type::Array || v.asArray().size() < 3) { err = key + " expects [r,g,b]"; return false; }
             const auto& a = v.asArray();
@@ -2526,7 +3087,31 @@ private:
         w.kv("fov", d.fov).kv("energy", d.energy);
         w.kv("skyPreset", d.skyPreset).kv("sunElevation", d.sunElevation).kv("bloomIntensity", d.bloomIntensity)
          .kv("exposure", d.exposure).kv("fogDensity", d.fogDensity).kv("materialId", d.materialId);
+        if (d.type == "Water3D") {
+            w.key("water");
+            d.water.write(w);
+            auto it = oceans_.find(d.uid);
+            w.key("waterStats").beginObject();
+            if (it != oceans_.end()) w.kv("time", it->second.ocean.time()).kv("stepMs", it->second.stepMs).kv("vertices", int(meshes_[std::size_t(it->second.slot)].vertexCount()));
+            w.endObject();
+        }
+        if (d.type == "FluidVolume3D") {
+            w.key("fluid");
+            d.fluid.write(w);
+            auto it = fluids_.find(d.uid);
+            w.key("fluidStats").beginObject();
+            if (it != fluids_.end() && it->second.sim.initialised()) {
+                const auto& st = it->second.sim.lastStats();
+                w.kv("particles", int(it->second.sim.particleCount())).kv("foam", st.foamCount).kv("averageDensity", st.averageDensity)
+                 .kv("maxSpeed", st.maxSpeed).kv("stepMs", it->second.stepMs).kv("time", it->second.sim.time())
+                 .kv("frames", static_cast<unsigned long long>(it->second.sim.frame()));
+            } else {
+                w.kv("particles", 0).kv("foam", 0);
+            }
+            w.endObject();
+        }
         w.kv("script", d.script);
+        w.kv("flow", d.flow);
         w.key("scriptErrors").beginArray();
         for (const auto& er : scriptErrors_[d.uid]) w.beginObject().kv("line", static_cast<unsigned long long>(er.line)).kv("message", er.message).endObject();
         w.endArray();
@@ -2551,12 +3136,14 @@ private:
         // Runtime physics state (PhysicsInspector-style) while playing.
         auto b = runBodies_.find(d.uid);
         if (runWorld_ && b != runBodies_.end()) {
-            if (const RigidBody* rb = runWorld_->body(b->second)) {
+            physics::BodyState rb;
+            if (runWorld_->backend().getState(b->second, rb)) {
                 w.key("runtime").beginObject();
                 w.kv("body", static_cast<unsigned long long>(b->second));
-                w.key("velocity").vec3(rb->velocity);
-                w.key("angularVelocity").vec3(rb->angularVelocity);
-                w.kv("sleeping", rb->sleeping);
+                w.kv("backend", std::string(runWorld_->backend().id()));
+                w.key("velocity").vec3(rb.linearVelocity);
+                w.key("angularVelocity").vec3(rb.angularVelocity);
+                w.kv("sleeping", rb.sleeping);
                 w.endObject();
             }
         }
@@ -2580,7 +3167,15 @@ private:
             {"mode.2d", "2D Workspace", "Editor"},          {"mode.3d", "3D Workspace", "Editor"},
             {"mode.materials", "Material Maker", "Editor"},
             {"mode.script", "Script Workspace", "Editor"},  {"mode.game", "Game Workspace", "Editor"},
+            {"mode.flow", "FM Flow (Blueprints) Workspace", "Editor"},
+            {"flow.new", "New Flow Graph", "Flow"},          {"flow.open", "Open Flow Graph", "Flow"},
+            {"flow.save", "Save Flow Graph", "Flow"},        {"flow.run", "Run Flow Event", "Flow"},
+            {"flow.attach", "Attach Flow to Selected Node", "Flow"},
+            {"flow.group.collapse", "Collapse Selection to Node Group", "Flow"},
+            {"flow.group.expand", "Expand Node Group", "Flow"},
+            {"flow.undo", "Flow: Undo", "Flow"},             {"flow.redo", "Flow: Redo", "Flow"},
             {"env.bake_gi", "Bake GI & Probes", "Environment"},
+            {"fluid.reset", "Reset Fluid Simulation", "Simulation"},
             {"env.sync_sun", "Sync Sun to DirectionalLight3D", "Environment"},
             {"layout.preset", "Apply Dock Layout Preset", "View"},
             {"tool.select", "Select Mode (Q)", "Viewport"}, {"tool.move", "Move Mode (W)", "Viewport"},
@@ -2632,9 +3227,11 @@ private:
         if (d.type == "RigidBody3D") d.color = Vec3(0.9f, 0.45f, 0.25f);
         if (d.type == "DirectionalLight3D") d.color = Vec3(1.0f, 0.96f, 0.88f);
         if (d.type == "Sprite2D") d.color = Vec3(0.35f, 0.6f, 0.95f);
+        if (d.type == "Water3D") d.color = Vec3(0.1f, 0.15f, 0.18f);  // reference water colour
         bindNode(e, d);
         Transform& t = scene_.getTransform(e);
         if (d.type == "Camera3D") t.position = Vec3(0, 2, 6);
+        if (d.type == "FluidVolume3D") t.position = Vec3(0, d.fluid.size.y * 0.5f, 0);  // container rests on y = 0
         if (d.type == "DirectionalLight3D") {
             t.position = Vec3(0, 4, 0);
             t.rotation = quatFromEulerYXZ(Vec3(-50, -30, 0));
@@ -2777,6 +3374,27 @@ private:
             w.kv("id", static_cast<unsigned long long>(uidOf(copy)));
             return true;
         }
+        if (id == "fluid.stats") {
+            // Cheap per-frame poll for the inspector (no full snapshot).
+            std::uint64_t uid = a.id("id");
+            auto it = fluids_.find(uid);
+            if (it == fluids_.end()) { err = "no running fluid simulation for node " + std::to_string(uid); return false; }
+            const auto& st = it->second.sim.lastStats();
+            w.kv("particles", int(it->second.sim.particleCount())).kv("foam", st.foamCount).kv("averageDensity", st.averageDensity)
+             .kv("maxSpeed", st.maxSpeed).kv("stepMs", it->second.stepMs).kv("time", it->second.sim.time())
+             .kv("frames", static_cast<unsigned long long>(it->second.sim.frame()));
+            return true;
+        }
+        if (id == "fluid.reset") {
+            std::uint64_t uid = a.id("id");
+            Entity fe = entityOf(uid);
+            if (!fe.isValid() || nodes_[fe].type != "FluidVolume3D") { err = "fluid.reset expects the id of a FluidVolume3D node"; return false; }
+            fluids_.erase(uid);
+            stepFluids(0.0f);  // respawn now so the next frame shows the initial state
+            log("info", "fluid", "reset " + scene_.getName(fe));
+            bump();
+            return true;
+        }
         if (id == "node.select") {
             std::uint64_t uid = a.id("id");
             if (uid && !entityOf(uid).isValid()) { err = "no node with id " + std::to_string(uid); return false; }
@@ -2870,10 +3488,12 @@ private:
             dirty_ = true;
             return true;
         }
+        // ---------------- FM Flow (blueprints) ----------------
+        if (id.rfind("flow.", 0) == 0) return dispatchFlow(id, a, w, err);
         // ---------------- workspace / viewport ----------------
         if (id.rfind("mode.", 0) == 0) {
             std::string m = id.substr(5);
-            if (m != "2d" && m != "3d" && m != "materials" && m != "script" && m != "game") { err = "unknown mode"; return false; }
+            if (m != "2d" && m != "3d" && m != "materials" && m != "script" && m != "flow" && m != "game") { err = "unknown mode '" + m + "'"; return false; }
             setMode(m);
             return true;
         }
@@ -3434,6 +4054,12 @@ private:
             if (!num(0.1f, 4.0f, next.exposure)) return false;
         } else if (key == "fogDensity") {
             if (!num(0.0f, 0.1f, next.fogDensity)) return false;
+        } else if (key.rfind("water.", 0) == 0) {
+            if (next.type != "Water3D") { err = key + " applies to Water3D nodes only"; return false; }
+            if (!next.water.set(key.substr(6), *v, err)) return false;
+        } else if (key.rfind("fluid.", 0) == 0) {
+            if (next.type != "FluidVolume3D") { err = key + " applies to FluidVolume3D nodes only"; return false; }
+            if (!next.fluid.set(key.substr(6), *v, err)) return false;
         } else if (key == "materialId") {
             next.materialId = v->type() == JsonValue::Type::String ? v->asString() : "";
         } else if (key == "visible") {
@@ -3442,6 +4068,14 @@ private:
         } else if (key == "script") {
             if (v->type() != JsonValue::Type::String) { err = "script expects source text"; return false; }
             next.script = v->asString();
+        } else if (key == "flow") {
+            if (v->type() != JsonValue::Type::String) { err = "flow expects a res://....flow path"; return false; }
+            const std::string fp = v->asString();
+            if (!fp.empty()) {
+                if (fp.size() < 6 || fp.substr(fp.size() - 5) != ".flow" || !validPath(fp)) { err = "flow expects a res://....flow path"; return false; }
+                if (!files_.count(fp)) { err = "flow file not found: " + fp; return false; }
+            }
+            next.flow = fp;
         } else {
             err = "unknown property '" + key + "'";
             return false;
@@ -3706,25 +4340,539 @@ private:
         }
     }
 
+    // ---- FM Flow (blueprints) ----
+    // Engine services for Flow graphs. `preview` = editor test run: reads the
+    // scene, but writes go to a shadow copy (and the log), never the scene.
+    class FlowRuntimeHost : public FlowHost {
+    public:
+        FlowRuntimeHost(WebEditorHost& ed, std::uint64_t self, bool preview) : ed_(ed), self_(self), preview_(preview) {}
+        bool exists(const std::string& n) override { return resolve(n).isValid() || shadowSpawned_.count(n); }
+        Vec3 position(const std::string& n) override {
+            if (auto it = shadowPos_.find(n); it != shadowPos_.end()) return it->second;
+            Entity e = resolve(n);
+            return e.isValid() ? ed_.scene_.getTransform(e).position : Vec3(0, 0, 0);
+        }
+        void setPosition(const std::string& n, const Vec3& v) override {
+            if (preview_) { shadowPos_[n] = v; return; }
+            Entity e = resolve(n);
+            if (e.isValid()) ed_.runtimeSetProperty(e, "position", v);
+            else missing(n);
+        }
+        Vec3 rotation(const std::string& n) override {
+            if (auto it = shadowRot_.find(n); it != shadowRot_.end()) return it->second;
+            Entity e = resolve(n);
+            return e.isValid() ? eulerYXZFromQuat(ed_.scene_.getTransform(e).rotation) : Vec3(0, 0, 0);
+        }
+        void setRotation(const std::string& n, const Vec3& deg) override {
+            if (preview_) { shadowRot_[n] = deg; return; }
+            Entity e = resolve(n);
+            if (e.isValid()) ed_.runtimeSetProperty(e, "rotation", deg);
+            else missing(n);
+        }
+        Vec3 scale(const std::string& n) override {
+            if (auto it = shadowScale_.find(n); it != shadowScale_.end()) return it->second;
+            Entity e = resolve(n);
+            return e.isValid() ? ed_.scene_.getTransform(e).scale : Vec3(1, 1, 1);
+        }
+        void setScale(const std::string& n, const Vec3& v) override {
+            if (preview_) { shadowScale_[n] = v; return; }
+            Entity e = resolve(n);
+            if (e.isValid()) ed_.runtimeSetProperty(e, "scale", v);
+            else missing(n);
+        }
+        void setVisible(const std::string& n, bool v) override {
+            if (preview_) { note("set visible of " + n + " = " + (v ? "true" : "false")); return; }
+            Entity e = resolve(n);
+            if (auto it = ed_.nodes_.find(e); e.isValid() && it != ed_.nodes_.end()) it->second.visible = v;
+            else missing(n);
+        }
+        void setColor(const std::string& n, const Vec3& c) override {
+            if (preview_) { note("set color of " + n); return; }
+            Entity e = resolve(n);
+            if (auto it = ed_.nodes_.find(e); e.isValid() && it != ed_.nodes_.end()) it->second.color = c;
+            else missing(n);
+        }
+        void setVelocity(const std::string& n, const Vec3& v) override {
+            if (preview_) { note("set velocity of " + n); return; }
+            Entity e = resolve(n);
+            if (e.isValid()) ed_.runtimeSetProperty(e, "velocity", v);
+            else missing(n);
+        }
+        void applyImpulse(const std::string& n, const Vec3& v) override {
+            if (preview_) { note("apply impulse to " + n); return; }
+            Entity e = resolve(n);
+            if (!e.isValid()) { missing(n); return; }
+            auto it = ed_.runBodies_.find(ed_.uidOf(e));
+            if (ed_.runWorld_ && it != ed_.runBodies_.end())
+                if (ed_.runWorld_->backend().addImpulse(it->second, v)) return;
+            log("warning", "Apply Impulse: '" + ed_.scene_.getName(e) + "' has no rigid body");
+        }
+        std::string spawn(const std::string& type, const std::string& name) override {
+            if (preview_) {
+                std::string nm = name.empty() ? std::string("node") : name;
+                std::string u = nm;
+                for (int i = 2; shadowSpawned_.count(u) || ed_.scene_.hasName(u); ++i) u = nm + std::to_string(i);
+                shadowSpawned_.insert(u);
+                note("spawn " + type + " '" + u + "'");
+                return u;
+            }
+            Entity e = ed_.runtimeCreateNode(name.empty() ? type : name);
+            if (!e.isValid()) return "";
+            NodeData& d = ed_.nodes_[e];
+            if (findNodeType(type)) d.type = type;
+            if (type.find("RigidBody") != std::string::npos) {
+                d.body = "rigid";
+                if (ed_.runWorld_) ed_.createRuntimeBody(e, d);
+            } else if (type.find("StaticBody") != std::string::npos) {
+                d.body = "static";
+                if (ed_.runWorld_) ed_.createRuntimeBody(e, d);
+            }
+            return ed_.scene_.getName(e);
+        }
+        bool destroy(const std::string& n) override {
+            if (preview_) { note("destroy " + n); return exists(n); }
+            Entity e = resolve(n);
+            if (!e.isValid()) { missing(n); return false; }
+            const std::uint64_t uid = ed_.uidOf(e);
+            if (uid == self_) { log("warning", "Destroy: a graph cannot destroy its own node; hiding it instead"); }
+            if (auto it = ed_.runBodies_.find(uid); it != ed_.runBodies_.end()) {
+                if (ed_.runWorld_) ed_.runWorld_->removeBody(it->second);
+                ed_.runBodyOwner_.erase(it->second);
+                ed_.runBodies_.erase(it);
+            }
+            ed_.runVelocity_.erase(uid);
+            auto rc = std::find(ed_.runCreated_.begin(), ed_.runCreated_.end(), uid);
+            if (rc != ed_.runCreated_.end() && uid != self_) {
+                ed_.runCreated_.erase(rc);
+                ed_.nodes_.erase(e);
+                ed_.uidToEntity_.erase(uid);
+                ed_.scene_.destroyEntity(e);
+            } else if (auto it = ed_.nodes_.find(e); it != ed_.nodes_.end()) {
+                it->second.visible = false;  // scene nodes come back when the run stops
+            }
+            return true;
+        }
+        bool keyDown(const std::string& k) override {
+            const int c = flowKeyCode(k);
+            return c >= 0 && ed_.keys_.count(c) > 0;
+        }
+        float time() override { return ed_.runTime_; }
+        void log(const std::string& level, const std::string& msg) override {
+            const std::string who = ed_.entityOf(self_).isValid() ? ed_.scene_.getName(ed_.entityOf(self_)) : std::string("flow");
+            ed_.log(level == "error" || level == "warning" ? level : std::string("info"), "flow", (preview_ ? "[test] " : "") + who + ": " + msg);
+        }
+        void playSound(const std::string& clip) override {
+            if (!ed_.files_.count(clip)) log("warning", "Play Sound: file not found: " + clip);
+            else log("info", "play sound " + clip);
+        }
+        void emitSignal(const std::string& n, const std::string& signal) override {
+            if (preview_) { note("emit '" + signal + "' from " + n); return; }
+            Entity e = resolve(n);
+            if (e.isValid()) ed_.emitSignal(ed_.uidOf(e), signal);
+            else missing(n);
+        }
+        Entity resolve(const std::string& name) const {
+            if (name.empty() || name == "self") return ed_.entityOf(self_);
+            return ed_.scene_.hasName(name) ? ed_.scene_.getEntityByName(name) : nullEntity;
+        }
+
+    private:
+        void missing(const std::string& n) { log("warning", "no node named '" + n + "'"); }
+        void note(const std::string& what) { log("info", "(not applied in a test run) " + what); }
+        WebEditorHost& ed_;
+        std::uint64_t self_;
+        bool preview_;
+        std::map<std::string, Vec3> shadowPos_, shadowRot_, shadowScale_;
+        std::set<std::string> shadowSpawned_;
+    };
+
+    // Fires `event` on every running Flow (optionally only the one on node `only`).
+    void fireFlows(const std::string& event, const std::string& text, float delta, std::uint64_t only = 0) {
+        for (auto& rf : runFlows_) {
+            if (rf->failed || (only && rf->uid != only)) continue;
+            rf->ctx.delta = delta;
+            rf->ctx.eventText = text;
+            const bool ok = rf->exec.fireEvent(rf->graph, rf->ctx, event);
+            drainFlow(*rf, ok, "event '" + event + "'");
+        }
+    }
+    void drainFlow(RunFlow& rf, bool ok, const std::string& what) {
+        const std::string who = entityOf(rf.uid).isValid() ? scene_.getName(entityOf(rf.uid)) : rf.path;
+        for (const auto& l : rf.ctx.log) log("info", "flow", who + ": " + l);
+        rf.ctx.log.clear();
+        if (ok) return;
+        std::string where;
+        if (const FlowNode* n = rf.graph.node(rf.exec.lastErrorNode())) where = " at node '" + n->label + "' (#" + std::to_string(n->id) + ")";
+        const std::string msg = rf.exec.lastError().empty() ? rf.ctx.error : rf.exec.lastError();
+        log("error", "flow", who + " (" + rf.path + ") " + what + where + ": " + msg + " — graph stopped");
+        rf.failed = true;
+    }
+    void startFlows() {
+        runFlows_.clear();
+        for (const auto& [e, d] : nodes_) {
+            if (!scene_.isAlive(e) || d.flow.empty()) continue;
+            auto rf = std::make_unique<RunFlow>();
+            rf->uid = d.uid;
+            rf->path = d.flow;
+            auto f = files_.find(d.flow);
+            std::string why;
+            if (f == files_.end()) why = "file not found";
+            else {
+                FlowDocument probe;
+                if (probe.load(d.flow, f->second.data, why)) {
+                    FlowGraph::MacroExpansion rep;
+                    std::unique_ptr<FlowGraph> compiled = probe.graph.compile(&rep);
+                    if (!rep.ok) why = "node groups do not expand: " + (rep.errors.empty() ? std::string("unknown error") : rep.errors.front());
+                    else rf->graph = std::move(*compiled);
+                }
+            }
+            if (!why.empty()) {
+                log("error", "flow", scene_.getName(e) + ": cannot run " + d.flow + ": " + why);
+                continue;
+            }
+            rf->host = std::make_unique<FlowRuntimeHost>(*this, d.uid, false);
+            rf->ctx.host = rf->host.get();
+            rf->ctx.self = scene_.getName(e);
+            rf->ctx.echoLog = false;
+            rf->ctx.seed(static_cast<unsigned>(d.uid));
+            rf->graph.applyVariableDefaults(rf->ctx.blackboard);
+            rf->exec.setMaxSteps(200000);
+            runFlows_.push_back(std::move(rf));
+        }
+        if (!runFlows_.empty()) log("info", "flow", "running " + std::to_string(runFlows_.size()) + " Flow graph(s)");
+        fireFlows("Ready", "", 0.0f);
+    }
+    void stepFlows(float dt) {
+        fireFlows("Process", "", dt);
+        for (auto& rf : runFlows_) {
+            if (rf->failed) continue;
+            const bool ok = rf->exec.tick(rf->graph, rf->ctx, dt);
+            drainFlow(*rf, ok, "latent action");
+        }
+    }
+
+    // Editor-side state of the Flow workspace.
+    void writeFlowState(JsonWriter& w) { w.key("flow").raw(serializeJson(flow_.stateJson())); }
+
+    bool dispatchFlow(const std::string& id, const Args& a, JsonWriter& w, std::string& err) {
+        FlowDocument& d = flow_;
+        if (id == "flow.catalog") {
+            w.key("catalog").raw(serializeJson(flowCatalogJson(a.boolean("hidden"))));
+            return true;
+        }
+        if (id == "flow.state") { writeFlowState(w); return true; }
+        auto finish = [&] { writeFlowState(w); return true; };
+        if (id == "flow.new") {
+            std::string preset = a.str("preset", "Default");
+            const auto names = FlowDocument::presetNames();
+            if (std::find(names.begin(), names.end(), preset) == names.end()) { err = "unknown preset '" + preset + "'"; return false; }
+            std::string path = a.str("path", "res://main.flow");
+            if (path.size() < 6 || path.substr(path.size() - 5) != ".flow") path += ".flow";
+            if (!validPath(path)) { err = "invalid path '" + path + "' (must start with res://)"; return false; }
+            d.newGraph(preset);
+            d.path = path;
+            d.dirty = true;
+            return finish();
+        }
+        if (id == "flow.open") {
+            std::string path = a.str("path");
+            auto f = files_.find(path);
+            if (f == files_.end()) { err = "file not found: " + path; return false; }
+            if (!d.load(path, f->second.data, err)) return false;
+            log("info", "flow", "opened " + path);
+            return finish();
+        }
+        if (id == "flow.save") {
+            std::string path = a.str("path", d.path);
+            if (path.size() < 6 || path.substr(path.size() - 5) != ".flow") path += ".flow";
+            if (!validPath(path)) { err = "invalid path '" + path + "' (must start with res://)"; return false; }
+            writeFile(path, d.text(), false);
+            d.path = path;
+            d.dirty = false;
+            log("info", "flow", "saved " + path + " (" + std::to_string(files_[path].data.size()) + " bytes)");
+            w.kv("path", path);
+            return finish();
+        }
+        if (id == "flow.undo" || id == "flow.redo") {
+            if (!(id == "flow.undo" ? d.undo(err) : d.redo(err))) return false;
+            return finish();
+        }
+        if (id == "flow.enter") {
+            if (!d.enter(a.str("scope"), err)) return false;
+            return finish();
+        }
+        if (id == "flow.attach") {
+            if (!requireEditable(err)) return false;
+            std::uint64_t uid = a.id("node") ? a.id("node") : selectedUid_;
+            Entity e = entityOf(uid);
+            if (!e.isValid()) { err = "select a scene node to attach the flow to"; return false; }
+            writeFile(d.path, d.text(), false);
+            d.dirty = false;
+            if (!setProperty(e, Args("{\"key\":\"flow\",\"value\":" + serializeJson(JsonValue::makeString(d.path)) + "}"), err)) return false;
+            log("info", "flow", "attached " + d.path + " to " + scene_.getName(e) + " (runs when the game plays)");
+            return finish();
+        }
+        if (id == "flow.run") {
+            std::string event = a.str("event", "Ready");
+            // Node groups are inlined (Orchestrator macros): run the compiled graph and
+            // map its nodes back to the document's ids for the trace.
+            FlowGraph::MacroExpansion rep;
+            std::unique_ptr<FlowGraph> compiled = d.graph.compile(&rep);
+            if (!rep.ok) { err = "node groups do not expand: " + (rep.errors.empty() ? std::string("unknown error") : rep.errors.front()); return false; }
+            FlowGraph& g = *compiled;
+            FlowRuntimeHost host(*this, selectedUid_, /*preview=*/true);
+            FlowContext ctx;
+            ctx.host = &host;
+            ctx.self = entityOf(selectedUid_).isValid() ? scene_.getName(entityOf(selectedUid_)) : std::string("self");
+            ctx.echoLog = false;
+            ctx.delta = float(a.num("delta", 1.0 / 60.0));
+            ctx.eventText = a.str("text");
+            g.applyVariableDefaults(ctx.blackboard);
+            FlowExecutor ex;
+            ex.setMaxSteps(200000);
+            int fired = 0;
+            const bool ok = ex.fireEvent(g, ctx, event, &fired);
+            for (const auto& l : ctx.log) log("info", "flow", "[test] " + l);
+            w.kv("event", event).kv("handlers", fired).kv("steps", static_cast<long long>(ex.lastStepCount()));
+            w.key("log").beginArray();
+            for (const auto& l : ctx.log) w.value(l);
+            w.endArray();
+            // Execution counts per node id (the UI flashes nodes that ran).
+            w.key("trace").beginObject();
+            const auto& counts = ex.nodeExecutionCounts();
+            std::map<int, long long> byId;
+            for (int i = 0; i < int(counts.size()); ++i) {
+                if (counts[i] <= 0 || !g.node(i)) continue;
+                const int src = rep.sourceNodeId(i);
+                byId[src >= 0 ? src : g.node(i)->id] += counts[i];
+            }
+            for (const auto& [nid, c] : byId) w.kv(std::to_string(nid), c);
+            w.endObject();
+            if (!ok) {
+                err = ex.lastError().empty() ? ctx.error : ex.lastError();
+                if (const FlowNode* n = g.node(ex.lastErrorNode())) {
+                    const int src = rep.sourceNodeId(ex.lastErrorNode());
+                    err += " (node '" + n->label + "' #" + std::to_string(n->id) + ")";
+                    w.kv("errorNode", src >= 0 ? src : n->id);
+                }
+                return false;
+            }
+            if (fired == 0) log("warning", "flow", "no event node handles '" + event + "'");
+            return finish();
+        }
+        if (id == "flow.var.add" || id == "flow.var.remove" || id == "flow.var.set") {
+            const std::string name = a.str("name");
+            if (name.empty()) { err = "variable needs a name"; return false; }
+            if (id == "flow.var.remove") {
+                if (!d.graph.findVariable(name)) { err = "no variable '" + name + "'"; return false; }
+                d.checkpoint();
+                d.graph.removeVariable(name);
+                return finish();
+            }
+            FlowPin p;
+            const std::string type = a.str("type", "float");
+            p.type = PinType::None;
+            for (PinType t : {PinType::Float, PinType::Int, PinType::Bool, PinType::String, PinType::Vec2, PinType::Vec3, PinType::Vec4})
+                if (type == pinTypeName(t)) p.type = t;
+            if (p.type == PinType::None) { err = "unknown variable type '" + type + "' (float, int, bool, string, vec2, vec3, vec4)"; return false; }
+            for (char c : name) if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '_')) { err = "invalid variable name '" + name + "'"; return false; }
+            if (id == "flow.var.add" && d.graph.findVariable(name)) { err = "variable '" + name + "' already exists"; return false; }
+            if (id == "flow.var.set") {
+                const FlowVariable* old = d.graph.findVariable(name);
+                if (!old) { err = "no variable '" + name + "'"; return false; }
+                p = old->value;
+            }
+            if (const JsonValue* v = a.get("value"))
+                if (!FlowDocument::setPinValue(p, *v, err)) return false;
+            d.checkpoint();
+            d.graph.declareVariable(name, p, a.str("description", id == "flow.var.set" && d.graph.findVariable(name) ? d.graph.findVariable(name)->description : std::string()));
+            return finish();
+        }
+        // Everything below edits the current scope.
+        const std::string scope = a.str("scope", d.scope());
+        FlowGraph* g = d.scopeGraph(scope, err);
+        if (!g) return false;
+        auto idList = [&](std::vector<int>& out) {
+            const JsonValue* ids = a.get("ids");
+            if (!ids || ids->type() != JsonValue::Type::Array || ids->asArray().empty()) { err = "ids must be a non-empty array of node ids"; return false; }
+            for (const auto& v : ids->asArray()) {
+                if (v.type() != JsonValue::Type::Number || g->indexOfId(int(v.asNumber())) < 0) { err = "no node with id " + std::to_string(int(v.asNumber())); return false; }
+                out.push_back(int(v.asNumber()));
+            }
+            return true;
+        };
+        if (id == "flow.add") {
+            d.checkpoint();
+            int nid = d.addNode(*g, a.str("type"), Vec2{float(a.num("x")), float(a.num("y"))}, a.raw(), err);
+            if (nid < 0) { d.undo(err); err = err.empty() ? "cannot add node" : err; if (err == "nothing to undo") err = "cannot add node"; return false; }
+            // Optional: wire it from an existing output in one step (drag a wire into empty space).
+            if (a.has("fromNode")) {
+                const int fromNode = int(a.num("fromNode")), fromPin = int(a.num("fromPin"));
+                const int si = g->indexOfId(fromNode), ti = g->indexOfId(nid);
+                if (si >= 0 && ti >= 0) {
+                    const FlowNode* src = g->node(si);
+                    const FlowNode* dst = g->node(ti);
+                    if (fromPin >= 0 && fromPin < int(src->outputs.size()))
+                        for (int k = 0; k < int(dst->inputs.size()); ++k) {
+                            std::string e2;
+                            if (g->canLink(si, fromPin, -1, ti, k, -1).empty() && d.connect(*g, fromNode, fromPin, nid, k, e2)) break;
+                        }
+                }
+            }
+            w.kv("id", nid);
+            return finish();
+        }
+        if (id == "flow.connect") {
+            d.checkpoint();
+            if (!d.connect(*g, int(a.num("from")), int(a.num("fromPin")), int(a.num("to")), int(a.num("toPin")), err)) {
+                std::string e2;
+                d.undo(e2);
+                return false;
+            }
+            return finish();
+        }
+        if (id == "flow.disconnect") {
+            const int s = g->indexOfId(int(a.num("from"))), t = g->indexOfId(int(a.num("to")));
+            d.checkpoint();
+            if (!g->removeComponentWire(s, int(a.num("fromPin")), -1, t, int(a.num("toPin")), -1)) {
+                std::string e2;
+                d.undo(e2);
+                err = "no such wire";
+                return false;
+            }
+            return finish();
+        }
+        if (id == "flow.disconnect_pin") {  // all wires on one pin (alt-click)
+            const int ni = g->indexOfId(int(a.num("node")));
+            const int pin = int(a.num("pin"));
+            const bool input = a.boolean("input", true);
+            if (ni < 0) { err = "no node with id " + a.str("node"); return false; }
+            std::vector<FlowWire> drop;
+            for (const auto& wr : g->wires())
+                if ((input && wr.targetNode == ni && wr.targetPin == pin) || (!input && wr.sourceNode == ni && wr.sourcePin == pin)) drop.push_back(wr);
+            if (drop.empty()) return finish();
+            d.checkpoint();
+            for (const auto& wr : drop) g->removeComponentWire(wr.sourceNode, wr.sourcePin, wr.sourceComp, wr.targetNode, wr.targetPin, wr.targetComp);
+            return finish();
+        }
+        if (id == "flow.remove") {
+            std::vector<int> ids;
+            if (!idList(ids)) return false;
+            for (int nid : ids) {
+                const FlowNode* n = g->node(g->indexOfId(nid));
+                if (n && (n->type == "MacroInputs" || n->type == "MacroOutputs" || n->type == "FunctionEntry")) { err = "the group/function tunnel nodes cannot be deleted"; return false; }
+            }
+            d.checkpoint();
+            for (int nid : ids) g->removeNode(g->indexOfId(nid));
+            return finish();
+        }
+        if (id == "flow.move") {
+            const JsonValue* moves = a.get("moves");  // [[id,x,y],...]
+            if (!moves || moves->type() != JsonValue::Type::Array) { err = "moves must be [[id,x,y],...]"; return false; }
+            d.checkpoint();
+            for (const auto& m : moves->asArray()) {
+                if (m.type() != JsonValue::Type::Array || m.asArray().size() < 3) continue;
+                FlowNode* n = g->node(g->indexOfId(int(m.asArray()[0].asNumber())));
+                if (n) n->position = Vec2{float(m.asArray()[1].asNumber()), float(m.asArray()[2].asNumber())};
+            }
+            return finish();
+        }
+        if (id == "flow.duplicate") {
+            std::vector<int> ids, idx;
+            if (!idList(ids)) return false;
+            for (int nid : ids) idx.push_back(g->indexOfId(nid));
+            d.checkpoint();
+            auto added = g->importNodes(g->exportNodes(idx), Vec2{40.0f, 40.0f});
+            w.key("ids").beginArray();
+            for (int i : added) if (g->node(i)) w.value(g->node(i)->id);
+            w.endArray();
+            return finish();
+        }
+        if (id == "flow.set") {
+            FlowNode* n = g->node(g->indexOfId(int(a.num("id"))));
+            if (!n) { err = "no node with id " + a.str("id"); return false; }
+            if (a.has("label")) {
+                d.checkpoint();
+                n->label = a.str("label");
+                return finish();
+            }
+            if (a.has("enabled")) {
+                d.checkpoint();
+                n->mode = a.boolean("enabled") ? FlowNode::Mode::Always : FlowNode::Mode::Disabled;
+                return finish();
+            }
+            if (a.has("breakpoint")) {
+                d.checkpoint();
+                n->breakpoint = a.boolean("breakpoint") ? FlowNode::Breakpoint::Enabled : FlowNode::Breakpoint::None;
+                return finish();
+            }
+            const std::string pin = a.str("pin");
+            FlowPin* p = n->getInput(pin);
+            if (!p) { err = "node '" + n->label + "' has no input '" + pin + "'"; return false; }
+            const JsonValue* v = a.get("value");
+            if (!v) { err = "missing value"; return false; }
+            FlowPin trial = *p;
+            if (!FlowDocument::setPinValue(trial, *v, err)) return false;
+            d.checkpoint();
+            *p = trial;
+            return finish();
+        }
+        if (id == "flow.group.collapse") {
+            std::vector<int> ids;
+            if (!idList(ids)) return false;
+            const std::string name = a.str("name", "Group");
+            d.checkpoint();
+            const int inst = flowCollapseToGroup(d.graph, *g, ids, name, err);
+            if (inst < 0) { std::string e2; d.undo(e2); return false; }
+            w.kv("id", inst);
+            return finish();
+        }
+        if (id == "flow.group.expand") {
+            d.checkpoint();
+            std::vector<int> added = flowExpandGroup(d.graph, *g, int(a.num("id")), err);
+            if (!err.empty()) { std::string e2; d.undo(e2); return false; }
+            w.key("ids").beginArray();
+            for (int i : added) w.value(i);
+            w.endArray();
+            return finish();
+        }
+        if (id == "flow.group.rename") {
+            const std::string from = a.str("name"), to = a.str("to");
+            if (!d.graph.findMacro(from)) { err = "no node group '" + from + "'"; return false; }
+            d.checkpoint();
+            if (!d.graph.renameMacro(from, to)) { std::string e2; d.undo(e2); err = "cannot rename group to '" + to + "'"; return false; }
+            if (d.scope() == "group:" + from) d.enter("group:" + to, err);
+            return finish();
+        }
+        err = "unknown flow command '" + id + "'";
+        return false;
+    }
+
     // ---- runtime ----
     bool startGame(std::string& err) {
-        (void)err;
         playBackup_.clear();
         runCreated_.clear();
         runBodies_.clear();
         runBodyOwner_.clear();
         runVelocity_.clear();
         runScripts_.clear();
-        contacts_.clear();
+        runFlows_.clear();
+        {
+            physics::WorldSettings ws;
+            ws.gravity = Vec3(0.0f, -settings_.gravity, 0.0f);
+            std::string perr;
+            runWorld_ = physics::PhysicsWorld::create(settings_.physicsBackend, ws, perr);
+            if (!runWorld_) {
+                // No silent fallback to another solver: the run does not start.
+                err = "cannot run: " + perr;
+                log("error", "physics", err);
+                return false;
+            }
+        }
         for (const auto& [e, d] : nodes_) {
             if (!scene_.isAlive(e)) continue;
             playBackup_[d.uid] = PlayBackup{scene_.getTransform(e), d, d.visible};
         }
-        runWorld_ = std::make_unique<PhysicsWorld>();
-        runWorld_->setGravity(Vec3(0.0f, -settings_.gravity, 0.0f));
-        runWorld_->onContact = [this](RigidBody& a, RigidBody& b, const Contact&) {
-            contactsNow_.insert({std::min(a.id, b.id), std::max(a.id, b.id)});
-        };
         for (auto& [e, d] : nodes_) {
             if (!scene_.isAlive(e) || d.body == "none") continue;
             createRuntimeBody(e, d);
@@ -3733,7 +4881,7 @@ private:
         runTime_ = 0.0f;
         physicsAccum_ = 0.0f;
         log("info", "editor", "running scene \"" + sceneTitle() + "\" (" + std::to_string(nodes_.size()) + " nodes, " +
-                                  std::to_string(runBodies_.size()) + " bodies)");
+                                  std::to_string(runBodies_.size()) + " bodies, " + runWorld_->backend().displayName() + ")");
         // Scripts: run the top level once (Godot _ready order: children first).
         std::vector<std::uint64_t> order;
         HierarchyView hv(&scene_);
@@ -3761,6 +4909,7 @@ private:
             runScripts_.push_back(std::move(rs));
         }
         for (auto it = order.rbegin(); it != order.rend(); ++it) emitSignal(*it, "ready");
+        startFlows();
         bump();
         return true;
     }
@@ -3768,27 +4917,33 @@ private:
     void createRuntimeBody(const Entity& e, const NodeData& d) {
         Transform wt = transformFromMatrix(scene_.worldMatrix(e));
         Vec3 s(std::fabs(wt.scale.x), std::fabs(wt.scale.y), std::fabs(wt.scale.z));
-        Collider c;
+        physics::BodyDesc bd;
+        physics::ShapeDesc& c = bd.shape;
         if (d.mesh == "sphere" || d.mesh == "quadsphere" || d.mesh == "torus" || d.mesh.empty()) {
-            c.type = Collider::Type::Sphere;
+            c.type = physics::ShapeDesc::Type::Sphere;
             c.radius = 0.5f * std::max({s.x, s.y, s.z});
         } else if (d.mesh == "cylinder" || d.mesh == "capsule" || d.mesh == "cone") {
-            c.type = Collider::Type::Cylinder;
-            c.cylRadius = 0.5f * std::max(s.x, s.z);
-            c.cylHalfHeight = 0.5f * s.y;
+            c.type = physics::ShapeDesc::Type::Cylinder;
+            c.radius = 0.5f * std::max(s.x, s.z);
+            c.halfHeight = 0.5f * s.y;
         } else if (d.mesh == "plane" || d.mesh == "quad" || d.mesh == "triangle" || d.mesh == "circle" || d.mesh == "polygon" || d.mesh == "star" || d.mesh == "diamond") {
-            c.type = Collider::Type::Box;
+            c.type = physics::ShapeDesc::Type::Box;
             c.halfExtents = d.mesh == "plane" ? Vec3(0.5f * s.x, 0.05f, 0.5f * s.z) : Vec3(0.5f * s.x, 0.5f * s.y, 0.05f);
         } else {
-            c.type = Collider::Type::Box;
+            c.type = physics::ShapeDesc::Type::Box;
             c.halfExtents = Vec3(0.5f * s.x, 0.5f * s.y, 0.5f * s.z);
         }
-        bool isStatic = d.body == "static";
-        std::uint32_t id = runWorld_->createBody(c, wt.position, isStatic ? 0.0f : d.mass, isStatic);
-        if (RigidBody* b = runWorld_->body(id)) {
-            b->orientation = wt.rotation;
-            b->restitution = d.restitution;
-            b->friction = d.friction;
+        bd.motion = d.body == "static" ? physics::MotionType::Static : physics::MotionType::Dynamic;
+        bd.position = wt.position;
+        bd.rotation = wt.rotation;
+        bd.mass = d.mass;
+        bd.restitution = d.restitution;
+        bd.friction = d.friction;
+        std::string perr;
+        const physics::BodyId id = runWorld_->backend().createBody(bd, perr);
+        if (id == physics::kInvalidBody) {
+            log("error", "physics", scene_.getName(e) + ": " + perr);
+            return;
         }
         runBodies_[d.uid] = id;
         runBodyOwner_[id] = d.uid;
@@ -3823,8 +4978,7 @@ private:
         in.registerFunction("impulse", [this, self, arg](const std::vector<ScriptValue>& a) {
             auto it = runBodies_.find(self);
             if (runWorld_ && it != runBodies_.end())
-                if (RigidBody* b = runWorld_->body(it->second))
-                    if (b->isDynamic()) { b->velocity += Vec3(arg(a, 0), arg(a, 1), arg(a, 2)) * b->invMass; b->wake(); }
+                runWorld_->backend().addImpulse(it->second, Vec3(arg(a, 0), arg(a, 1), arg(a, 2)));
             return ScriptValue(0.0f);
         });
         auto pos = [this, self](int i) {
@@ -3860,12 +5014,8 @@ private:
         auto it = runBodies_.find(uid);
         if (!runWorld_ || it == runBodies_.end()) return;
         Entity e = entityOf(uid);
-        if (RigidBody* b = runWorld_->body(it->second)) {
-            Transform wt = transformFromMatrix(scene_.worldMatrix(e));
-            b->position = wt.position;
-            b->orientation = wt.rotation;
-            b->wake();
-        }
+        Transform wt = transformFromMatrix(scene_.worldMatrix(e));
+        runWorld_->backend().setTransform(it->second, wt.position, wt.rotation, true);
     }
 
     Entity runtimeCreateNode(const std::string& name) {
@@ -3894,15 +5044,19 @@ private:
         else if (prop == "rotation") { t.rotation = quatFromEulerYXZ(v); syncBodyFromTransform(uid); }
         else if (prop == "velocity") {
             auto it = runBodies_.find(uid);
-            RigidBody* b = (runWorld_ && it != runBodies_.end()) ? runWorld_->body(it->second) : nullptr;
-            if (b && b->isDynamic()) { b->velocity = v; b->wake(); }
-            else runVelocity_[uid] = v;
+            if (!(runWorld_ && it != runBodies_.end() && runWorld_->backend().setLinearVelocity(it->second, v)))
+                runVelocity_[uid] = v;
         }
     }
 
-    void emitSignal(std::uint64_t from, const std::string& signal) {
+    void emitSignal(std::uint64_t from, const std::string& signal, const std::string& text = "") {
         const NodeData* d = nodeData(from);
         if (!d) return;
+        // Flow graphs on the emitting node: body signals map to the gameplay
+        // events, any other signal fires the custom Event of the same name.
+        if (signal == "body_entered") fireFlows("BodyEntered", text, 0.0f, from);
+        else if (signal == "body_exited") fireFlows("BodyExited", text, 0.0f, from);
+        else if (signal != "ready") fireFlows(signal, text, 0.0f, from);
         for (const auto& c : d->connections) {
             if (c.signal != signal) continue;
             for (auto& rs : runScripts_) {
@@ -3927,20 +5081,16 @@ private:
         physicsAccum_ += dt;
         int steps = 0;
         while (physicsAccum_ >= fixed && steps < 8) {
-            contactsNow_.clear();
-            runWorld_->step(fixed);
-            // Contact pairs between two sleeping bodies are skipped by the
-            // solver; keep them so a resting stack does not "exit".
-            for (const auto& p : contacts_) {
-                const RigidBody* a = runWorld_->body(p.first);
-                const RigidBody* b = runWorld_->body(p.second);
-                if (a && b && a->sleeping && b->sleeping) contactsNow_.insert(p);
+            // Contact begin/end events come from physics::CollisionSystem (it keeps
+            // pairs between two sleeping bodies, so a resting stack does not "exit").
+            // The events are copied because scripts may destroy bodies from a handler.
+            const std::vector<physics::CollisionSystem::Event> events = runWorld_->step(fixed);
+            for (const auto& ev : events) {
+                const char* sig = ev.entered ? "body_entered" : "body_exited";
+                emitBody(ev.a, ev.b, sig);
+                emitBody(ev.b, ev.a, sig);
             }
-            for (const auto& p : contactsNow_)
-                if (!contacts_.count(p)) { emitBody(p.first, "body_entered"); emitBody(p.second, "body_entered"); }
-            for (const auto& p : contacts_)
-                if (!contactsNow_.count(p)) { emitBody(p.first, "body_exited"); emitBody(p.second, "body_exited"); }
-            contacts_ = contactsNow_;
+            fireFlows("PhysicsProcess", "", fixed);
             physicsAccum_ -= fixed;
             ++steps;
         }
@@ -3948,15 +5098,15 @@ private:
         // Bodies -> transforms (world -> parent-local).
         for (const auto& [uid, id] : runBodies_) {
             Entity e = entityOf(uid);
-            const RigidBody* b = runWorld_->body(id);
-            if (!e.isValid() || !b || !b->isDynamic()) continue;
+            physics::BodyState bs;
+            if (!e.isValid() || !runWorld_->backend().getState(id, bs) || bs.motion != physics::MotionType::Dynamic) continue;
             Entity parent = scene_.getHierarchy(e).parent;
             Mat4 parentWorld = (parent.isValid() && scene_.isAlive(parent)) ? scene_.worldMatrix(parent) : Mat4::identity();
             Transform& t = scene_.getTransform(e);
             Transform wt = transformFromMatrix(scene_.worldMatrix(e));
             Transform nw;
-            nw.position = b->position;
-            nw.rotation = b->orientation;
+            nw.position = bs.position;
+            nw.rotation = bs.rotation;
             nw.scale = wt.scale;
             Transform local = transformFromMatrix(parentWorld.inverse() * nw.toMatrix());
             t.position = local.position;
@@ -3976,16 +5126,21 @@ private:
                 rs.failed = true;
             }
         }
+        stepFlows(dt);
     }
 
-    void emitBody(std::uint32_t body, const char* signal) {
+    void emitBody(std::uint32_t body, std::uint32_t other, const char* signal) {
         auto it = runBodyOwner_.find(body);
-        if (it != runBodyOwner_.end()) emitSignal(it->second, signal);
+        if (it == runBodyOwner_.end()) return;
+        auto ot = runBodyOwner_.find(other);
+        Entity oe = ot == runBodyOwner_.end() ? nullEntity : entityOf(ot->second);
+        emitSignal(it->second, signal, oe.isValid() ? scene_.getName(oe) : std::string());
     }
 
     void stopGame() {
         if (playState_ == PlayState::Stopped) return;
         runScripts_.clear();
+        runFlows_.clear();
         // Remove script-created nodes, restore everything else.
         for (std::uint64_t uid : runCreated_) {
             Entity e = entityOf(uid);
@@ -4006,7 +5161,6 @@ private:
         runBodies_.clear();
         runBodyOwner_.clear();
         runVelocity_.clear();
-        contacts_.clear();
         runWorld_.reset();
         playState_ = PlayState::Stopped;
         keys_.clear();

@@ -454,16 +454,14 @@ export class FMThreeRenderer {
   _getMaterialTexSet(matDef) {
     const helpers = window.FMEnvMatHelpers;
     if (!matDef || !helpers) return null;
-    const key = matDef.id + '@' + (matDef.version || 0) + ':' + (matDef.uvScale || 1);
-    if (this.matTexCache.has(key)) return this.matTexCache.get(key);
-    for (const [k, v] of this.matTexCache.entries()) {
-      if (k.startsWith(matDef.id + '@')) {
-        this._disposeTexSet(v);
-        this.matTexCache.delete(k);
-      }
-    }
-    const maps = helpers.synthesizeMaterialMaps(matDef, 128);
-    const rep = Math.max(0.1, Number(matDef.uvScale || 1));
+    const prev = this.matTexCache.get(matDef.id) || null;
+    const plan = helpers.viewportMaterialMaps(matDef, prev, performance.now());
+    if (!plan) return prev && prev.map ? prev : null;
+    if (prev) this._disposeTexSet(prev);
+    const maps = plan.maps;
+    if (!maps) { this.matTexCache.set(matDef.id, plan); return null; }
+    // C++ bakes contain the material tiling (and its anti-repetition variation): map them once.
+    const rep = plan.engine ? 1 : Math.max(0.1, Number(matDef.uvScale || 1));
     const mkTex = (buf, srgb) => {
       const t = new THREE.DataTexture(buf, maps.size, maps.size, THREE.RGBAFormat, THREE.UnsignedByteType);
       t.wrapS = THREE.RepeatWrapping;
@@ -472,21 +470,23 @@ export class FMThreeRenderer {
       t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
       t.magFilter = THREE.LinearFilter;
       t.minFilter = THREE.LinearMipmapLinearFilter;
+      t.anisotropy = this.renderer && this.renderer.capabilities ? Math.min(8, this.renderer.capabilities.getMaxAnisotropy()) : 1;
       t.generateMipmaps = true;
       t.needsUpdate = true;
       return t;
     };
     const aoMap = mkTex(maps.ao, false);
     aoMap.channel = 0;
-    const set = {
-      key,
+    const set = Object.assign(plan, {
+      key: matDef.id + '@' + plan.version + (plan.full ? '' : ':draft'),
       map: mkTex(maps.albedo, true),
       normalMap: mkTex(maps.normal, false),
       roughnessMap: mkTex(maps.roughness, false),
       metalnessMap: mkTex(maps.metallic, false),
       aoMap,
-    };
-    this.matTexCache.set(key, set);
+    });
+    delete set.maps;
+    this.matTexCache.set(matDef.id, set);
     return set;
   }
 

@@ -36,6 +36,14 @@
 #include <string>
 #include <vector>
 
+// <windows.h> defines DELETE (winnt.h) and ERROR (wingdi.h) as macros, which turn
+// the enumerators below into syntax errors on MSVC when a Windows header came
+// first (godot_core_test via core/FileAccess.h). Suspend them for this header.
+#pragma push_macro("DELETE")
+#pragma push_macro("ERROR")
+#undef DELETE
+#undef ERROR
+
 namespace fm {
 
 class HTTPClient : public RefCounted {
@@ -201,3 +209,6 @@ private:
 };
 
 }  // namespace fm
+
+#pragma pop_macro("ERROR")
+#pragma pop_macro("DELETE")

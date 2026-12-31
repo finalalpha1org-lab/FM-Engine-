@@ -180,8 +180,12 @@ add_executable(flow_test tests/flow_test.cpp)
 target_link_libraries(flow_test PRIVATE FMEngineCore)
 
 # PBR materials + G-buffer (deferred rendering) tests (Step 18b).
-add_executable(pbr_gbuffer_test tests/pbr_gbuffer_test.cpp)
+# Uses fm::nullrhi::NullBackend, defined in NullBackend.cpp (A-13 link fix).
+add_executable(pbr_gbuffer_test tests/pbr_gbuffer_test.cpp
+               engine/rhi/null/NullBackend.cpp
+               engine/rhi/BackendFactory.cpp)
 target_link_libraries(pbr_gbuffer_test PRIVATE FMEngineCore)
+add_test(NAME pbr_gbuffer_test COMMAND pbr_gbuffer_test WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
 # Material Maker slice 1: material nodes, CPU bake, WGSL emission.
 add_executable(material_graph_test tests/material_graph_test.cpp
@@ -1014,10 +1018,12 @@ target_link_libraries(anim_events_test PRIVATE FMEngineCore)
 fm_test_flags(anim_events_test -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 fm_test_link_sanitizers(anim_events_test)
 
-add_executable(anim_layers_test tests/anim_layers_test.cpp)
+# Uses fm::sampleClip, defined in AnimationClip.cpp (A-13 link fix).
+add_executable(anim_layers_test tests/anim_layers_test.cpp engine/animation/AnimationClip.cpp)
 target_link_libraries(anim_layers_test PRIVATE FMEngineCore)
 fm_test_flags(anim_layers_test -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 fm_test_link_sanitizers(anim_layers_test)
+add_test(NAME anim_layers_test COMMAND anim_layers_test WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
 add_executable(dialogue_system_test tests/dialogue_system_test.cpp)
 target_link_libraries(dialogue_system_test PRIVATE FMEngineCore)
@@ -1320,10 +1326,94 @@ target_compile_options(fluid_simulation_test PRIVATE -Wno-unused-variable)
 target_include_directories(fluid_simulation_test PRIVATE engine engine/core engine/rendering engine/math engine/physics)
 add_test(NAME fluid_simulation_test COMMAND fluid_simulation_test)
 
+# SPH fluid (double-density, foam) — port of SebLague/Fluid-Sim (MIT); FluidVolume3D runtime
+add_executable(sph_fluid_test tests/sph_fluid_test.cpp)
+target_include_directories(sph_fluid_test PRIVATE engine engine/core engine/rendering)
+fm_test_flags(sph_fluid_test -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -g)
+add_test(NAME sph_fluid_test COMMAND sph_fluid_test)
+
+# FFT ocean (TMA spectrum, cascades, Jacobian foam) — port of 2Retr0/GodotOceanWaves (MIT); Water3D runtime
+add_executable(ocean_fft_test tests/ocean_fft_test.cpp)
+target_include_directories(ocean_fft_test PRIVATE engine engine/core engine/rendering)
+fm_test_flags(ocean_fft_test -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -g)
+add_test(NAME ocean_fft_test COMMAND ocean_fft_test)
+
 # Option AC: GPU Path Tracing Renderer
 add_executable(path_tracing_test tests/path_tracing_test.cpp)
 target_include_directories(path_tracing_test PRIVATE engine engine/core engine/rendering engine/math engine/physics)
 add_test(NAME path_tracing_test COMMAND path_tracing_test)
+
+# ---- Web runtime tests (the code fm_editor.wasm runs) ------------------------
+# Same translation units and include paths as web-preview/build-wasm.sh and
+# tools/ci/web_cpp_tests.sh (which also runs these under ASan + UBSan).
+set(FM_WEB_RUNTIME_SOURCES
+    engine/rendering/PrimitiveMeshes.cpp engine/rhi/null/NullBackend.cpp
+    engine/rhi/BackendFactory.cpp engine/scripting/ClassDB.cpp engine/scripting/ScriptServer.cpp
+    engine/animation/AnimationClip.cpp engine/audio/AudioMixer.cpp)
+# No engine/core here (see FMEngineCore above): on macOS/Windows its Time.h /
+# Math.h / Memory.h ... shadow <time.h> <math.h> <memory.h> and break libc++/MSVC.
+# Nothing in the web runtime includes those headers without the core/ prefix.
+set(FM_WEB_RUNTIME_INCLUDES
+    . engine engine/ecs engine/physics engine/audio engine/platform
+    engine/rendering engine/animation engine/editor engine/debug engine/media
+    engine/asset engine/scripting engine/rhi shared third_party)
+find_package(Threads REQUIRED)
+
+# ---- Physics backends ---------------------------------------------------------
+# fm::physics::PhysicsWorld always has the built-in "fm" solver. FM_ENABLE_JOLT
+# adds Jolt Physics (third_party/Jolt, v5.7.0, MIT) as the "jolt" backend, which
+# is the default for new projects when it is compiled in. With it OFF every
+# target still builds, and a project that asks for "jolt" fails to Run with an
+# explicit error (no silent switch). Same switch as web-preview/build-wasm.sh
+# and tools/ci/web_cpp_tests.sh (FM_ENABLE_JOLT=0|1).
+option(FM_ENABLE_JOLT "Build the Jolt Physics backend (third_party/Jolt)" ON)
+# fm_physics_backends carries everything a target needs to use
+# fm::physics::PhysicsWorld: with Jolt it is a static library (the FM Jolt backend +
+# fm_jolt) that also sets FM_ENABLE_JOLT=1, so no target can get the define
+# without the code (that was project_manager_test's Jolt link error).
+if(FM_ENABLE_JOLT)
+    file(GLOB_RECURSE FM_JOLT_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/third_party/Jolt/*.cpp)
+    # GPU compute back ends (DX12/Vulkan/Metal) and the debug renderer are not used.
+    list(FILTER FM_JOLT_SOURCES EXCLUDE REGEX "/third_party/Jolt/(Compute/(DX12|VK|MTL)|Renderer)/")
+    add_library(fm_jolt STATIC ${FM_JOLT_SOURCES})
+    target_include_directories(fm_jolt PUBLIC ${CMAKE_SOURCE_DIR}/third_party)
+    target_link_libraries(fm_jolt PUBLIC Threads::Threads)
+    if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+        target_compile_options(fm_jolt PRIVATE -fno-strict-aliasing -w)
+    endif()
+    add_library(fm_physics_backends STATIC engine/physics/Backends/JoltPhysicsBackend.cpp)
+    target_include_directories(fm_physics_backends PRIVATE ${FM_WEB_RUNTIME_INCLUDES})
+    target_compile_definitions(fm_physics_backends PUBLIC FM_ENABLE_JOLT=1)
+    target_link_libraries(fm_physics_backends PUBLIC fm_jolt)
+    message(STATUS "FM Engine: Jolt Physics backend ON (${CMAKE_SOURCE_DIR}/third_party/Jolt)")
+else()
+    add_library(fm_physics_backends INTERFACE)
+    message(STATUS "FM Engine: Jolt Physics backend OFF (FM_ENABLE_JOLT=OFF)")
+endif()
+
+# Compiled once, linked into every web runtime test.
+add_library(fm_web_runtime_objs OBJECT ${FM_WEB_RUNTIME_SOURCES})
+target_include_directories(fm_web_runtime_objs PRIVATE ${FM_WEB_RUNTIME_INCLUDES})
+target_link_libraries(fm_web_runtime_objs PRIVATE fm_physics_backends)
+fm_test_flags(fm_web_runtime_objs -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+function(fm_add_web_test name)
+    add_executable(${name} tests/${name}.cpp $<TARGET_OBJECTS:fm_web_runtime_objs>)
+    target_include_directories(${name} PRIVATE ${FM_WEB_RUNTIME_INCLUDES})
+    target_link_libraries(${name} PRIVATE Threads::Threads fm_physics_backends)
+    fm_test_flags(${name} -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    fm_test_link_sanitizers(${name})
+    # Tests read repo files by relative path; the fuzz budget keeps CTest fast
+    # (raise FM_FUZZ_ITERS locally for a deeper run).
+    add_test(NAME ${name} COMMAND ${name} WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(${name} PROPERTIES ENVIRONMENT "FM_FUZZ_ITERS=1500;ASAN_OPTIONS=detect_leaks=0" TIMEOUT 900)
+endfunction()
+
+# Phase 1 / A-01: untrusted input must never trap the Wasm module.
+fm_add_web_test(number_parse_test)       # number literals: no std::stof / stoll throws
+fm_add_web_test(editor_fuzz_test)        # WebEditorHost command / JSON fuzz
+fm_add_web_test(physics_backends_test)   # every compiled-in physics backend, same scenarios
+fm_add_web_test(wasm_abi_fuzz_test)      # every web_main.cpp C export
+fm_add_web_test(asset_loader_fuzz_test)  # PNG / JPEG (stb_image) / BMP / TGA / glTF / GLB
 
 # ============================================================================
 # SceneRenderer: Unified Render Pipeline
@@ -1362,10 +1452,12 @@ fm_test_link_sanitizers(compute_scheduler_test)
 # Resource, MessageQueue, WorkerThreadPool, HTTPClient, PackedScene,
 # AnimationMixer, AnimationBlendSpace1D
 # ============================================================================
-add_executable(godot_core_test tests/godot_core_test.cpp)
+# Uses fm::AnimationPlayer::play/stop/update, defined in AnimationPlayer.cpp (A-13 link fix).
+add_executable(godot_core_test tests/godot_core_test.cpp engine/animation/AnimationPlayer.cpp)
 target_link_libraries(godot_core_test PRIVATE FMEngineCore)
 fm_test_flags(godot_core_test -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 fm_test_link_sanitizers(godot_core_test)
+add_test(NAME godot_core_test COMMAND godot_core_test WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
 # ============================================================================
 # Godot Core Ports — Batch 2 (7 core subsystems)
@@ -1525,10 +1617,14 @@ fm_test_flags(flow_pin_ui_test -fsanitize=address,undefined -fno-omit-frame-poin
 fm_test_link_sanitizers(flow_pin_ui_test)
 
 # PC & Web Project Manager, starter templates, and WorldEnvironment host sync.
-add_executable(project_manager_test tests/project_manager_test.cpp)
-target_link_libraries(project_manager_test PRIVATE FMEngineCore)
+# Includes WebEditor.h, which uses buildPrimitiveMeshes / primitiveMeshIndex /
+# primitiveMeshNames from PrimitiveMeshes.cpp (A-13 link fix). The Jolt backend
+# comes with fm_physics_backends.
+add_executable(project_manager_test tests/project_manager_test.cpp engine/rendering/PrimitiveMeshes.cpp)
+target_link_libraries(project_manager_test PRIVATE FMEngineCore fm_physics_backends)
 fm_test_flags(project_manager_test -fsanitize=address,undefined -fno-omit-frame-pointer -g)
 fm_test_link_sanitizers(project_manager_test)
+add_test(NAME project_manager_test COMMAND project_manager_test WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
 # WorldEnvironment, Sky, Sun Sync, GI multi-bounce & PathTracing state tests.
 add_executable(environment_state_test tests/environment_state_test.cpp engine/rendering/ProceduralSky.cpp)

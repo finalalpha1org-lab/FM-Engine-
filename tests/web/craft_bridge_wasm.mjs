@@ -6,7 +6,7 @@
 // the editor's real loaders (web-preview/js/{materialcraft,texturecraft}-bridge.js),
 // drives the engines' own command tables, moves a MaterialCraft material into a
 // TextureCraft smart-material layer, and installs both engines' maps into the C++
-// FM editor (fm_engine.js, ABI 4) where LayeredMaterial bakes them.
+// FM editor (fm_engine.js, ABI 5) where LayeredMaterial bakes them.
 //
 // Usage: node tests/web/craft_bridge_wasm.mjs [materialcraft] [texturecraft]
 //   (default: every app with web-preview/wasm/<app>/manifest.json; an app named on
@@ -68,7 +68,7 @@ async function loadBridge(app) {
   return api.fromModule(mod, manifest);
 }
 
-// C++ FM editor (ABI 4): the consumer of both engines' maps.
+// C++ FM editor (ABI 5): the consumer of both engines' maps.
 let ed = null;
 async function editor() {
   if (ed) return ed;

@@ -76,9 +76,23 @@ const treeNames = () => [...d.querySelectorAll('#tree .n')].map((n) => n.textCon
   const emptyCard = tplCards.find((c) => /Empty 3D/i.test(c.textContent));
   ok(!!emptyCard, 'empty 3D template card');
   click(emptyCard);
+  { // Physics engine choices come from the C++ module (snapshot().physicsBackends), not HTML.
+    const opts = [...$('np-physics').options].map((o) => o.value);
+    ok(opts.includes('jolt') && opts.includes('fm') && !opts.includes('rapier'), 'new-project physics options from C++: ' + opts);
+    ok($('np-physics').value === 'jolt', 'new projects default to Jolt: ' + $('np-physics').value);
+    $('np-physics').value = 'fm';  // pick the non-default one: the choice must reach C++
+  }
   $('np-name').value = 'Test Game';
   click($('np-ok'));
   await until(() => !$('editor').hidden, 'editor shown');
+  {
+    const opts = [...$('sel-physics').options].map((o) => o.value);
+    ok(opts.join() === [...$('np-physics').options].map((o) => o.value).join(), 'toolbar physics options from C++: ' + opts);
+    ok($('sel-physics').value === 'fm', 'new-project physics choice applied in C++: ' + $('sel-physics').value);
+    $('sel-physics').value = 'jolt'; $('sel-physics').dispatchEvent(new w.Event('change')); await sleep(30);
+    // refresh() re-reads the value from the C++ snapshot, so this is the project setting.
+    ok($('sel-physics').value === 'jolt', 'toolbar switches the project backend (C++ setting): ' + $('sel-physics').value);
+  }
   // main.js opens straight into the workspace (no blocking root card); the
   // root buttons stay available inside it.
   ok(treeNames().length === 0 && !!d.querySelector('[data-root="Node3D"]'), 'empty scene, root buttons present');
@@ -244,14 +258,8 @@ const treeNames = () => [...d.querySelectorAll('#tree .n')].map((n) => n.textCon
   key('Delete'); await sleep(40);
   ok(!treeNames().some((n) => /Cube/.test(n)), 'helper cube deleted: ' + treeNames());
   click(d.querySelector('[data-mode="materials"]')); await sleep(30);
-  click(d.querySelector('[data-mattab="mcnodes"]'));
-  await until(() => !$('mcnodews').hidden && $('craftws').hidden && $('craftappws').hidden && $('materialws').hidden, 'node graph tab');
-  const mcMissing = await (async () => {
-    for (let i = 0; i < 80 && !d.querySelector('#mcnodews .craft-missing h3'); i++) await sleep(25);
-    const t = $('mcnodews').textContent;
-    return /not available/.test(t) && /manifest\.json/.test(t) && /build-craft-bridge\.sh/.test(t);
-  })();
-  ok(mcMissing, 'MaterialCraft engine missing -> exact error + build command (no mock graph)');
+  ok(!d.querySelector('[data-mattab="mcnodes"]') && !$('mcnodews'), 'no separate "Node Graph (MaterialCraft)" tab');
+  ok([...d.querySelectorAll('#matbar [data-mattab]')].map((b) => b.dataset.mattab).join(',') === 'layered,texturepaint,materialnodes', 'material tabs: FM Layered, Texture Paint, Material Nodes');
   click(d.querySelector('[data-mattab="layered"]')); await sleep(30);
   ok(!$('materialws').hidden && $('craftws').hidden && $('craftappws').hidden, 'back to layered editor');
   click(d.querySelector('[data-mode="3d"]')); await sleep(30);

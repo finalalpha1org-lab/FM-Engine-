@@ -18,6 +18,7 @@
 #include "rhi/webgl2/WebGL2CommandStream.h"
 
 #include <cmath>
+#include <algorithm>
 #include <cstdio>
 #include <string>
 
@@ -290,6 +291,82 @@ int main() {
         CHECK(h.cameraBuffer()[52] == 640.0f, "camera buffer viewport size");
         CHECK(h.meshCount() >= 6 && h.mesh(0)->vertexCount() == 36, "mesh library from C++");
         run("tool.select");
+    }
+
+    // ---- physics backend selection (Project Settings > physics/3d/backend) ----------------
+    {
+        JsonValue s = parse(h.snapshot());
+        const auto& list = s.find("physicsBackends")->asArray();
+        std::vector<std::string> ids;
+        for (const auto& b : list) ids.push_back(b.find("id")->asString());
+        CHECK(std::find(ids.begin(), ids.end(), "fm") != ids.end(), "fm backend always listed");
+#if defined(FM_ENABLE_JOLT) && FM_ENABLE_JOLT
+        CHECK(std::find(ids.begin(), ids.end(), "jolt") != ids.end(), "jolt listed when FM_ENABLE_JOLT=1");
+        CHECK(s.find("physicsBackendDefault")->asString() == "jolt", "new projects default to jolt");
+#else
+        CHECK(std::find(ids.begin(), ids.end(), "jolt") == ids.end(), "jolt not listed when FM_ENABLE_JOLT=0");
+        CHECK(s.find("physicsBackendDefault")->asString() == "fm", "new projects default to fm without Jolt");
+        {
+            auto r = run("project.set", "{\"key\":\"physics/3d/backend\",\"value\":\"jolt\"}");
+            CHECK(!ok(r) && errOf(r).find("not available in this build") != std::string::npos, "jolt rejected without FM_ENABLE_JOLT");
+        }
+#endif
+        CHECK(s.find("project")->find("settings")->find("physics/3d/backend")->asString() == s.find("physicsBackendDefault")->asString(),
+              "project uses the default backend");
+        {
+            auto r = run("project.set", "{\"key\":\"physics/3d/backend\",\"value\":\"rapier\"}");
+            CHECK(!ok(r) && errOf(r).find("available: ") != std::string::npos, "unknown backend rejected with the list");
+        }
+        CHECK(!ok(run("project.set", "{\"key\":\"physics/3d/backend\",\"value\":3}")), "backend id must be a string");
+        CHECK(ok(run("project.set", "{\"key\":\"physics/3d/backend\",\"value\":\"fm-ref\"}")), "legacy fm-ref id accepted");
+        CHECK(parse(h.snapshot()).find("project")->find("settings")->find("physics/3d/backend")->asString() == "fm", "fm-ref maps to fm");
+
+        // Every compiled-in backend really runs the scene: the ball falls and the
+        // snapshot names the solver that is active.
+        for (const auto& id : ids) {
+            CHECK(ok(run("project.set", "{\"key\":\"physics/3d/backend\",\"value\":\"" + id + "\"}")), "select backend");
+            float y0 = h.scene().getTransform(h.entityOf(ball)).position.y;
+            CHECK(ok(run("game.play_current")), "play with selected backend");
+            JsonValue ps = parse(h.snapshot());
+            CHECK(ps.find("physicsBackendActive")->asString() == id, "snapshot names the active backend");
+            for (int i = 0; i < 30; ++i) h.tick(1.0f / 60.0f);
+            float y1 = h.scene().getTransform(h.entityOf(ball)).position.y;
+            std::printf("  backend %s: ball y %.3f -> %.3f\n", id.c_str(), y0, y1);
+            CHECK(y1 < y0 - 0.5f, "ball falls with the selected backend");
+            CHECK(ok(run("game.stop")), "stop");
+            CHECK(h.scene().getTransform(h.entityOf(ball)).position.y == y0, "stop restores the edited pose");
+            CHECK(parse(h.snapshot()).find("physicsBackendActive")->asString().empty(), "no active backend after stop");
+        }
+
+        // The choice is saved with the project. A project that asks for a backend
+        // this build lacks keeps that choice, and Run fails with the reason (no
+        // silent switch to another solver).
+        {
+            std::string proj = h.projectExport();
+            WebEditorHost h2;
+            std::string err;
+            CHECK(h2.projectImport(proj, err), "import");
+            CHECK(parse(h2.snapshot()).find("project")->find("settings")->find("physics/3d/backend")->asString() == ids.back(), "backend restored");
+            const std::string key = "\"physics/3d/backend\":\"" + ids.back() + "\"";
+            std::size_t at = proj.find(key);
+            CHECK(at != std::string::npos, "backend key in project file");
+            if (at != std::string::npos) {
+                // Edit the JSON payload and re-pack it (the container has a size and a CRC32).
+                const std::string absent = "bullet";
+                std::string payload, perr;
+                CHECK(fm::web::unpackContainer(proj, fm::web::kProjectMagic, "test", payload, perr), "unpack project");
+                std::size_t pat = payload.find(key);
+                if (pat != std::string::npos) payload.replace(pat, key.size(), "\"physics/3d/backend\":\"" + absent + "\"");
+                std::string missing = fm::web::packContainer(fm::web::kProjectMagic, payload);
+                WebEditorHost h3;
+                CHECK(h3.projectImport(missing, err), "project with missing backend still opens");
+                CHECK(parse(h3.snapshot()).find("project")->find("settings")->find("physics/3d/backend")->asString() == absent, "choice kept");
+                auto r = h3.executeCommand("game.play_current", "{}");
+                CHECK(!ok(r) && errOf(r).find("'" + absent + "'") != std::string::npos, "run fails naming the missing backend");
+                std::printf("  missing backend run error: %s\n", errOf(r).c_str());
+            }
+        }
+        run("project.set", "{\"key\":\"physics/3d/backend\",\"value\":\"" + s.find("physicsBackendDefault")->asString() + "\"}");
     }
 
     // ---- play: physics, scripts, signals, stop -------------------------------------------
@@ -633,6 +710,187 @@ int main() {
         CHECK(np && np->material().baseColor.w == 1.0f, "material set on the mesh pipeline");
         // Picking: the box under the projected centre of its bounds.
         CHECK(w.pickAt(-10.0f, -10.0f) == 0, "pick outside viewport");
+    }
+
+    // ---- FluidVolume3D: C++ SPH simulation, particle buffer, RHI particle pass ----
+    {
+        WebEditorHost w;
+        auto r3 = [&](const std::string& id, const std::string& args = "{}") { return w.executeCommand(id, args); };
+        r3("scene.create_root", "{\"type\":\"Node3D\"}");
+        std::uint64_t fl = idOf(r3("node.create", "{\"type\":\"FluidVolume3D\",\"name\":\"Tank\"}"));
+        CHECK(fl != 0, "FluidVolume3D created");
+        {
+            JsonValue s0 = parse(w.snapshot());
+            (void)s0;
+            r3("node.select", "{\"id\":" + q(fl) + "}");
+            JsonValue s1 = parse(w.snapshot());
+            const JsonValue* p0 = s1.find("inspector")->find("position");
+            CHECK(p0 && std::fabs(p0->asArray()[1].asNumber() - 1.25) < 1e-4, "new fluid container rests on the floor (y = size.y/2)");
+            r3("node.set_transform", "{\"id\":" + q(fl) + ",\"position\":[0,0,0]}");
+        }
+        CHECK(ok(r3("node.set_property", "{\"id\":" + q(fl) + ",\"key\":\"fluid.particles\",\"value\":1200}")), "set fluid.particles");
+        CHECK(ok(r3("node.set_property", "{\"id\":" + q(fl) + ",\"key\":\"fluid.size\",\"value\":[3,2,1.5]}")), "set fluid.size");
+        CHECK(!ok(r3("node.set_property", "{\"id\":" + q(fl) + ",\"key\":\"fluid.bogus\",\"value\":1}")), "unknown fluid key rejected");
+        CHECK(!ok(r3("node.set_property", "{\"id\":" + q(fl) + ",\"key\":\"fluid.foam\",\"value\":3}")), "fluid.foam type-checked");
+        w.tick(1.0f / 60.0f);
+        const fm::sph::Simulation* sim = w.fluidSimulation(fl);
+        CHECK(sim && sim->particleCount() == 1200 && sim->frame() == 1, "simulation spawned and stepped in the editor");
+        for (int f = 0; f < 60; ++f) w.tick(1.0f / 60.0f);
+        CHECK(sim->frame() == 61, "editor ticks advance the fluid");
+        w.renderPrepare(640, 480);
+        CHECK(w.particleCount() >= 1200, "particle buffer holds every fluid particle (+ foam)");
+        const float* pb = w.particleBuffer();
+        bool finite = true, inBox = true;
+        for (int i = 0; i < w.particleCount(); ++i) {
+            const float* r = pb + i * WebEditorHost::kParticleStride;
+            for (int k = 0; k < WebEditorHost::kParticleStride; ++k) finite = finite && std::isfinite(r[k]);
+            inBox = inBox && std::fabs(r[0]) <= 1.51f && std::fabs(r[1]) <= 1.01f && std::fabs(r[2]) <= 0.76f && r[3] > 0.0f;
+        }
+        CHECK(finite && inBox, "particles are finite, sized and inside the 3x2x1.5 container");
+        // Inspector exposes settings + live stats.
+        r3("node.select", "{\"id\":" + q(fl) + "}");
+        JsonValue s = parse(w.snapshot());
+        const JsonValue* insp = s.find("inspector");
+        CHECK(insp && insp->find("fluid") && insp->find("fluid")->find("particles")->asNumber() == 1200, "inspector fluid settings");
+        CHECK(insp && insp->find("fluidStats") && insp->find("fluidStats")->find("particles")->asNumber() == 1200, "inspector fluid stats");
+        // RHI: one instanced particle draw of 4 vertices x particleCount.
+        fm::webgl2::CommandStream cs;
+        fm::webgl2::StreamPipeline pm(fm::webgl2::PipelineKind::LitMesh), pl(fm::webgl2::PipelineKind::Lines),
+            po(fm::webgl2::PipelineKind::Overlay), pp(fm::webgl2::PipelineKind::Particles);
+        fm::webgl2::StreamBuffer lines(fm::webgl2::kLines, 0), overlay(fm::webgl2::kOverlay, 0), parts(fm::webgl2::kParticles, 0);
+        fm::web::WebFrameBindings b;
+        b.meshVertices = b.meshIndices = b.drawRecord = [&](int) -> fm::RHIBuffer* { return nullptr; };
+        b.lines = &lines; b.overlay = &overlay; b.particles = &parts;
+        b.meshPipeline = &pm; b.linePipeline = &pl; b.overlayPipeline = &po; b.particlePipeline = &pp;
+        CHECK(fm::web::recordEditorFrame(w, cs, b), "fluid frame records");
+        bool sawParticleDraw = false;
+        const auto& wd = cs.words();
+        for (std::size_t i = 0; i + 4 < wd.size(); ++i)
+            if (wd[i] == fm::webgl2::OP_PIPELINE && wd[i + 1] == 3u) {
+                // PIPELINE 3, VERTEX_BUF 0 kParticles 0, VIEW_PROJ (16), DRAW 4 n
+                std::size_t j = i + 2;
+                const bool vb = wd[j] == fm::webgl2::OP_VERTEX_BUF && wd[j + 1] == 0 && wd[j + 2] == fm::webgl2::kParticles;
+                j += 4;
+                if (wd[j] == fm::webgl2::OP_VIEW_PROJ) j += 17;
+                sawParticleDraw = vb && wd[j] == fm::webgl2::OP_DRAW && wd[j + 1] == 4u && wd[j + 2] == std::uint32_t(w.particleCount());
+            }
+        CHECK(sawParticleDraw, "stream: PIPELINE(Particles) -> VERTEX_BUF(kParticles) -> DRAW(4, count)");
+        CHECK(cs.stats().unsupported == 0, "no unsupported RHI calls");
+        // Container outline in the editor (12 edges) on top of the grid.
+        CHECK(w.lineVertexCount() >= 24, "container outline lines");
+        // Settings change respawns; transform change does not.
+        const std::uint64_t before = sim->frame();
+        r3("node.set_transform", "{\"id\":" + q(fl) + ",\"position\":[0.5,0,0]}");
+        w.tick(1.0f / 60.0f);
+        sim = w.fluidSimulation(fl);
+        CHECK(sim && sim->frame() == before + 1, "moving the container keeps the simulation");
+        r3("node.set_property", "{\"id\":" + q(fl) + ",\"key\":\"fluid.particleScale\",\"value\":1.5}");
+        w.tick(1.0f / 60.0f);
+        sim = w.fluidSimulation(fl);
+        CHECK(sim && sim->frame() == before + 2, "render-only particleScale does not respawn");
+        r3("node.set_property", "{\"id\":" + q(fl) + ",\"key\":\"fluid.viscosity\",\"value\":0.01}");
+        w.tick(1.0f / 60.0f);
+        sim = w.fluidSimulation(fl);
+        CHECK(sim && sim->frame() == 1, "physics setting change respawns the fluid");
+        // simulate=false freezes it in the editor.
+        r3("node.set_property", "{\"id\":" + q(fl) + ",\"key\":\"fluid.simulate\",\"value\":false}");
+        w.tick(1.0f / 60.0f);
+        w.tick(1.0f / 60.0f);
+        sim = w.fluidSimulation(fl);
+        CHECK(sim && sim->frame() == 1, "simulate=false pauses the editor simulation");
+        {
+            JsonValue fs = parse(r3("fluid.stats", "{\"id\":" + q(fl) + "}"));
+            CHECK(fs.find("ok")->asBool() && fs.find("particles")->asNumber() == 1200, "fluid.stats poll");
+            CHECK(!ok(r3("fluid.stats", "{\"id\":999999}")), "fluid.stats rejects unknown ids");
+        }
+        CHECK(ok(r3("fluid.reset", "{\"id\":" + q(fl) + "}")), "fluid.reset");
+        sim = w.fluidSimulation(fl);
+        CHECK(sim && sim->frame() == 0 && sim->particleCount() == 1200, "reset respawns immediately");
+        CHECK(!ok(r3("fluid.reset", "{\"id\":999999}")), "fluid.reset rejects non-fluid ids");
+        // Scene round-trip keeps the fluid settings.
+        std::string scene = w.sceneJson();
+        CHECK(scene.find("\"fluid\"") != std::string::npos && scene.find("\"particles\":1200") != std::string::npos, "scene export carries fluid settings");
+        // Undo restores the previous setting; deleting the node drops the runtime.
+        CHECK(ok(r3("edit.undo")), "undo");
+        r3("node.delete", "{\"id\":" + q(fl) + "}");
+        w.tick(1.0f / 60.0f);
+        CHECK(w.fluidSimulation(fl) == nullptr, "deleted fluid node releases its simulation");
+        w.renderPrepare(640, 480);
+        CHECK(w.particleCount() == 0, "no particles without fluid nodes");
+        CHECK(!ok(r3("node.set_property", "{\"id\":1,\"key\":\"fluid.particles\",\"value\":10}")), "fluid.* rejected on other node types");
+    }
+
+    // ---- Water3D: C++ FFT ocean -> generated mesh slot -> water draw ----------
+    {
+        WebEditorHost w;
+        auto r4 = [&](const std::string& id, const std::string& args = "{}") { return w.executeCommand(id, args); };
+        r4("scene.create_root", "{\"type\":\"Node3D\"}");
+        const int staticMeshes = w.meshCount();
+        const std::uint32_t rev0 = w.meshLibraryRevision();
+        std::uint64_t wa = idOf(r4("node.create", "{\"type\":\"Water3D\",\"name\":\"Sea\"}"));
+        CHECK(wa != 0, "Water3D created");
+        CHECK(ok(r4("node.set_property", "{\"id\":" + q(wa) + ",\"key\":\"water.grid\",\"value\":32}")), "water.grid");
+        CHECK(!ok(r4("node.set_property", "{\"id\":" + q(wa) + ",\"key\":\"water.fftResolution\",\"value\":48}")), "non power-of-two FFT rejected");
+        CHECK(!ok(r4("node.set_property", "{\"id\":" + q(wa) + ",\"key\":\"water.nope\",\"value\":1}")), "unknown water key rejected");
+        w.tick(1.0f / 60.0f);
+        CHECK(w.meshCount() == staticMeshes + 1, "ocean took one generated mesh slot");
+        const fm::PrimitiveMeshData* om = w.mesh(staticMeshes);
+        CHECK(om && om->vertexCount() == 33u * 33u && om->indices.size() == 32u * 32u * 6u, "ocean grid 33x33 vertices");
+        CHECK(w.meshLibraryRevision() != rev0 && w.meshRevision(staticMeshes) > 0, "mesh revisions bumped");
+        bool fin = true, up = true;
+        for (std::size_t i = 0; i < om->vertices.size(); i += 6) {
+            for (int k = 0; k < 6; ++k) fin = fin && std::isfinite(om->vertices[i + std::size_t(k)]);
+            up = up && om->vertices[i + 4] > 0.0f;
+        }
+        CHECK(fin && up, "ocean vertices finite, normals point up");
+        const float y0 = om->vertices[6 * 100 + 1];
+        const std::uint32_t r1 = w.meshRevision(staticMeshes);
+        w.tick(1.0f / 30.0f);
+        CHECK(w.meshRevision(staticMeshes) == r1 + 1 && std::fabs(w.mesh(staticMeshes)->vertices[6 * 100 + 1] - y0) > 1e-5f, "waves animate");
+        const int draws = w.renderPrepare(640, 480);
+        bool waterDraw = false;
+        for (int i = 0; i < draws; ++i) {
+            const float* rec = w.drawBuffer() + i * WebEditorHost::kDrawStride;
+            if (int(rec[20]) == staticMeshes && rec[22] == 2.0f && std::fabs(rec[16] - 0.1f) < 1e-4f) waterDraw = true;
+        }
+        CHECK(waterDraw, "draw record: ocean slot, water shading (2), reference water colour");
+        const float hgt = w.waterHeightAt(wa, 3.0f, -4.0f);
+        CHECK(std::isfinite(hgt) && std::fabs(hgt) < 10.0f, "waterHeightAt query");
+        r4("node.set_transform", "{\"id\":" + q(wa) + ",\"position\":[0,5,0]}");
+        CHECK(std::fabs(w.waterHeightAt(wa, 3.0f, -4.0f) - (hgt + 5.0f)) < 1e-3f, "height follows the node transform");
+        // Freeze in editor.
+        r4("node.set_property", "{\"id\":" + q(wa) + ",\"key\":\"water.simulate\",\"value\":false}");
+        const float t0 = w.oceanOf(wa)->time();
+        w.tick(1.0f / 60.0f);
+        CHECK(w.oceanOf(wa)->time() == t0, "simulate=false freezes the ocean");
+        // Scene round trip; old scenes with mesh=plane don't double draw.
+        const std::string sj = w.sceneJson();
+        CHECK(sj.find("\"water\"") != std::string::npos && sj.find("\"grid\":32") != std::string::npos, "scene carries water settings");
+        r4("node.select", "{\"id\":" + q(wa) + "}");
+        JsonValue sn = parse(w.snapshot());
+        CHECK(sn.find("inspector")->find("water") && sn.find("inspector")->find("waterStats")->find("vertices")->asNumber() == 33 * 33, "inspector water + stats");
+        // Delete frees the slot; a new ocean reuses it.
+        r4("node.delete", "{\"id\":" + q(wa) + "}");
+        w.tick(1.0f / 60.0f);
+        CHECK(w.oceanOf(wa) == nullptr && w.mesh(staticMeshes)->indices.empty(), "deleted ocean frees its mesh slot");
+        std::uint64_t wb = idOf(r4("node.create", "{\"type\":\"Water3D\",\"name\":\"Sea2\"}"));
+        w.tick(1.0f / 60.0f);
+        CHECK(wb && w.meshCount() == staticMeshes + 1 && !w.mesh(staticMeshes)->indices.empty(), "slot reused");
+        // Recording skips empty slots and draws the ocean through the mesh pipeline.
+        w.renderPrepare(640, 480);
+        auto dev = fm::createDefaultBackend(fm::BackendType::Null);
+        auto cl = dev->createCommandList();
+        auto p1 = dev->createPipeline(), p2 = dev->createPipeline(), p3 = dev->createPipeline();
+        auto buf = dev->createBuffer(16);
+        fm::web::WebFrameBindings nb;
+        nb.meshVertices = nb.meshIndices = nb.drawRecord = [&](int) { return buf.get(); };
+        nb.lines = nb.overlay = buf.get();
+        nb.meshPipeline = p1.get(); nb.linePipeline = p2.get(); nb.overlayPipeline = p3.get();
+        CHECK(fm::web::recordEditorFrame(w, *cl, nb), "ocean frame records");
+        auto* ncl = dynamic_cast<fm::nullrhi::NullCommandList*>(cl.get());
+        bool sawOcean = false;
+        for (const auto& d : ncl->draws) sawOcean = sawOcean || (d.indexed && d.count == 128u * 128u * 6u);
+        CHECK(sawOcean, "Null RHI drew the default 128x128 ocean grid");
     }
 
     std::printf("\n%d passed, %d failed\n", gPass, gFail);

@@ -38,7 +38,7 @@
 // ============================================================================
 #pragma once
 
-#include "scripting/Flow.h"
+#include "Flow.h"
 
 namespace fm {
 

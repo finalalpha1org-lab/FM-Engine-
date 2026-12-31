@@ -10,8 +10,8 @@ engine/animation/AnimStateMachine.cpp,engine/animation,371,cpp,Animation: State 
 engine/animation/AnimStateMachine.h,engine/animation,339,h,Animation: State Machine & Blend Trees (Step 27k),1,1,1,0,,,,animation,Godot AnimationMixer/Tree; Bevy bevy_animation,0
 engine/animation/AnimationBlendSpace1D.h,engine/animation,196,h,Animation: AnimationBlendSpace1D (ported from Godot,0,1,1,0,Godot,,scene/animation/animation_blend_space_1d.h,animation,Godot AnimationMixer/Tree; Bevy bevy_animation,2
 engine/animation/AnimationBlender.h,engine/animation,256,h,Animation Blending (Step 18v),3,1,4,0,,,,animation,Godot AnimationMixer/Tree; Bevy bevy_animation,0
-engine/animation/AnimationClip.cpp,engine/animation,67,cpp,Animation Clip sampling (implementation),0,2,63,0,,1,,animation,Godot AnimationMixer/Tree; Bevy bevy_animation,0
-engine/animation/AnimationClip.h,engine/animation,87,h,Animation Clips (Step 18k),11,2,63,1,,,,animation,Godot AnimationMixer/Tree; Bevy bevy_animation,0
+engine/animation/AnimationClip.cpp,engine/animation,67,cpp,Animation Clip sampling (implementation),0,2,68,0,,1,,animation,Godot AnimationMixer/Tree; Bevy bevy_animation,0
+engine/animation/AnimationClip.h,engine/animation,87,h,Animation Clips (Step 18k),11,2,68,1,,,,animation,Godot AnimationMixer/Tree; Bevy bevy_animation,0
 engine/animation/AnimationMixer.h,engine/animation,219,h,Animation: AnimationMixer (ported from Godot,0,1,1,0,Godot,,scene/animation/animation_mixer.h,animation,Godot AnimationMixer/Tree; Bevy bevy_animation,1
 engine/animation/AnimationPlayer.cpp,engine/animation,220,cpp,Animation: AnimationPlayer Implementation (Step 27s),0,1,3,0,FMOD,1,,animation,Godot AnimationMixer/Tree; Bevy bevy_animation,0
 engine/animation/AnimationPlayer.h,engine/animation,375,h,Animation: AnimationPlayer (Step 27s),4,1,3,0,Godot,,core/Math.h,animation,Godot AnimationMixer/Tree; Bevy bevy_animation,0
@@ -24,27 +24,27 @@ engine/animation/MotionMatching.h,engine/animation,748,h,Motion Matching Animati
 engine/animation/ProceduralAnimation.h,engine/animation,681,h,Procedural Animation & Locomotion System (Step 31d),0,1,1,0,Unreal;Unity;Stride,,,animation,Godot AnimationMixer/Tree; Bevy bevy_animation,0
 engine/animation/Retargeting.h,engine/animation,611,h,Animation Retargeting System (Step 31g),0,1,1,0,Godot;Unreal;Unity,,,animation,Godot AnimationMixer/Tree; Bevy bevy_animation,0
 engine/animation/SkeletalAnimationPlayer.h,engine/animation,145,h,Skeletal animation player.,0,1,1,0,,,,animation,Godot AnimationMixer/Tree; Bevy bevy_animation,0
-engine/animation/Skeleton.h,engine/animation,183,h,Skeleton (bone hierarchy + forward kinematics),5,3,55,1,,,,animation,Godot AnimationMixer/Tree; Bevy bevy_animation,0
+engine/animation/Skeleton.h,engine/animation,183,h,Skeleton (bone hierarchy + forward kinematics),5,3,59,1,,,,animation,Godot AnimationMixer/Tree; Bevy bevy_animation,0
 engine/animation/Skeleton2D.h,engine/animation,651,h,2D Skeletal Animation System (Option V),0,1,1,0,Godot,,core/Math.h,2d,Godot scene/2d + renderer_canvas; Box2D v3,0
 engine/animation/Skinning.h,engine/animation,204,h,Skinning (Step 18k),1,1,1,0,,,,animation,Godot AnimationMixer/Tree; Bevy bevy_animation,0
 engine/animation/Tween.h,engine/animation,348,h,"Tween (ported from Godot's Tween, core/tween.h)",0,2,2,0,Godot,,core/Math.h;core/tween.h,animation,Godot AnimationMixer/Tree; Bevy bevy_animation,0
 engine/asset/AssetBundle.h,engine/asset,412,h,Asset: Asset Bundle System (Step 27h),1,1,2,0,Unreal;Unity,,,assets,fastgltf/cgltf; stb_image; KTX-Software/basis_universal,0
 engine/asset/AssetLoader.h,engine/asset,977,h,Asset: Unified Asset Loader System (Step 31bb),0,1,1,0,Godot;Unreal;Unity,,core/JobSystem.h,assets,fastgltf/cgltf; stb_image; KTX-Software/basis_universal,0
 engine/asset/AssetStreamer.h,engine/asset,211,h,"Async Asset Streamer (Step 18e, slice 1)",2,1,2,0,,,,assets,fastgltf/cgltf; stb_image; KTX-Software/basis_universal,0
-engine/asset/GLTFLoader.h,engine/asset,823,h,"GLTFLoader (ported from tinygltf, MIT licensed)",0,3,3,1,tinygltf,,,assets,fastgltf/cgltf; stb_image; KTX-Software/basis_universal,1
-engine/asset/ImageLoader.h,engine/asset,877,h,"ImageLoader (ported from Sean Barrett's stb_image, MIT licensed)",2,4,4,1,stb_image,,,assets,fastgltf/cgltf; stb_image; KTX-Software/basis_universal,5
+engine/asset/GLTFLoader.h,engine/asset,863,h,"GLTFLoader (ported from tinygltf, MIT licensed)",0,4,5,1,tinygltf,,,assets,fastgltf/cgltf; stb_image; KTX-Software/basis_universal,1
+engine/asset/ImageLoader.h,engine/asset,580,h,ImageLoader,2,5,6,1,stb_image,,,assets,fastgltf/cgltf; stb_image; KTX-Software/basis_universal,1
 engine/asset/ImportPipeline.h,engine/asset,189,h,Asset import pipeline with cache.,0,1,1,0,Godot,,core/JSON.h,assets,fastgltf/cgltf; stb_image; KTX-Software/basis_universal,0
-engine/asset/PNGDriver.h,engine/asset,795,h,"PNG driver (port of Godot drivers/png: png_driver_common,",1,1,4,1,Godot,,core/Image.h,assets,fastgltf/cgltf; stb_image; KTX-Software/basis_universal,4
+engine/asset/PNGDriver.h,engine/asset,803,h,"PNG driver (port of Godot drivers/png: png_driver_common,",1,2,6,1,Godot,,core/Image.h,assets,fastgltf/cgltf; stb_image; KTX-Software/basis_universal,4
 engine/asset/WorldStreamer.h,engine/asset,176,h,"World Chunk Streamer (Step 18e, slice 2)",0,1,1,0,,,,assets,fastgltf/cgltf; stb_image; KTX-Software/basis_universal,0
-engine/audio/Audio.h,engine/audio,543,h,Audio subsystem (Step 21).,6,4,40,1,,,,audio,miniaudio 0.11.26; Godot servers/audio,0
+engine/audio/Audio.h,engine/audio,543,h,Audio subsystem (Step 21).,6,4,43,1,,,,audio,miniaudio 0.11.26; Godot servers/audio,0
 engine/audio/Audio3D.cpp,engine/audio,498,cpp,Audio 3D Spatialization System (Step 28g),0,2,5,0,,1,,audio,miniaudio 0.11.26; Godot servers/audio,1
 engine/audio/Audio3D.h,engine/audio,775,h,3D Audio System (Step 31q),4,2,5,0,Godot;Unreal;Unity,,,audio,miniaudio 0.11.26; Godot servers/audio,5
 engine/audio/AudioDSP.cpp,engine/audio,275,cpp,Audio: DSP Effects Implementation (Step 27q),0,1,3,0,,1,,audio,miniaudio 0.11.26; Godot servers/audio,0
 engine/audio/AudioDSP.h,engine/audio,370,h,Audio: DSP Effects System (Step 27q),3,1,3,0,,,,audio,miniaudio 0.11.26; Godot servers/audio,0
 engine/audio/AudioDecoder.h,engine/audio,730,h,"AudioDecoder (ported from David Hoskins' miniaudio, Unlicense)",0,1,1,0,miniaudio,,,audio,miniaudio 0.11.26; Godot servers/audio,8
 engine/audio/AudioDriver.h,engine/audio,1011,h,"AudioDriver layer (port of Godot servers/audio/audio_driver.*,",0,1,1,0,Godot,,core/math/math_funcs_binary.h,audio,miniaudio 0.11.26; Godot servers/audio,8
-engine/audio/AudioMixer.cpp,engine/audio,426,cpp,Audio: Mixer / Bus System Implementation (Step 27j),0,1,3,0,,1,,audio,miniaudio 0.11.26; Godot servers/audio,0
-engine/audio/AudioMixer.h,engine/audio,273,h,Audio: Mixer / Bus System (Step 27j),3,1,3,1,,,,audio,miniaudio 0.11.26; Godot servers/audio,0
+engine/audio/AudioMixer.cpp,engine/audio,426,cpp,Audio: Mixer / Bus System Implementation (Step 27j),0,1,4,0,,1,,audio,miniaudio 0.11.26; Godot servers/audio,0
+engine/audio/AudioMixer.h,engine/audio,273,h,Audio: Mixer / Bus System (Step 27j),3,1,4,1,,,,audio,miniaudio 0.11.26; Godot servers/audio,0
 engine/audio/AudioOcclusionSystem.h,engine/audio,660,h,Audio Occlusion & Reverb System (Option C),0,1,1,0,Unreal;FMOD;Wwise,,,audio,miniaudio 0.11.26; Godot servers/audio,1
 engine/audio/AudioStreamPlayer.h,engine/audio,624,h,AudioStreamPlayer System (Step 27z),1,1,2,0,Godot,,,audio,miniaudio 0.11.26; Godot servers/audio,0
 engine/audio/AudioVoiceManager.h,engine/audio,616,h,Audio Voice Management (Option Q),0,1,1,0,Godot;Unreal;Unity;FMOD;Wwise,,core/Math.h,audio,miniaudio 0.11.26; Godot servers/audio,0
@@ -62,7 +62,7 @@ engine/core/Dictionary.h,engine/core,209,h,Core: Dictionary (ported from Godot,2
 engine/core/DirAccess.h,engine/core,1207,h,Core: DirAccess,0,2,2,0,Godot;Mirror,,core/FileAccess.h;core/PlatformPath.h;core/RefCounted.h,platform,SDL3 3.4.22; Godot platform/ + drivers,7
 engine/core/DocData.h,engine/core,918,h,class reference documentation model.,2,1,1,0,Godot,,core/XMLParser.h;core/doc_data.h;editor/DocMarkdown.h,editor,Godot editor/; Dear ImGui v1.93.1,0
 engine/core/Engine.h,engine/core,439,h,Engine singleton.,0,1,1,0,Godot,,core/WasmCompat.h,core,Godot core/; O3DE AzCore; Bevy bevy_math,0
-engine/core/EngineLoop.h,engine/core,680,h,"Emscripten/Wasm compatibility: std::mutex requires pthread support, which",2,7,18,1,,,,core,Godot core/; O3DE AzCore; Bevy bevy_math,0
+engine/core/EngineLoop.h,engine/core,690,h,"Emscripten/Wasm compatibility: std::mutex requires pthread support, which",2,8,22,1,,,,core,Godot core/; O3DE AzCore; Bevy bevy_math,0
 engine/core/ErrorList.h,engine/core,134,h,"Core: ErrorList (ported from Godot core/error/error_list.h, MIT)",2,1,2,0,Godot,,core/error/error_list.h,core,Godot core/; O3DE AzCore; Bevy bevy_math,0
 engine/core/EventSystem.h,engine/core,274,h,Core: Event/Messaging System (Step 27f),0,1,1,0,,,,core,Godot core/; O3DE AzCore; Bevy bevy_math,0
 engine/core/FMEngine.h,engine/core,117,h,FM Engine body — the high-level engine object.,0,0,0,1,,,,core,Godot core/; O3DE AzCore; Bevy bevy_math,0
@@ -74,15 +74,15 @@ engine/core/Hashing.h,engine/core,358,h,Core: Hashing (MD5 / SHA-1 / SHA-256 + H
 engine/core/HotReload.h,engine/core,386,h,Hot-Reload System (Step 24a),0,1,1,0,,,,core,Godot core/; O3DE AzCore; Bevy bevy_math,0
 engine/core/IP.h,engine/core,459,h,Core: IP (hostname resolver + local interfaces),1,1,1,0,Godot,,drivers/unix/ip_unix.cpp;drivers/windows/ip_windows.cpp,network,Godot core/io + enet; GameNetworkingSockets,0
 engine/core/IPAddress.h,engine/core,312,h,"Core: IPAddress (ported from Godot core/io/ip_address.{h,cpp},",2,2,2,0,Godot,,,network,Godot core/io + enet; GameNetworkingSockets,0
-engine/core/Image.h,engine/core,293,h,Image (ported from Godot's core/io/image.h),9,3,15,1,Godot,,core/io/image.h,assets,fastgltf/cgltf; stb_image; KTX-Software/basis_universal,1
-engine/core/JSON.h,engine/core,551,h,"JSON (ported from nlohmann/json concepts, MIT licensed)",11,4,66,1,,,,core,Godot core/; O3DE AzCore; Bevy bevy_math,0
+engine/core/Image.h,engine/core,293,h,Image (ported from Godot's core/io/image.h),9,3,19,1,Godot,,core/io/image.h,assets,fastgltf/cgltf; stb_image; KTX-Software/basis_universal,1
+engine/core/JSON.h,engine/core,585,h,"JSON (ported from nlohmann/json concepts, MIT licensed)",11,6,71,1,,,,core,Godot core/; O3DE AzCore; Bevy bevy_math,0
 engine/core/JobSystem.h,engine/core,214,h,FM Engine JobSystem — worker thread pool for parallel task execution.,2,2,4,0,,,,core,Godot core/; O3DE AzCore; Bevy bevy_math,0
 engine/core/Localization.h,engine/core,877,h,Core: Localization / i18n System (Step 31ff),1,1,2,0,Godot;Unreal;Unity,,core/JSON.h,core,Godot core/; O3DE AzCore; Bevy bevy_math,10
-engine/core/Logger.h,engine/core,176,h,FM Engine Logger — severity-based console output.,4,4,33,1,,,,diagnostics,Tracy v0.15.1; spdlog; Godot core/os + editor debugger,0
+engine/core/Logger.h,engine/core,176,h,FM Engine Logger — severity-based console output.,4,4,37,1,,,,diagnostics,Tracy v0.15.1; spdlog; Godot core/os + editor debugger,0
 engine/core/LoggerSinks.h,engine/core,220,h,"Core: LogSink + StdLogger/RotatedFileLogger/CompositeLogger (ported from Godot core/io/logger.h, MIT)",1,1,2,0,Godot,,core/Logger.h;core/io/logger.h,diagnostics,Tracy v0.15.1; spdlog; Godot core/os + editor debugger,0
 engine/core/MagicEnum.h,engine/core,255,h,MagicEnum Port (Step 19g),0,1,1,0,,,,core,Godot core/; O3DE AzCore; Bevy bevy_math,2
 engine/core/Marshalls.h,engine/core,156,h,"Core: Marshalls (ported from Godot core/io/marshalls.h, MIT)",0,1,1,0,Godot,,core/io/marshalls.h,core,Godot core/; O3DE AzCore; Bevy bevy_math,0
-engine/core/Math.h,engine/core,754,h,"FM Engine core math types: Vec2, Vec3, Vec4, Mat4, Quat.",142,10,206,1,,,,core,Godot core/; O3DE AzCore; Bevy bevy_math,0
+engine/core/Math.h,engine/core,754,h,"FM Engine core math types: Vec2, Vec3, Vec4, Mat4, Quat.",144,10,213,1,,,,core,Godot core/; O3DE AzCore; Bevy bevy_math,0
 engine/core/Memory.h,engine/core,285,h,"Core: Memory (ported from Godot core/os/memory.h, MIT)",0,4,4,0,Godot,,core/os/memory.h,core,Godot core/; O3DE AzCore; Bevy bevy_math,0
 engine/core/MemoryProfiler.h,engine/core,687,h,Core: Memory Profiler System (Step 31dd),0,1,1,0,Godot;Unreal;Unity,,,diagnostics,Tracy v0.15.1; spdlog; Godot core/os + editor debugger,1
 engine/core/MessageQueue.h,engine/core,116,h,Core: MessageQueue (ported from Godot,0,1,1,0,Godot,,core/Callable.h;core/object/message_queue.h,core,Godot core/; O3DE AzCore; Bevy bevy_math,1
@@ -95,6 +95,7 @@ engine/core/Networking.h,engine/core,362,h,Core: Network Transport Abstraction (
 engine/core/NetworkingRPC.cpp,engine/core,478,cpp,Networking RPC & State Sync Implementation (Step 28f),0,1,1,0,,1,,network,Godot core/io + enet; GameNetworkingSockets,0
 engine/core/NetworkingRPC.h,engine/core,319,h,Networking RPC & State Sync (Step 28f),1,1,1,0,,,,network,Godot core/io + enet; GameNetworkingSockets,0
 engine/core/NodePath.h,engine/core,205,h,"Core: NodePath (ported from Godot core/string/node_path.h, MIT)",1,1,1,0,Godot,,core/string/node_path.h,core,Godot core/; O3DE AzCore; Bevy bevy_math,11
+engine/core/NumberParse.h,engine/core,162,h,"non-throwing, locale-independent number parsing",3,1,75,1,,,,core,Godot core/; O3DE AzCore; Bevy bevy_math,0
 engine/core/OS.h,engine/core,1545,h,Core: OS,0,2,2,0,Godot,,core/FileAccess.h;core/FileAccessPipe.h;core/PlatformPath.h,platform,SDL3 3.4.22; Godot platform/ + drivers,1
 engine/core/ObjectPool.h,engine/core,378,h,Core: Object Pool System (Step 27p),0,1,1,0,,,,core,Godot core/; O3DE AzCore; Bevy bevy_math,0
 engine/core/PackedArrays.h,engine/core,191,h,"Core: PackedArrays (ported from Godot core/typedefs.h, MIT)",0,1,1,0,Godot,,core/typedefs.h,core,Godot core/; O3DE AzCore; Bevy bevy_math,0
@@ -124,7 +125,7 @@ engine/core/Timer.h,engine/core,118,h,"Core: Timer (ported from Godot scene/main
 engine/core/TypedSerializer.h,engine/core,80,h,Typed serialization.,0,1,1,0,,,,core,Godot core/; O3DE AzCore; Bevy bevy_math,0
 engine/core/UndoRedo.h,engine/core,233,h,Core: UndoRedo (ported from Godot,0,1,1,0,Godot,,core/object/undo_redo.h,core,Godot core/; O3DE AzCore; Bevy bevy_math,0
 engine/core/UndoRedoSystem.h,engine/core,714,h,Core: Undo/Redo System (Step 31y),0,1,1,0,Godot;Unreal,,,core,Godot core/; O3DE AzCore; Bevy bevy_math,0
-engine/core/WasmCompat.h,engine/core,35,h,Emscripten/Wasm compatibility shims.,3,0,19,1,,,,core,Godot core/; O3DE AzCore; Bevy bevy_math,0
+engine/core/WasmCompat.h,engine/core,35,h,Emscripten/Wasm compatibility shims.,3,0,23,1,,,,core,Godot core/; O3DE AzCore; Bevy bevy_math,0
 engine/core/WorkerThreadPool.h,engine/core,235,h,Core: WorkerThreadPool (ported from Godot,0,1,1,0,Godot,,core/Callable.h;core/object/worker_thread_pool.h,core,Godot core/; O3DE AzCore; Bevy bevy_math,0
 engine/core/XMLParser.h,engine/core,508,h,"Core: XMLParser (ported from Godot core/io/xml_parser.h, MIT)",1,2,2,0,Godot,,core/io/xml_parser.h;core/string/ustring.cpp,core,Godot core/; O3DE AzCore; Bevy bevy_math,1
 engine/core/authors.h,engine/core,61,h,author and donor lists.,1,0,1,0,Godot,,,core,Godot core/; O3DE AzCore; Bevy bevy_math,0
@@ -132,38 +133,39 @@ engine/core/license.h,engine/core,83,h,license and copyright information.,1,0,1,
 engine/core/version.h,engine/core,21,h,version information.,1,0,1,0,Godot,,core/version.h,core,Godot core/; O3DE AzCore; Bevy bevy_math,0
 engine/debug/DebugVisualizer.h,engine/debug,611,h,Core: Render/Nav/Anim Debug Visualizer (Step 31ee),0,1,1,0,Godot;Unreal;Unity,,core/Math.h,diagnostics,Tracy v0.15.1; spdlog; Godot core/os + editor debugger,0
 engine/debug/RenderDoc.h,engine/debug,98,h,RenderDoc integration.,0,1,1,0,,,,diagnostics,Tracy v0.15.1; spdlog; Godot core/os + editor debugger,0
-engine/ecs/Animator.h,engine/ecs,84,h,Animator (Step 18k),1,1,52,1,FMOD,,,animation,Godot AnimationMixer/Tree; Bevy bevy_animation,0
+engine/ecs/Animator.h,engine/ecs,84,h,Animator (Step 18k),1,1,56,1,FMOD,,,animation,Godot AnimationMixer/Tree; Bevy bevy_animation,0
 engine/ecs/ArchetypeStore.h,engine/ecs,794,h,ECS Archetype Optimization (Option N),0,1,1,0,Unity;EnTT;flecs,,,ecs,EnTT v4.0.0; flecs v4.2.0; Bevy bevy_ecs,0
-engine/ecs/Camera.h,engine/ecs,189,h,Camera System (Step 18j),4,2,54,1,,,,ecs,EnTT v4.0.0; flecs v4.2.0; Bevy bevy_ecs,0
+engine/ecs/Camera.h,engine/ecs,189,h,Camera System (Step 18j),4,2,58,1,,,,ecs,EnTT v4.0.0; flecs v4.2.0; Bevy bevy_ecs,0
 engine/ecs/ECS.h,engine/ecs,473,h,ECS Framework (Step 19e),1,1,4,0,EnTT,,,ecs,EnTT v4.0.0; flecs v4.2.0; Bevy bevy_ecs,0
-engine/ecs/Entity.h,engine/ecs,165,h,FM Engine Entity Component System — core data types.,9,2,58,1,,,,ecs,EnTT v4.0.0; flecs v4.2.0; Bevy bevy_ecs,0
+engine/ecs/Entity.h,engine/ecs,165,h,FM Engine Entity Component System — core data types.,9,2,62,1,,,,ecs,EnTT v4.0.0; flecs v4.2.0; Bevy bevy_ecs,0
 engine/ecs/EntitySerialization.h,engine/ecs,884,h,ECS: Entity Serialization & Prefab System (Step 31aa),0,1,1,0,Godot;Unreal;Unity,,core/JSON.h,ecs,EnTT v4.0.0; flecs v4.2.0; Bevy bevy_ecs,0
 engine/ecs/ParallelScheduler.h,engine/ecs,168,h,Parallel task scheduler.,0,1,1,0,Bevy,,,ecs,EnTT v4.0.0; flecs v4.2.0; Bevy bevy_ecs,0
-engine/ecs/Scene.h,engine/ecs,487,h,FM Engine scene container.,11,12,52,1,,,,ecs,EnTT v4.0.0; flecs v4.2.0; Bevy bevy_ecs,0
+engine/ecs/Scene.h,engine/ecs,487,h,FM Engine scene container.,11,12,56,1,,,,ecs,EnTT v4.0.0; flecs v4.2.0; Bevy bevy_ecs,0
 engine/ecs/SceneManager.h,engine/ecs,463,h,ECS: SceneManager (Step 27d),2,1,3,0,,,,ecs,EnTT v4.0.0; flecs v4.2.0; Bevy bevy_ecs,0
-engine/ecs/Transform.h,engine/ecs,73,h,FM Engine ECS — transform and hierarchy components.,9,3,56,1,,,,ecs,EnTT v4.0.0; flecs v4.2.0; Bevy bevy_ecs,0
-engine/editor/AssetBrowser.h,engine/editor,414,h,Editor: Asset Browser UI (Step 26h),1,1,11,1,imgui,,,editor,Godot editor/; Dear ImGui v1.93.1,2
-engine/editor/AssetInspector.h,engine/editor,513,h,Editor: Asset / Resource Inspector (Step 24l),4,4,15,1,,,,editor,Godot editor/; Dear ImGui v1.93.1,0
+engine/ecs/Transform.h,engine/ecs,73,h,FM Engine ECS — transform and hierarchy components.,9,3,60,1,,,,ecs,EnTT v4.0.0; flecs v4.2.0; Bevy bevy_ecs,0
+engine/editor/AssetBrowser.h,engine/editor,414,h,Editor: Asset Browser UI (Step 26h),1,1,14,1,imgui,,,editor,Godot editor/; Dear ImGui v1.93.1,2
+engine/editor/AssetInspector.h,engine/editor,513,h,Editor: Asset / Resource Inspector (Step 24l),4,4,18,1,,,,editor,Godot editor/; Dear ImGui v1.93.1,0
 engine/editor/DocGenerator.h,engine/editor,251,h,class reference generator (Godot `--doctool` equivalent).,0,1,1,0,Godot,,core/DocData.h;editor/DocMarkdown.h,editor,Godot editor/; Dear ImGui v1.93.1,0
 engine/editor/DocMarkdown.h,engine/editor,519,h,class reference renderer (BBCode -> Markdown) with,1,1,1,0,Godot,,core/DocData.h,editor,Godot editor/; Dear ImGui v1.93.1,0
-engine/editor/Editor.h,engine/editor,499,h,FM Engine Editor — first step of the editor toolkit.,1,3,13,1,,,,editor,Godot editor/; Dear ImGui v1.93.1,1
-engine/editor/EnvironmentState.h,engine/editor,335,h,"World Environment, Sky, GI & Path Tracing State",1,1,3,1,Godot,,core/Math.h,world-render,O3DE Terrain/SkyAtmosphere; Godot Environment/Sky; Filament IBL,0
-engine/editor/FlowInspector.h,engine/editor,643,h,FM Engine FlowInspector — editor-side view of an FM Flow graph.,2,3,13,1,,,,scripting,Luau; Godot GDScript + visual_shader; UE Blueprint docs,3
-engine/editor/FlowPinUI.h,engine/editor,833,h,FlowPinUI — pin-level editor model for FM Flow graphs.,1,1,13,1,Godot;Unreal;imgui,,,scripting,Luau; Godot GDScript + visual_shader; UE Blueprint docs,0
-engine/editor/Gizmo.h,engine/editor,485,h,Editor Gizmos & Viewport Picking (Step 22a),1,2,12,1,,,,editor,Godot editor/; Dear ImGui v1.93.1,0
-engine/editor/HierarchyEditor.h,engine/editor,640,h,FM Engine HierarchyEditor — scene hierarchy manipulation with undo/redo.,3,4,14,1,Godot,,,editor,Godot editor/; Dear ImGui v1.93.1,0
-engine/editor/ImGui.h,engine/editor,442,h,Immediate-Mode GUI (Step 19e),4,5,13,1,imgui,,,editor,Godot editor/; Dear ImGui v1.93.1,0
+engine/editor/Editor.h,engine/editor,509,h,FM Engine Editor — first step of the editor toolkit.,1,4,17,1,,,,editor,Godot editor/; Dear ImGui v1.93.1,1
+engine/editor/EnvironmentState.h,engine/editor,335,h,"World Environment, Sky, GI & Path Tracing State",1,1,6,1,Godot,,core/Math.h,world-render,O3DE Terrain/SkyAtmosphere; Godot Environment/Sky; Filament IBL,0
+engine/editor/FlowDocument.h,engine/editor,283,h,FM Flow editor document (web + desktop editors).,1,0,5,1,,,,scripting,Luau; Godot GDScript + visual_shader; UE Blueprint docs,0
+engine/editor/FlowInspector.h,engine/editor,643,h,FM Engine FlowInspector — editor-side view of an FM Flow graph.,2,3,16,1,,,,scripting,Luau; Godot GDScript + visual_shader; UE Blueprint docs,3
+engine/editor/FlowPinUI.h,engine/editor,833,h,FlowPinUI — pin-level editor model for FM Flow graphs.,1,1,16,1,Godot;Unreal;imgui,,,scripting,Luau; Godot GDScript + visual_shader; UE Blueprint docs,0
+engine/editor/Gizmo.h,engine/editor,485,h,Editor Gizmos & Viewport Picking (Step 22a),1,2,15,1,,,,editor,Godot editor/; Dear ImGui v1.93.1,0
+engine/editor/HierarchyEditor.h,engine/editor,640,h,FM Engine HierarchyEditor — scene hierarchy manipulation with undo/redo.,3,4,17,1,Godot,,,editor,Godot editor/; Dear ImGui v1.93.1,0
+engine/editor/ImGui.h,engine/editor,442,h,Immediate-Mode GUI (Step 19e),4,5,16,1,imgui,,,editor,Godot editor/; Dear ImGui v1.93.1,0
 engine/editor/MaterialInspector.h,engine/editor,270,h,"Material Inspector (Step 18f, slice 2).",0,1,1,0,Material Maker,,,render-3d,Godot renderer_rd; Filament; Bevy bevy_pbr; meshoptimizer,0
-engine/editor/PanelRender.h,engine/editor,203,h,Editor: Panel Rendering Helpers (Step 22),1,1,10,1,imgui,,,editor,Godot editor/; Dear ImGui v1.93.1,0
-engine/editor/PhysicsInspector.h,engine/editor,684,h,Editor: Physics Scene Inspector (Step 24g),1,3,13,1,,,,editor,Godot editor/; Dear ImGui v1.93.1,0
-engine/editor/ProjectManager.h,engine/editor,397,h,Editor: PC & Web Project Manager (Godot/Unreal/Unity-style),1,1,2,1,Godot;Unreal;Unity;Jolt,,,editor,Godot editor/; Dear ImGui v1.93.1,0
-engine/editor/SceneInspector.h,engine/editor,717,h,Editor: Scene / Prefab / Serialization Inspector (Step 24h),2,4,14,1,,,,editor,Godot editor/; Dear ImGui v1.93.1,0
-engine/editor/ScriptInspector.h,engine/editor,508,h,Editor: FM Script Inspector / Debugger (Step 24k),1,1,11,1,,,,scripting,Luau; Godot GDScript + visual_shader; UE Blueprint docs,0
-engine/editor/Studio.h,engine/editor,2008,h,"Editor: FM Studio Session Manager (Step 24n, Phase 1)",1,8,10,1,imgui,,,editor,Godot editor/; Dear ImGui v1.93.1,1
+engine/editor/PanelRender.h,engine/editor,203,h,Editor: Panel Rendering Helpers (Step 22),1,1,13,1,imgui,,,editor,Godot editor/; Dear ImGui v1.93.1,0
+engine/editor/PhysicsInspector.h,engine/editor,684,h,Editor: Physics Scene Inspector (Step 24g),1,3,16,1,,,,editor,Godot editor/; Dear ImGui v1.93.1,0
+engine/editor/ProjectManager.h,engine/editor,397,h,Editor: PC & Web Project Manager (Godot/Unreal/Unity-style),1,1,5,1,Godot;Unreal;Unity;Jolt,,,editor,Godot editor/; Dear ImGui v1.93.1,0
+engine/editor/SceneInspector.h,engine/editor,717,h,Editor: Scene / Prefab / Serialization Inspector (Step 24h),2,4,17,1,,,,editor,Godot editor/; Dear ImGui v1.93.1,0
+engine/editor/ScriptInspector.h,engine/editor,508,h,Editor: FM Script Inspector / Debugger (Step 24k),1,1,14,1,,,,scripting,Luau; Godot GDScript + visual_shader; UE Blueprint docs,0
+engine/editor/Studio.h,engine/editor,2008,h,"Editor: FM Studio Session Manager (Step 24n, Phase 1)",1,8,13,1,imgui,,,editor,Godot editor/; Dear ImGui v1.93.1,1
 engine/editor/ToolFramework.h,engine/editor,116,h,Composable tool framework.,0,1,1,0,,,,editor,Godot editor/; Dear ImGui v1.93.1,0
-engine/editor/Viewport.h,engine/editor,494,h,Editor: Viewport (Step 22),2,2,11,1,,,,editor,Godot editor/; Dear ImGui v1.93.1,0
-engine/editor/WebEditor.h,engine/editor,4019,h,Web Editor host (the C++ side of the browser editor),1,2,2,1,Godot,,editor/editor_node.cpp;editor/filesystem_dock.cpp;editor/history_dock.cpp,editor,Godot editor/; Dear ImGui v1.93.1,2
-engine/editor/WebRenderPass.h,engine/editor,92,h,web editor frame recording through the RHI,0,1,1,1,,,,editor,Godot editor/; Dear ImGui v1.93.1,0
+engine/editor/Viewport.h,engine/editor,494,h,Editor: Viewport (Step 22),2,2,14,1,,,,editor,Godot editor/; Dear ImGui v1.93.1,0
+engine/editor/WebEditor.h,engine/editor,5124,h,Web Editor host (the C++ side of the browser editor),1,4,5,1,Godot,,editor/editor_node.cpp;editor/filesystem_dock.cpp;editor/history_dock.cpp,editor,Godot editor/; Dear ImGui v1.93.1,2
+engine/editor/WebRenderPass.h,engine/editor,103,h,web editor frame recording through the RHI,0,2,3,1,,,,editor,Godot editor/; Dear ImGui v1.93.1,0
 engine/gameplay/CombatSystem.h,engine/gameplay,744,h,Combat & Damage System (Step 31s),1,1,2,0,Godot;Unreal;Unity,,core/Math.h,gameplay,UE Gameplay Framework docs; Godot scene tree,0
 engine/gameplay/DialogueSystem.h,engine/gameplay,729,h,Dialogue System (Step 31m),1,1,2,0,Godot;Unreal;Unity,,core/Math.h,gameplay,UE Gameplay Framework docs; Godot scene tree,4
 engine/gameplay/GameplayFramework.h,engine/gameplay,625,h,Gameplay Framework (Step 29z),0,1,1,0,Godot;Unreal;Unity,,core/Math.h;platform/InputManager.h;platform/InputMap.h,gameplay,UE Gameplay Framework docs; Godot scene tree,0
@@ -176,9 +178,9 @@ engine/gameplay/SaveSystem.h,engine/gameplay,424,h,Save / Persistence System (St
 engine/gameplay/SkillProgression.h,engine/gameplay,632,h,Skill & Progression System (Step 31o),1,1,2,0,Godot;Unreal;Unity,,,gameplay,UE Gameplay Framework docs; Godot scene tree,1
 engine/gameplay/StatusEffects.h,engine/gameplay,588,h,Status Effects / Buff System (Step 31t),0,1,1,0,Godot;Unreal;Unity,,,gameplay,UE Gameplay Framework docs; Godot scene tree,1
 engine/material/Cornflower.h,engine/material,395,h,Cornflower Port (Step 19f),0,1,1,0,,,,render-3d,Godot renderer_rd; Filament; Bevy bevy_pbr; meshoptimizer,0
-engine/material/LayeredMaterial.h,engine/material,884,h,Layered PBR Material & Smart Mask System,2,1,4,1,TextureCraft;MaterialCraft;Material Maker,,,render-3d,Godot renderer_rd; Filament; Bevy bevy_pbr; meshoptimizer,0
+engine/material/LayeredMaterial.h,engine/material,1256,h,Layered PBR Material & Smart Mask System,2,1,7,1,TextureCraft;MaterialCraft;Material Maker,,,render-3d,Godot renderer_rd; Filament; Bevy bevy_pbr; meshoptimizer,0
 engine/material/MaterialCraftBridge.h,engine/material,162,h,MaterialCraft bridge (C++ side),0,1,1,0,MaterialCraft,,,render-3d,Godot renderer_rd; Filament; Bevy bevy_pbr; meshoptimizer,0
-engine/material/MaterialGraphEngine.h,engine/material,1190,h,Native C++ Procedural Material Node Graph Engine,2,0,4,1,TextureCraft;MaterialCraft,,,render-3d,Godot renderer_rd; Filament; Bevy bevy_pbr; meshoptimizer,0
+engine/material/MaterialGraphEngine.h,engine/material,1190,h,Native C++ Procedural Material Node Graph Engine,2,0,7,1,TextureCraft;MaterialCraft,,,render-3d,Godot renderer_rd; Filament; Bevy bevy_pbr; meshoptimizer,0
 engine/material/MaterialInstance.h,engine/material,784,h,Material: Material Instance System (Step 31ii),0,1,1,0,Godot;Unreal;Unity,,core/Math.h,render-3d,Godot renderer_rd; Filament; Bevy bevy_pbr; meshoptimizer,0
 engine/material/TexturePaintEngine.h,engine/material,447,h,Native C++ Texture Paint Engine,0,1,1,0,TextureCraft,,,text,Godot text_server_adv (HarfBuzz+ICU+FreeType); msdfgen,0
 engine/math/BezierCurve.h,engine/math,350,h,Math: Bezier Curve System (Step 27n),0,1,1,0,,,,core,Godot core/; O3DE AzCore; Bevy bevy_math,0
@@ -193,13 +195,13 @@ engine/physics/BulletBackend.h,engine/physics,86,h,Bullet physics backend (adapt
 engine/physics/ChaosPhysics.h,engine/physics,798,h,Chaos Physics System (Step 31kk),0,1,1,0,Godot;Unreal;Bullet;Chaos,,core/Math.h,physics,Jolt Physics v5.7.0; Godot jolt_physics; Box2D v3,0
 engine/physics/CharacterController.h,engine/physics,92,h,Character Controller (Step 20),1,1,2,0,,,,physics,Jolt Physics v5.7.0; Godot jolt_physics; Box2D v3,0
 engine/physics/ClothSimulation.h,engine/physics,767,h,Optimized Cloth Simulation System (Option AA),0,1,1,0,Godot;Unreal;Unity;Chaos,,core/Math.h,vfx-sim,Godot GPUParticles3D; O3DE OpenParticleSystem; Jolt soft bodies,1
-engine/physics/Constraints.h,engine/physics,333,h,Physics Constraints / Joints (Step 20),2,4,18,1,,,,physics,Jolt Physics v5.7.0; Godot jolt_physics; Box2D v3,0
+engine/physics/Constraints.h,engine/physics,333,h,Physics Constraints / Joints (Step 20),2,4,21,1,,,,physics,Jolt Physics v5.7.0; Godot jolt_physics; Box2D v3,0
 engine/physics/Constraints3D.h,engine/physics,334,h,Physics: 3D Constraints & Joints (Step 27v),0,1,1,0,Godot,,,physics,Jolt Physics v5.7.0; Godot jolt_physics; Box2D v3,0
 engine/physics/Debug.h,engine/physics,79,h,Physics Debug Visualization (Step 20),0,1,1,0,,,,physics,Jolt Physics v5.7.0; Godot jolt_physics; Box2D v3,0
 engine/physics/IPhysicsWorld.h,engine/physics,224,h,IPhysicsWorld.h — Backend-agnostic physics world abstraction.,0,1,1,0,Jolt,,,physics,Jolt Physics v5.7.0; Godot jolt_physics; Box2D v3,0
-engine/physics/Physics.h,engine/physics,2361,h,Physics (Step 20: real-world-grade rigid body dynamics),13,10,48,1,Godot,,core/Math.h,physics,Jolt Physics v5.7.0; Godot jolt_physics; Box2D v3,1
+engine/physics/Physics.h,engine/physics,2361,h,Physics (Step 20: real-world-grade rigid body dynamics),13,10,51,1,Godot,,core/Math.h,physics,Jolt Physics v5.7.0; Godot jolt_physics; Box2D v3,1
 engine/physics/Physics2D.h,engine/physics,1326,h,2D Physics (Step 19a / 19b: ported from Godot's,1,2,2,0,Godot;Chipmunk,,core/Math.h,2d,Godot scene/2d + renderer_canvas; Box2D v3,0
-engine/physics/PhysicsScene.h,engine/physics,118,h,Physics <-> ECS Bridge (Step 20),2,4,36,1,,,,physics,Jolt Physics v5.7.0; Godot jolt_physics; Box2D v3,0
+engine/physics/PhysicsScene.h,engine/physics,118,h,Physics <-> ECS Bridge (Step 20),2,4,39,1,,,,physics,Jolt Physics v5.7.0; Godot jolt_physics; Box2D v3,0
 engine/physics/RagdollDestruction.h,engine/physics,606,h,Ragdoll & Destruction System (Step 31w),0,1,1,0,Godot;Unreal;Bullet;Chaos,,,physics,Jolt Physics v5.7.0; Godot jolt_physics; Box2D v3,0
 engine/physics/SceneQuery.h,engine/physics,784,h,Scene Query / Raycast System (Step 31ll),1,1,2,0,Godot;Unreal;Bullet,,core/Math.h,physics,Jolt Physics v5.7.0; Godot jolt_physics; Box2D v3,1
 engine/physics/SoftBody.h,engine/physics,149,h,Soft Bodies & Cloth (Step 20),0,1,1,0,,,,physics,Jolt Physics v5.7.0; Godot jolt_physics; Box2D v3,0
@@ -236,7 +238,7 @@ engine/rendering/DeferredRenderer.h,engine/rendering,190,h,Deferred (G-buffer) R
 engine/rendering/DepthOfField.h,engine/rendering,382,h,Depth of Field System (Step 29c),0,1,1,0,,,,render-3d,Godot renderer_rd; Filament; Bevy bevy_pbr; meshoptimizer,0
 engine/rendering/Dithering.h,engine/rendering,263,h,Dithering System (Step 29s),0,1,1,0,,,,render-3d,Godot renderer_rd; Filament; Bevy bevy_pbr; meshoptimizer,0
 engine/rendering/EdgeDetection.h,engine/rendering,277,h,Edge Detection System (Step 29w),0,1,1,0,,,,render-3d,Godot renderer_rd; Filament; Bevy bevy_pbr; meshoptimizer,0
-engine/rendering/Environment.h,engine/rendering,492,h,Image-Based Lighting (Step 18p),1,1,4,1,Godot;Unreal;Unity,,core/Math.h,world-render,O3DE Terrain/SkyAtmosphere; Godot Environment/Sky; Filament IBL,1
+engine/rendering/Environment.h,engine/rendering,492,h,Image-Based Lighting (Step 18p),1,1,7,1,Godot;Unreal;Unity,,core/Math.h,world-render,O3DE Terrain/SkyAtmosphere; Godot Environment/Sky; Filament IBL,1
 engine/rendering/Fernite.cpp,engine/rendering,251,cpp,FERNITE: Virtualized Geometry (implementation),0,1,1,0,,1,,render-3d,Godot renderer_rd; Filament; Bevy bevy_pbr; meshoptimizer,0
 engine/rendering/Fernite.h,engine/rendering,248,h,FERNITE: Virtualized Geometry (Nanite-style),1,1,1,0,Unreal,,,render-3d,Godot renderer_rd; Filament; Bevy bevy_pbr; meshoptimizer,0
 engine/rendering/FilmGrain.h,engine/rendering,392,h,Film Grain System (Step 29e),0,1,1,0,,,,render-3d,Godot renderer_rd; Filament; Bevy bevy_pbr; meshoptimizer,0
@@ -247,7 +249,7 @@ engine/rendering/GPUDrivenRenderer.h,engine/rendering,408,h,GPU-Driven Rendering
 engine/rendering/GPUFluidSimulation.h,engine/rendering,686,h,GPU Fluid Simulation System (Option AB),0,1,1,0,Godot;Unreal;Unity;Chaos,,core/Math.h,vfx-sim,Godot GPUParticles3D; O3DE OpenParticleSystem; Jolt soft bodies,0
 engine/rendering/GPUParticles.h,engine/rendering,528,h,GPU Compute Particle System (Step 28p),0,1,1,0,,,,vfx-sim,Godot GPUParticles3D; O3DE OpenParticleSystem; Jolt soft bodies,0
 engine/rendering/GammaCorrection.h,engine/rendering,277,h,Gamma Correction / sRGB System (Step 29h),0,1,1,0,,,,render-3d,Godot renderer_rd; Filament; Bevy bevy_pbr; meshoptimizer,0
-engine/rendering/GlobalIllumination.h,engine/rendering,826,h,Global Illumination System (Step 31j),1,1,4,1,Godot;Unreal;Unity,,core/Math.h,render-3d,Godot renderer_rd; Filament; Bevy bevy_pbr; meshoptimizer,1
+engine/rendering/GlobalIllumination.h,engine/rendering,826,h,Global Illumination System (Step 31j),1,1,7,1,Godot;Unreal;Unity,,core/Math.h,render-3d,Godot renderer_rd; Filament; Bevy bevy_pbr; meshoptimizer,1
 engine/rendering/Grayscale.h,engine/rendering,198,h,Grayscale / Desaturation System (Step 29k),0,1,1,0,,,,render-3d,Godot renderer_rd; Filament; Bevy bevy_pbr; meshoptimizer,0
 engine/rendering/Hair.h,engine/rendering,430,h,Hair / Fur Strand System (Step 28u),0,1,1,0,,,,vfx-sim,Godot GPUParticles3D; O3DE OpenParticleSystem; Jolt soft bodies,0
 engine/rendering/HiZOcclusionCuller.h,engine/rendering,546,h,GPU Hi-Z Occlusion Culling (Option Z),0,1,1,0,Unreal,,,render-3d,Godot renderer_rd; Filament; Bevy bevy_pbr; meshoptimizer,0
@@ -258,11 +260,12 @@ engine/rendering/LOD.h,engine/rendering,779,h,Level of Detail (LOD) System (Step
 engine/rendering/LensDistortion.h,engine/rendering,367,h,Lens Distortion System (Step 29f),0,1,1,0,,,,render-3d,Godot renderer_rd; Filament; Bevy bevy_pbr; meshoptimizer,0
 engine/rendering/Light2D.h,engine/rendering,615,h,2D Lighting & Shadow System (Option U),0,1,1,0,Godot,,core/Math.h,2d,Godot scene/2d + renderer_canvas; Box2D v3,0
 engine/rendering/MaterialBindingContract.h,engine/rendering,293,h,Material Binding Contract (Step 18i),0,1,1,0,,,,render-3d,Godot renderer_rd; Filament; Bevy bevy_pbr; meshoptimizer,0
-engine/rendering/MaterialNodes.h,engine/rendering,1080,h,"Material Maker: material node library (Step 18f, slice 1).",6,6,12,1,Material Maker,,,render-3d,Godot renderer_rd; Filament; Bevy bevy_pbr; meshoptimizer,1
+engine/rendering/MaterialNodes.h,engine/rendering,1080,h,"Material Maker: material node library (Step 18f, slice 1).",6,6,15,1,Material Maker,,,render-3d,Godot renderer_rd; Filament; Bevy bevy_pbr; meshoptimizer,1
 engine/rendering/MeshMerger.h,engine/rendering,717,h,Mesh Merging & Batching (Option T),0,1,1,0,Godot;Unreal;Unity,,core/Math.h,render-3d,Godot renderer_rd; Filament; Bevy bevy_pbr; meshoptimizer,1
 engine/rendering/MotionBlur.h,engine/rendering,529,h,Motion Blur (Step 28w),0,1,1,0,,,,render-3d,Godot renderer_rd; Filament; Bevy bevy_pbr; meshoptimizer,0
-engine/rendering/Noise.h,engine/rendering,473,h,Noise Library (Step 18f foundation),6,1,16,1,Material Maker,,,render-3d,Godot renderer_rd; Filament; Bevy bevy_pbr; meshoptimizer,0
+engine/rendering/Noise.h,engine/rendering,473,h,Noise Library (Step 18f foundation),6,1,19,1,Material Maker,,,render-3d,Godot renderer_rd; Filament; Bevy bevy_pbr; meshoptimizer,0
 engine/rendering/Occlusion.h,engine/rendering,293,h,Occlusion Culling (Step 18q),1,1,2,0,,,,render-3d,Godot renderer_rd; Filament; Bevy bevy_pbr; meshoptimizer,0
+engine/rendering/OceanFFT.h,engine/rendering,400,h,FFT ocean waves (engine/rendering/OceanFFT.h),1,1,6,1,Stride,,core/Math.h,render-3d,Godot renderer_rd; Filament; Bevy bevy_pbr; meshoptimizer,0
 engine/rendering/OrthoCamera.h,engine/rendering,73,h,Orthographic 2D Camera (Step 18m),0,1,1,0,,,,2d,Godot scene/2d + renderer_canvas; Box2D v3,0
 engine/rendering/ParallaxMapping.h,engine/rendering,428,h,Parallax Occlusion Mapping (Step 28y),0,1,1,0,FMOD,,,render-3d,Godot renderer_rd; Filament; Bevy bevy_pbr; meshoptimizer,1
 engine/rendering/ParticleSystem.h,engine/rendering,320,h,Particle System (Step 18u),0,1,1,0,,,,vfx-sim,Godot GPUParticles3D; O3DE OpenParticleSystem; Jolt soft bodies,0
@@ -270,17 +273,18 @@ engine/rendering/PathTracing.h,engine/rendering,1018,h,GPU Path Tracing Renderer
 engine/rendering/Pixelation.h,engine/rendering,306,h,Pixelation System (Step 29u),0,1,1,0,,,,render-3d,Godot renderer_rd; Filament; Bevy bevy_pbr; meshoptimizer,0
 engine/rendering/PostProcessing.h,engine/rendering,216,h,Post-Processing (Step 18c),1,1,2,0,,,,render-3d,Godot renderer_rd; Filament; Bevy bevy_pbr; meshoptimizer,0
 engine/rendering/Posterize.h,engine/rendering,260,h,Posterize System (Step 29o),0,1,1,0,,,,render-3d,Godot renderer_rd; Filament; Bevy bevy_pbr; meshoptimizer,0
-engine/rendering/PrimitiveMeshes.cpp,engine/rendering,407,cpp,built-in primitive meshes (see PrimitiveMeshes.h).,0,0,2,0,,0,,render-3d,Godot renderer_rd; Filament; Bevy bevy_pbr; meshoptimizer,0
-engine/rendering/PrimitiveMeshes.h,engine/rendering,46,h,built-in primitive meshes for editors / runtimes,2,0,2,1,Godot,,core/Math.h;editor/Gizmo.h,render-3d,Godot renderer_rd; Filament; Bevy bevy_pbr; meshoptimizer,0
+engine/rendering/PrimitiveMeshes.cpp,engine/rendering,407,cpp,built-in primitive meshes (see PrimitiveMeshes.h).,0,0,5,0,,1,,render-3d,Godot renderer_rd; Filament; Bevy bevy_pbr; meshoptimizer,0
+engine/rendering/PrimitiveMeshes.h,engine/rendering,46,h,built-in primitive meshes for editors / runtimes,2,0,5,1,Godot,,core/Math.h;editor/Gizmo.h,render-3d,Godot renderer_rd; Filament; Bevy bevy_pbr; meshoptimizer,0
 engine/rendering/ProceduralMesh.h,engine/rendering,805,h,Procedural Mesh Generation (Option K),1,1,1,0,Godot;Unity;Mirror,,core/Math.h,render-3d,Godot renderer_rd; Filament; Bevy bevy_pbr; meshoptimizer,13
-engine/rendering/ProceduralSky.cpp,engine/rendering,598,cpp,ProceduralSky Implementation (Step 27y),0,1,4,0,,1,,world-render,O3DE Terrain/SkyAtmosphere; Godot Environment/Sky; Filament IBL,0
-engine/rendering/ProceduralSky.h,engine/rendering,341,h,ProceduralSky System (Step 27y),2,1,4,1,Godot,,core/Math.h,world-render,O3DE Terrain/SkyAtmosphere; Godot Environment/Sky; Filament IBL,0
+engine/rendering/ProceduralSky.cpp,engine/rendering,598,cpp,ProceduralSky Implementation (Step 27y),0,1,7,0,,1,,world-render,O3DE Terrain/SkyAtmosphere; Godot Environment/Sky; Filament IBL,0
+engine/rendering/ProceduralSky.h,engine/rendering,341,h,ProceduralSky System (Step 27y),2,1,7,1,Godot,,core/Math.h,world-render,O3DE Terrain/SkyAtmosphere; Godot Environment/Sky; Filament IBL,0
 engine/rendering/ProceduralTexture.h,engine/rendering,515,h,Procedural Texture Generation (Option O),0,1,1,0,Godot;Unreal;Unity,,core/Image.h;core/Math.h,text,Godot text_server_adv (HarfBuzz+ICU+FreeType); msdfgen,0
 engine/rendering/RayTracing.h,engine/rendering,820,h,Ray Tracing System (Step 29x),2,1,4,0,,,,render-3d,Godot renderer_rd; Filament; Bevy bevy_pbr; meshoptimizer,0
 engine/rendering/RenderGraph.h,engine/rendering,769,h,Render Graph & Render Pass Management System (Step 31i),0,1,1,0,Unreal;Unity;bgfx,,,render-3d,Godot renderer_rd; Filament; Bevy bevy_pbr; meshoptimizer,0
 engine/rendering/RuntimeUI.h,engine/rendering,575,h,Rendering: Runtime UI System (Step 27e),0,1,1,0,imgui,,,render-3d,Godot renderer_rd; Filament; Bevy bevy_pbr; meshoptimizer,3
 engine/rendering/SDF.h,engine/rendering,640,h,SDF (Signed Distance Field) Raymarching Renderer (Step 28s),1,1,2,0,,,,text,Godot text_server_adv (HarfBuzz+ICU+FreeType); msdfgen,0
 engine/rendering/SDFText.h,engine/rendering,721,h,SDF Text Rendering (Option P),0,1,1,0,Unreal;Unity,,,text,Godot text_server_adv (HarfBuzz+ICU+FreeType); msdfgen,2
+engine/rendering/SPHFluid3D.h,engine/rendering,651,h,SPH fluid (engine/rendering/SPHFluid3D.h),1,1,6,1,,,,vfx-sim,Godot GPUParticles3D; O3DE OpenParticleSystem; Jolt soft bodies,0
 engine/rendering/SSAO.h,engine/rendering,307,h,Screen Space Ambient Occlusion System (Step 29p),0,1,1,0,,,,render-3d,Godot renderer_rd; Filament; Bevy bevy_pbr; meshoptimizer,0
 engine/rendering/SSR.h,engine/rendering,569,h,Screen Space Reflections (SSR) System (Step 28o),0,1,1,0,Godot;Unreal;Unity,,core/Math.h,render-3d,Godot renderer_rd; Filament; Bevy bevy_pbr; meshoptimizer,0
 engine/rendering/SSS.h,engine/rendering,491,h,Subsurface Scattering (SSS) System (Step 28t),0,1,1,0,,,,render-3d,Godot renderer_rd; Filament; Bevy bevy_pbr; meshoptimizer,0
@@ -317,33 +321,34 @@ engine/rendering/Water.h,engine/rendering,428,h,Water / Ocean Wave Simulation Sy
 engine/rendering/WeatherEnvironment.h,engine/rendering,647,h,Weather & Environment System (Step 31u),0,1,1,0,Godot;Unreal;Unity,,,world-render,O3DE Terrain/SkyAtmosphere; Godot Environment/Sky; Filament IBL,0
 engine/rhi/BackendFactory.cpp,engine/rhi,127,cpp,RHI Backend Factory (Step 26d),0,0,19,0,,1,,rhi,Godot RenderingDevice + Vulkan; Dawn/wgpu-native (WebGPU); UE RHI/RDG docs,0
 engine/rhi/ComputeScheduler.h,engine/rhi,332,h,Async Compute Scheduler,0,1,1,0,Godot;Unreal;Unity,,,rhi,Godot RenderingDevice + Vulkan; Dawn/wgpu-native (WebGPU); UE RHI/RDG docs,0
-engine/rhi/Lighting.h,engine/rhi,161,h,namespace fm {,3,1,31,1,,,,rhi,Godot RenderingDevice + Vulkan; Dawn/wgpu-native (WebGPU); UE RHI/RDG docs,0
-engine/rhi/Material.h,engine/rhi,86,h,namespace fm {,7,1,57,1,,,,rhi,Godot RenderingDevice + Vulkan; Dawn/wgpu-native (WebGPU); UE RHI/RDG docs,0
-engine/rhi/PostProcess.h,engine/rhi,99,h,Post-Processing Types (Step 18c),1,0,27,1,,,,rhi,Godot RenderingDevice + Vulkan; Dawn/wgpu-native (WebGPU); UE RHI/RDG docs,0
-engine/rhi/RHI.h,engine/rhi,356,h,FM Engine Render Hardware Interface (RHI).,26,12,27,1,Stride,,,rhi,Godot RenderingDevice + Vulkan; Dawn/wgpu-native (WebGPU); UE RHI/RDG docs,1
+engine/rhi/Lighting.h,engine/rhi,161,h,namespace fm {,3,1,34,1,,,,rhi,Godot RenderingDevice + Vulkan; Dawn/wgpu-native (WebGPU); UE RHI/RDG docs,0
+engine/rhi/Material.h,engine/rhi,86,h,namespace fm {,7,1,60,1,,,,rhi,Godot RenderingDevice + Vulkan; Dawn/wgpu-native (WebGPU); UE RHI/RDG docs,0
+engine/rhi/PostProcess.h,engine/rhi,99,h,Post-Processing Types (Step 18c),1,0,29,1,,,,rhi,Godot RenderingDevice + Vulkan; Dawn/wgpu-native (WebGPU); UE RHI/RDG docs,0
+engine/rhi/RHI.h,engine/rhi,356,h,FM Engine Render Hardware Interface (RHI).,26,12,29,1,Stride,,,rhi,Godot RenderingDevice + Vulkan; Dawn/wgpu-native (WebGPU); UE RHI/RDG docs,1
 engine/rhi/ShaderPipeline.h,engine/rhi,459,h,Shader Compilation Pipeline,0,1,1,0,Godot;Unreal,,core/Math.h,rhi,Godot RenderingDevice + Vulkan; Dawn/wgpu-native (WebGPU); UE RHI/RDG docs,0
-engine/rhi/null/NullBackend.cpp,engine/rhi,528,cpp,"Null / Headless RHI Backend Implementation (Step 26d,",0,19,19,0,,1,,rhi,Godot RenderingDevice + Vulkan; Dawn/wgpu-native (WebGPU); UE RHI/RDG docs,0
-engine/rhi/null/NullBackend.h,engine/rhi,333,h,"Null / Headless RHI Backend (Step 26d, extended Step 18b)",2,19,19,1,,,,rhi,Godot RenderingDevice + Vulkan; Dawn/wgpu-native (WebGPU); UE RHI/RDG docs,0
+engine/rhi/null/NullBackend.cpp,engine/rhi,528,cpp,"Null / Headless RHI Backend Implementation (Step 26d,",0,19,20,0,,1,,rhi,Godot RenderingDevice + Vulkan; Dawn/wgpu-native (WebGPU); UE RHI/RDG docs,0
+engine/rhi/null/NullBackend.h,engine/rhi,333,h,"Null / Headless RHI Backend (Step 26d, extended Step 18b)",2,19,20,1,,,,rhi,Godot RenderingDevice + Vulkan; Dawn/wgpu-native (WebGPU); UE RHI/RDG docs,0
 engine/rhi/opengl/OpenGLBackend.cpp,engine/rhi,488,cpp,OpenGL RHI Backend Implementation (Step 26e),0,0,0,0,Stride,1,,rhi,Godot RenderingDevice + Vulkan; Dawn/wgpu-native (WebGPU); UE RHI/RDG docs,12
 engine/rhi/opengl/OpenGLBackend.h,engine/rhi,327,h,OpenGL RHI Backend (Step 26e),2,0,0,0,Stride,,,rhi,Godot RenderingDevice + Vulkan; Dawn/wgpu-native (WebGPU); UE RHI/RDG docs,0
 engine/rhi/vulkan/VulkanBackend.cpp,engine/rhi,895,cpp,Vulkan RHI Backend Implementation (Step 26d),0,0,0,0,Stride,1,,rhi,Godot RenderingDevice + Vulkan; Dawn/wgpu-native (WebGPU); UE RHI/RDG docs,15
 engine/rhi/vulkan/VulkanBackend.h,engine/rhi,366,h,Vulkan RHI Backend (Step 26d),2,0,0,0,Stride,,,rhi,Godot RenderingDevice + Vulkan; Dawn/wgpu-native (WebGPU); UE RHI/RDG docs,0
-engine/rhi/webgl2/WebGL2CommandStream.h,engine/rhi,229,h,RHI command-stream backend for WebGL2 (engine/rhi/webgl2/),0,1,1,1,,,,rhi,Godot RenderingDevice + Vulkan; Dawn/wgpu-native (WebGPU); UE RHI/RDG docs,3
+engine/rhi/webgl2/WebGL2CommandStream.h,engine/rhi,233,h,RHI command-stream backend for WebGL2 (engine/rhi/webgl2/),0,2,3,1,,,,rhi,Godot RenderingDevice + Vulkan; Dawn/wgpu-native (WebGPU); UE RHI/RDG docs,3
 engine/rhi/webgpu/WebGPUBackend.cpp,engine/rhi,1205,cpp,namespace fm {,0,1,1,0,Stride,1,,rhi,Godot RenderingDevice + Vulkan; Dawn/wgpu-native (WebGPU); UE RHI/RDG docs,9
 engine/rhi/webgpu/WebGPUBackend.h,engine/rhi,562,h,namespace fm {,2,1,1,0,,,,rhi,Godot RenderingDevice + Vulkan; Dawn/wgpu-native (WebGPU); UE RHI/RDG docs,0
-engine/scripting/ClassDB.cpp,engine/scripting,328,cpp,ClassDB Implementation (Step 28b),0,2,3,0,,1,,scripting,Luau; Godot GDScript + visual_shader; UE Blueprint docs,0
-engine/scripting/ClassDB.h,engine/scripting,257,h,ClassDB: Runtime Class Registry (Step 28b),2,2,3,1,Godot,,core/Logger.h;core/Reflection.h,scripting,Luau; Godot GDScript + visual_shader; UE Blueprint docs,0
-engine/scripting/Flow.h,engine/scripting,3959,h,FM Flow: Visual Node Graph System (Step 22),8,12,30,1,Godot;Unreal,,core/Math.h,scripting,Luau; Godot GDScript + visual_shader; UE Blueprint docs,8
-engine/scripting/FlowFunctions.h,engine/scripting,755,h,FM Flow: function graphs,1,0,30,1,Unreal,,,scripting,Luau; Godot GDScript + visual_shader; UE Blueprint docs,0
+engine/scripting/ClassDB.cpp,engine/scripting,328,cpp,ClassDB Implementation (Step 28b),0,2,4,0,,1,,scripting,Luau; Godot GDScript + visual_shader; UE Blueprint docs,0
+engine/scripting/ClassDB.h,engine/scripting,257,h,ClassDB: Runtime Class Registry (Step 28b),2,2,4,1,Godot,,core/Logger.h;core/Reflection.h,scripting,Luau; Godot GDScript + visual_shader; UE Blueprint docs,0
+engine/scripting/Flow.h,engine/scripting,3973,h,FM Flow: Visual Node Graph System (Step 22),9,12,33,1,Godot;Unreal,,core/Math.h,scripting,Luau; Godot GDScript + visual_shader; UE Blueprint docs,8
+engine/scripting/FlowFunctions.h,engine/scripting,755,h,FM Flow: function graphs,1,0,33,1,Unreal,,,scripting,Luau; Godot GDScript + visual_shader; UE Blueprint docs,0
+engine/scripting/FlowGameplay.h,engine/scripting,825,h,"FM Flow gameplay layer: engine-bound nodes, node catalog and",1,0,5,1,Godot;Unreal,,,scripting,Luau; Godot GDScript + visual_shader; UE Blueprint docs,0
 engine/scripting/FlowGroups.h,engine/scripting,359,h,Node Groups (Step 18g).,0,1,1,0,,,,scripting,Luau; Godot GDScript + visual_shader; UE Blueprint docs,0
-engine/scripting/FlowMacros.h,engine/scripting,1140,h,FM Flow: macros and shared function / macro libraries,1,0,30,1,Unreal,,,scripting,Luau; Godot GDScript + visual_shader; UE Blueprint docs,2
+engine/scripting/FlowMacros.h,engine/scripting,1140,h,FM Flow: macros and shared function / macro libraries,1,0,33,1,Unreal,,,scripting,Luau; Godot GDScript + visual_shader; UE Blueprint docs,2
 engine/scripting/LuaBridge.h,engine/scripting,160,h,Lua scripting bridge.,0,1,1,0,Lua,,,scripting,Luau; Godot GDScript + visual_shader; UE Blueprint docs,1
-engine/scripting/Native.h,engine/scripting,363,h,FM Native: C++ Gameplay Scripting API (Step 22),2,5,33,1,,,,scripting,Luau; Godot GDScript + visual_shader; UE Blueprint docs,0
-engine/scripting/Script.h,engine/scripting,2174,h,FM Script: English-like Scripting Language (Step 22),2,3,16,1,,,,scripting,Luau; Godot GDScript + visual_shader; UE Blueprint docs,1
-engine/scripting/ScriptInterpreter.h,engine/scripting,703,h,FM Script runtime interpreter,1,2,4,1,Godot,,modules/gdscript/gdscript_vm.cpp,scripting,Luau; Godot GDScript + visual_shader; UE Blueprint docs,0
+engine/scripting/Native.h,engine/scripting,363,h,FM Native: C++ Gameplay Scripting API (Step 22),2,5,36,1,,,,scripting,Luau; Godot GDScript + visual_shader; UE Blueprint docs,0
+engine/scripting/Script.h,engine/scripting,2198,h,FM Script: English-like Scripting Language (Step 22),2,4,20,1,,,,scripting,Luau; Godot GDScript + visual_shader; UE Blueprint docs,2
+engine/scripting/ScriptInterpreter.h,engine/scripting,703,h,FM Script runtime interpreter,1,2,7,1,Godot,,modules/gdscript/gdscript_vm.cpp,scripting,Luau; Godot GDScript + visual_shader; UE Blueprint docs,0
 engine/scripting/ScriptNode.h,engine/scripting,519,h,Custom / Script Nodes (Step 18h).,0,1,1,0,,,,scripting,Luau; Godot GDScript + visual_shader; UE Blueprint docs,0
-engine/scripting/ScriptServer.cpp,engine/scripting,389,cpp,ScriptServer Implementation (Step 28c),0,1,1,0,,1,,network,Godot core/io + enet; GameNetworkingSockets,0
-engine/scripting/ScriptServer.h,engine/scripting,242,h,ScriptServer: Script Runtime Bridge (Step 28c),1,1,1,1,Godot,,,network,Godot core/io + enet; GameNetworkingSockets,0
+engine/scripting/ScriptServer.cpp,engine/scripting,389,cpp,ScriptServer Implementation (Step 28c),0,1,2,0,,1,,network,Godot core/io + enet; GameNetworkingSockets,0
+engine/scripting/ScriptServer.h,engine/scripting,242,h,ScriptServer: Script Runtime Bridge (Step 28c),1,1,2,1,Godot,,,network,Godot core/io + enet; GameNetworkingSockets,0
 engine/scripting/ScriptVM.h,engine/scripting,1159,h,Script VM: Bytecode Virtual Machine (Step 31mm),0,1,1,0,Godot;Unreal;Lua,,core/Math.h,scripting,Luau; Godot GDScript + visual_shader; UE Blueprint docs,0
 engine/ui/UICanvas.h,engine/ui,511,h,UI Canvas / Widget System (Step 31oo),1,1,2,0,Godot;Unreal;Unity,,core/Math.h,ui,Godot scene/gui; Bevy bevy_ui,0
 engine/ui/UIControls.h,engine/ui,659,h,UI Controls (Step 28d),1,1,3,0,,,,ui,Godot scene/gui; Bevy bevy_ui,4
@@ -352,9 +357,9 @@ engine/ui/UITheme.cpp,engine/ui,312,cpp,UI: Theme & Style Implementation (Step 2
 engine/ui/UITheme.h,engine/ui,268,h,UI: Theme & Style System (Step 27o),3,1,4,0,,,,ui,Godot scene/gui; Bevy bevy_ui,0
 engine/world/WorldPartition.h,engine/world,993,h,World: World Partition + Data Layers System (Step 31gg),0,1,1,0,Godot;Unreal;Unity,,core/Math.h,world,UE World Partition docs; O3DE Prefab/Streamer,0
 shared/AssetManager.h,shared,586,h,Asset Manager (Step 26f),0,2,2,0,,,,assets,fastgltf/cgltf; stb_image; KTX-Software/basis_universal,0
-shared/Json.h,shared,376,h,"FM Engine shared — minimal, self-contained JSON support.",14,4,50,1,,,,assets,fastgltf/cgltf; stb_image; KTX-Software/basis_universal,0
+shared/Json.h,shared,376,h,"FM Engine shared — minimal, self-contained JSON support.",14,4,53,1,,,,assets,fastgltf/cgltf; stb_image; KTX-Software/basis_universal,0
 shared/Mesh.h,shared,339,h,Mesh Data Model + OBJ Loader (Step 26a),3,4,10,0,,,,assets,fastgltf/cgltf; stb_image; KTX-Software/basis_universal,1
 shared/MeshUpload.h,shared,166,h,Mesh Upload Helper (Step 26b),5,4,8,0,Stride,,,assets,fastgltf/cgltf; stb_image; KTX-Software/basis_universal,0
-shared/SceneFormat.h,shared,121,h,FM Engine shared — scene serialization format.,3,3,20,1,,,,assets,fastgltf/cgltf; stb_image; KTX-Software/basis_universal,0
+shared/SceneFormat.h,shared,121,h,FM Engine shared — scene serialization format.,3,3,23,1,,,,assets,fastgltf/cgltf; stb_image; KTX-Software/basis_universal,0
 shared/Texture.h,shared,200,h,Texture Data Model + BMP Loader (Step 26a),2,4,5,0,,,,text,Godot text_server_adv (HarfBuzz+ICU+FreeType); msdfgen,0
 shared/TextureUpload.h,shared,116,h,Texture Upload Helper (Step 26c),1,2,4,0,,,,text,Godot text_server_adv (HarfBuzz+ICU+FreeType); msdfgen,0

@@ -15,6 +15,7 @@
 //   setIndexBuffer(mesh indices)
 //   setVertexBuffer(draw record i, 1)                (instance data view)
 //   drawIndexed(mesh index count)
+// Particles are one instanced draw (4 vertices x particle count).
 // Lines and the overlay are one non-indexed draw each.
 // ============================================================================
 #pragma once
@@ -34,9 +35,11 @@ struct WebFrameBindings {
     std::function<RHIBuffer*(int drawIndex)> drawRecord;  // view of record i
     RHIBuffer* lines = nullptr;
     RHIBuffer* overlay = nullptr;
+    RHIBuffer* particles = nullptr;          // particle records (kParticleStride floats each)
     RHIPipeline* meshPipeline = nullptr;
     RHIPipeline* linePipeline = nullptr;
     RHIPipeline* overlayPipeline = nullptr;
+    RHIPipeline* particlePipeline = nullptr;
 };
 
 // Records the frame last prepared by host.renderPrepare(w, h).
@@ -65,12 +68,20 @@ inline bool recordEditorFrame(const WebEditorHost& host, RHICommandList& cl, con
             const int mid = static_cast<int>(rec[20]);
             const PrimitiveMeshData* mesh = host.mesh(mid);
             if (!mesh) { ok = false; break; }
+            if (mesh->indices.empty()) continue;  // freed / not yet built generated slot
             b.meshPipeline->setMaterial(Material(Vec4{rec[16], rec[17], rec[18], rec[19]}));
             cl.setVertexBuffer(b.meshVertices(mid), 0);
             cl.setIndexBuffer(b.meshIndices(mid));
             cl.setVertexBuffer(b.drawRecord(i), 1);
             cl.drawIndexed(static_cast<std::uint32_t>(mesh->indices.size()));
         }
+    }
+    // Fluid / foam particles: one instanced draw (4-vertex quad per particle).
+    if (ok && host.particleCount() > 0 && b.particlePipeline && b.particles) {
+        b.particlePipeline->setViewProjection(viewProj);
+        cl.setPipeline(b.particlePipeline);
+        cl.setVertexBuffer(b.particles, 0);
+        cl.draw(4u, static_cast<std::uint32_t>(host.particleCount()));
     }
     if (ok && host.lineVertexCount() > 0) {
         b.linePipeline->setViewProjection(viewProj);

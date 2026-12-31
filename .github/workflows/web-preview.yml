@@ -47,7 +47,8 @@ jobs:
 
       - name: Native build of the Wasm bridge (web_main.cpp)
         run: |
-          # Same translation units and defines as web-preview/build-wasm.sh.
+          # Same translation units and defines as web-preview/build-wasm.sh with
+          # FM_ENABLE_JOLT=0 (the Jolt-on build is covered by cpp-tests + wasm).
           g++ -std=c++20 -O1 -DFM_WEBAUDIO $FM_INCS web_main.cpp engine/rendering/PrimitiveMeshes.cpp \
               engine/rhi/null/NullBackend.cpp engine/rhi/BackendFactory.cpp \
               engine/scripting/ClassDB.cpp engine/scripting/ScriptServer.cpp \
@@ -60,18 +61,25 @@ jobs:
   #     PanelLayout / SessionSerializer, ClassDB, ScriptServer, animation,
   #     glTF, AudioMixer, RHI backends, JSON. One RESULT line per test.
   # ---------------------------------------------------------------------------
+  #     Run twice: with Jolt Physics compiled in (default) and without it, so
+  #     both builds of the physics backend switch stay working.
   cpp-tests:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        jolt: [1, 0]
+    name: cpp-tests (FM_ENABLE_JOLT=${{ matrix.jolt }})
     steps:
       - uses: actions/checkout@v4
       - name: Web runtime C++ test sweep
-        run: tools/ci/web_cpp_tests.sh
+        run: FM_ENABLE_JOLT=${{ matrix.jolt }} tools/ci/web_cpp_tests.sh
       - name: Upload test logs on failure
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: cpp-test-logs
-          path: /tmp/fm-web-cpp-tests/log
+          name: cpp-test-logs-jolt${{ matrix.jolt }}
+          path: /tmp/fm-web-cpp-tests/jolt-*/log
           if-no-files-found: ignore
 
   # ---------------------------------------------------------------------------
@@ -191,8 +199,8 @@ jobs:
           npm install --no-save --no-package-lock jsdom@24 fake-indexeddb@6
           node tests/web/ui_smoke.cjs
 
-      - name: Node graph + TextureCraft stack UI test (jsdom, real Wasm)
-        run: node tests/web/mc_node_editor_test.cjs
+      - name: Boot without the Wasm module (exact error, no JS fallback)
+        run: node tests/web/boot_no_fallback.cjs
 
       - name: Craft exports -> FM materials (zip/PBR maps -> C++ material planes, real Wasm)
         run: node --test tests/craft_link.test.mjs

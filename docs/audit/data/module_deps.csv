@@ -22,9 +22,9 @@ engine/editor,engine/core,6
 engine/editor,engine/ecs,10
 engine/editor,engine/material,1
 engine/editor,engine/physics,3
-engine/editor,engine/rendering,5
+engine/editor,engine/rendering,7
 engine/editor,engine/rhi,1
-engine/editor,engine/scripting,4
+engine/editor,engine/scripting,5
 engine/editor,shared,5
 engine/gameplay,engine/audio,2
 engine/gameplay,engine/core,6
@@ -46,7 +46,7 @@ engine/platform,shared,1
 engine/rendering,engine/animation,1
 engine/rendering,engine/asset,1
 engine/rendering,engine/audio,1
-engine/rendering,engine/core,86
+engine/rendering,engine/core,88
 engine/rendering,engine/ecs,1
 engine/rendering,engine/editor,1
 engine/rendering,engine/rhi,19
@@ -55,7 +55,7 @@ engine/rendering,shared,2
 engine/rhi,engine/core,4
 engine/rhi,shared,3
 engine/scripting,engine/audio,1
-engine/scripting,engine/core,5
+engine/scripting,engine/core,6
 engine/scripting,engine/ecs,3
 engine/scripting,engine/physics,2
 engine/scripting,engine/rendering,2

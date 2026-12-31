@@ -1,13 +1,11 @@
 {
-  "engine_shared_files": 359,
-  "engine_shared_lines": 165482,
+  "engine_shared_files": 364,
+  "engine_shared_lines": 169138,
   "desktop_files": 8,
-  "test_files": 267,
-  "headers": 332,
+  "test_files": 274,
+  "headers": 337,
   "cpp": 27,
-  "cpp_not_in_cmake": [
-    "engine/rendering/PrimitiveMeshes.cpp"
-  ],
+  "cpp_not_in_cmake": [],
   "untested_files": [
     "engine/core/FMEngine.h",
     "engine/core/SaveSystem.h",
@@ -129,7 +127,7 @@
       "engine/ecs/Scene.h"
     ]
   ],
-  "duplicate_type_count": 41,
+  "duplicate_type_count": 42,
   "duplicate_header_basenames": {
     "SaveSystem.h": [
       "engine/core/SaveSystem.h",
@@ -142,27 +140,27 @@
   },
   "unresolved_includes": [],
   "evidence_status_counts": {
-    "Implemented & verified": 327,
-    "Partially implemented": 19,
+    "Implemented & verified": 333,
+    "Partially implemented": 18,
     "Duplicate / obsolete": 7,
     "Stub / placeholder": 5,
     "Implemented, not verified": 1
   },
   "licensing_category_counts": {
-    "FM_ORIGINAL_PROPRIETARY_CANDIDATE": 200,
-    "GODOT_MIT_DERIVED": 80,
-    "FM_ORIGINAL_WITH_GODOT_REF": 37,
+    "FM_ORIGINAL_PROPRIETARY_CANDIDATE": 203,
+    "GODOT_MIT_DERIVED": 81,
+    "FM_ORIGINAL_WITH_GODOT_REF": 38,
     "FLAGGED_PROPRIETARY_CLAIM": 22,
     "PERMISSIVE_OSS_PORT": 13,
     "CRAFT_DUAL_MIT_APACHE": 7
   },
   "proprietary_ported_flagged_count": 22,
   "provenance_mentions": {
-    "Godot": 135,
-    "Unreal": 71,
+    "Godot": 136,
+    "Unreal": 72,
     "Unity": 59,
+    "Stride": 10,
     "FMOD": 9,
-    "Stride": 9,
     "imgui": 6,
     "Mirror": 5,
     "Bullet": 5,
@@ -187,9 +185,9 @@
     "FidelityFX": 1,
     "DLSS": 1
   },
-  "reached_by_entry_points": 64,
-  "ctest_registered_count": 4,
-  "tests_not_in_cmake_count": 38,
-  "cmake_executable_targets": 233,
+  "reached_by_entry_points": 69,
+  "ctest_registered_count": 6,
+  "tests_not_in_cmake_count": 43,
+  "cmake_executable_targets": 235,
   "cxx_standard": "20"
 }

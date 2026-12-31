@@ -4,6 +4,7 @@
 #include "shared/Json.h"
 
 #include <cstdio>
+#include <filesystem>
 #include <string>
 
 static int gPass = 0, gFail = 0;
@@ -45,12 +46,14 @@ static void testProjectManagerCrudAndPersistence() {
     auto search = pm.query("copy", "all", "name");
     CHECK(search.size() == 1 && search[0].id == dup.id, "search filter works");
 
-    const std::string tmpPath = "/tmp/fm_pm_registry_test.json";
+    // OS temp directory: "/tmp" does not exist on Windows.
+    const std::string tmpPath = (std::filesystem::temp_directory_path() / "fm_pm_registry_test.json").string();
     CHECK(pm.saveRegistry(tmpPath), "save registry JSON");
     fm::ProjectManager loaded;
     CHECK(loaded.loadRegistry(tmpPath), "load registry JSON");
     CHECK(loaded.count() == 3, "registry round-trip keeps count");
-    CHECK(loaded.find(b.id)->starred && loaded.find(b.id)->sizeBytes == 4096, "round-trip keeps fields");
+    const auto* got = loaded.find(b.id);
+    CHECK(got && got->starred && got->sizeBytes == 4096, "round-trip keeps fields");
     std::remove(tmpPath.c_str());
 
     CHECK(pm.deleteProject(dup.id) && pm.count() == 2, "delete project removes entry");
@@ -103,6 +106,7 @@ static void testWebEditorHostTemplatesAndWorldEnvironment() {
 }
 
 int main() {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);  // keep output if a check crashes
     testProjectManagerCrudAndPersistence();
     testWebEditorHostTemplatesAndWorldEnvironment();
     std::printf("project_manager_test: %d passed, %d failed\n", gPass, gFail);
