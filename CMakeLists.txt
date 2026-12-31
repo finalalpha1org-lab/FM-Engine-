@@ -180,8 +180,12 @@ add_executable(flow_test tests/flow_test.cpp)
 target_link_libraries(flow_test PRIVATE FMEngineCore)
 
 # PBR materials + G-buffer (deferred rendering) tests (Step 18b).
-add_executable(pbr_gbuffer_test tests/pbr_gbuffer_test.cpp)
+# Uses fm::nullrhi::NullBackend, defined in NullBackend.cpp (A-13 link fix).
+add_executable(pbr_gbuffer_test tests/pbr_gbuffer_test.cpp
+               engine/rhi/null/NullBackend.cpp
+               engine/rhi/BackendFactory.cpp)
 target_link_libraries(pbr_gbuffer_test PRIVATE FMEngineCore)
+add_test(NAME pbr_gbuffer_test COMMAND pbr_gbuffer_test WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
 # Material Maker slice 1: material nodes, CPU bake, WGSL emission.
 add_executable(material_graph_test tests/material_graph_test.cpp
@@ -1014,10 +1018,12 @@ target_link_libraries(anim_events_test PRIVATE FMEngineCore)
 fm_test_flags(anim_events_test -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 fm_test_link_sanitizers(anim_events_test)
 
-add_executable(anim_layers_test tests/anim_layers_test.cpp)
+# Uses fm::sampleClip, defined in AnimationClip.cpp (A-13 link fix).
+add_executable(anim_layers_test tests/anim_layers_test.cpp engine/animation/AnimationClip.cpp)
 target_link_libraries(anim_layers_test PRIVATE FMEngineCore)
 fm_test_flags(anim_layers_test -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 fm_test_link_sanitizers(anim_layers_test)
+add_test(NAME anim_layers_test COMMAND anim_layers_test WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
 add_executable(dialogue_system_test tests/dialogue_system_test.cpp)
 target_link_libraries(dialogue_system_test PRIVATE FMEngineCore)
@@ -1358,7 +1364,10 @@ find_package(Threads REQUIRED)
 # explicit error (no silent switch). Same switch as web-preview/build-wasm.sh
 # and tools/ci/web_cpp_tests.sh (FM_ENABLE_JOLT=0|1).
 option(FM_ENABLE_JOLT "Build the Jolt Physics backend (third_party/Jolt)" ON)
-add_library(fm_physics_backends INTERFACE)
+# fm_physics_backends carries everything a target needs to use
+# fm::physics::PhysicsWorld: with Jolt it is a static library (the FM Jolt backend +
+# fm_jolt) that also sets FM_ENABLE_JOLT=1, so no target can get the define
+# without the code (that was project_manager_test's Jolt link error).
 if(FM_ENABLE_JOLT)
     file(GLOB_RECURSE FM_JOLT_SOURCES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/third_party/Jolt/*.cpp)
     # GPU compute back ends (DX12/Vulkan/Metal) and the debug renderer are not used.
@@ -1369,14 +1378,14 @@ if(FM_ENABLE_JOLT)
     if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
         target_compile_options(fm_jolt PRIVATE -fno-strict-aliasing -w)
     endif()
-    target_compile_definitions(fm_physics_backends INTERFACE FM_ENABLE_JOLT=1)
-    target_link_libraries(fm_physics_backends INTERFACE fm_jolt)
+    add_library(fm_physics_backends STATIC engine/physics/Backends/JoltPhysicsBackend.cpp)
+    target_include_directories(fm_physics_backends PRIVATE ${FM_WEB_RUNTIME_INCLUDES})
+    target_compile_definitions(fm_physics_backends PUBLIC FM_ENABLE_JOLT=1)
+    target_link_libraries(fm_physics_backends PUBLIC fm_jolt)
     message(STATUS "FM Engine: Jolt Physics backend ON (${CMAKE_SOURCE_DIR}/third_party/Jolt)")
 else()
+    add_library(fm_physics_backends INTERFACE)
     message(STATUS "FM Engine: Jolt Physics backend OFF (FM_ENABLE_JOLT=OFF)")
-endif()
-if(FM_ENABLE_JOLT)
-    list(APPEND FM_WEB_RUNTIME_SOURCES engine/physics/Backends/JoltPhysicsBackend.cpp)
 endif()
 
 # Compiled once, linked into every web runtime test.
@@ -1440,10 +1449,12 @@ fm_test_link_sanitizers(compute_scheduler_test)
 # Resource, MessageQueue, WorkerThreadPool, HTTPClient, PackedScene,
 # AnimationMixer, AnimationBlendSpace1D
 # ============================================================================
-add_executable(godot_core_test tests/godot_core_test.cpp)
+# Uses fm::AnimationPlayer::play/stop/update, defined in AnimationPlayer.cpp (A-13 link fix).
+add_executable(godot_core_test tests/godot_core_test.cpp engine/animation/AnimationPlayer.cpp)
 target_link_libraries(godot_core_test PRIVATE FMEngineCore)
 fm_test_flags(godot_core_test -fsanitize=address,undefined -fno-omit-frame-pointer -g -Wall -Wextra)
 fm_test_link_sanitizers(godot_core_test)
+add_test(NAME godot_core_test COMMAND godot_core_test WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
 # ============================================================================
 # Godot Core Ports — Batch 2 (7 core subsystems)
@@ -1603,10 +1614,14 @@ fm_test_flags(flow_pin_ui_test -fsanitize=address,undefined -fno-omit-frame-poin
 fm_test_link_sanitizers(flow_pin_ui_test)
 
 # PC & Web Project Manager, starter templates, and WorldEnvironment host sync.
-add_executable(project_manager_test tests/project_manager_test.cpp)
+# Includes WebEditor.h, which uses buildPrimitiveMeshes / primitiveMeshIndex /
+# primitiveMeshNames from PrimitiveMeshes.cpp (A-13 link fix). The Jolt backend
+# comes with fm_physics_backends.
+add_executable(project_manager_test tests/project_manager_test.cpp engine/rendering/PrimitiveMeshes.cpp)
 target_link_libraries(project_manager_test PRIVATE FMEngineCore fm_physics_backends)
 fm_test_flags(project_manager_test -fsanitize=address,undefined -fno-omit-frame-pointer -g)
 fm_test_link_sanitizers(project_manager_test)
+add_test(NAME project_manager_test COMMAND project_manager_test WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
 # WorldEnvironment, Sky, Sun Sync, GI multi-bounce & PathTracing state tests.
 add_executable(environment_state_test tests/environment_state_test.cpp engine/rendering/ProceduralSky.cpp)

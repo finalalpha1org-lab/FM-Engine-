@@ -1,0 +1,66 @@
+name: Engine C++ tests (Windows / Linux / macOS)
+
+# Native CMake build + CTest of the engine test targets on all three desktop
+# platforms, with Jolt Physics compiled in (FM_ENABLE_JOLT=ON, the default)
+# and without it (OFF). fm-suite only builds the editor/player executables, so
+# test targets that stopped linking went unnoticed (A-13). Every test added
+# here must build and pass on each platform and in both Jolt configurations.
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - 'engine/**'
+      - 'shared/**'
+      - 'tests/**'
+      - 'third_party/Jolt/**'
+      - 'third_party/stb/**'
+      - 'CMakeLists.txt'
+      - '.github/workflows/engine-tests.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: engine-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ctest:
+    name: ${{ matrix.os }} (FM_ENABLE_JOLT=${{ matrix.jolt }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest, macos-latest]
+        jolt: ['ON', 'OFF']
+    defaults:
+      run:
+        shell: bash
+    env:
+      # The A-13 link fixes + the physics backend test (every compiled-in backend).
+      TESTS: pbr_gbuffer_test anim_layers_test godot_core_test project_manager_test physics_backends_test
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release -DFM_TEST_SANITIZERS=OFF \
+                -DFM_BUILD_DESKTOP_EDITOR=OFF -DFM_ENABLE_JOLT=${{ matrix.jolt }} 2>&1 | tee configure.log
+          grep "Jolt Physics backend" configure.log
+
+      - name: Build test targets
+        run: |
+          set -o pipefail
+          cmake --build build --config Release --parallel --target $TESTS 2>&1 | tee build.log
+
+      - name: Run tests
+        run: |
+          regex="^($(echo $TESTS | tr ' ' '|'))$"
+          ctest --test-dir build -C Release -R "$regex" --output-on-failure --timeout 900
+          n=$(ctest --test-dir build -C Release -R "$regex" -N | grep -c 'Test *#')
+          echo "registered: $n of $(echo $TESTS | wc -w)"
+          [ "$n" -eq "$(echo $TESTS | wc -w)" ]
