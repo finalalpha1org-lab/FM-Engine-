@@ -224,12 +224,31 @@ public:
     void run() {
         if (fn_) {
             fn_();
-            completed_ = true;
-            if (onComplete_) onComplete_();
+            std::function<void()> cb;
+            {
+                std::lock_guard<std::mutex> lock(completeMutex_);
+                completed_ = true;
+                cb = std::move(onComplete_);
+                onComplete_ = nullptr;
+            }
+            if (cb) cb();
         }
     }
 
-    void setOnComplete(std::function<void()> cb) { onComplete_ = std::move(cb); }
+    // Runs cb exactly once when the job completes. The job usually starts on a
+    // worker as soon as submit() returns, so it may already be done: then cb runs
+    // here, on the caller's thread. (Assigning onComplete_ unguarded raced with
+    // run() and lost the callback: magic_enum_threadpool_port_test failed ~1 in 3.)
+    void setOnComplete(std::function<void()> cb) {
+        {
+            std::lock_guard<std::mutex> lock(completeMutex_);
+            if (!completed_) {
+                onComplete_ = std::move(cb);
+                return;
+            }
+        }
+        if (cb) cb();
+    }
     bool isCompleted() const { return completed_; }
     void wait() {
         while (!completed_) {
@@ -240,6 +259,7 @@ public:
 private:
     std::function<void()> fn_;
     std::function<void()> onComplete_;
+    std::mutex completeMutex_;  // guards onComplete_ and the completed_ transition
     std::atomic<bool> completed_{false};
 };
 

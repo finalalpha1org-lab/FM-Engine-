@@ -1350,8 +1350,11 @@ set(FM_WEB_RUNTIME_SOURCES
     engine/rendering/PrimitiveMeshes.cpp engine/rhi/null/NullBackend.cpp
     engine/rhi/BackendFactory.cpp engine/scripting/ClassDB.cpp engine/scripting/ScriptServer.cpp
     engine/animation/AnimationClip.cpp engine/audio/AudioMixer.cpp)
+# No engine/core here (see FMEngineCore above): on macOS/Windows its Time.h /
+# Math.h / Memory.h ... shadow <time.h> <math.h> <memory.h> and break libc++/MSVC.
+# Nothing in the web runtime includes those headers without the core/ prefix.
 set(FM_WEB_RUNTIME_INCLUDES
-    . engine engine/core engine/ecs engine/physics engine/audio engine/platform
+    . engine engine/ecs engine/physics engine/audio engine/platform
     engine/rendering engine/animation engine/editor engine/debug engine/media
     engine/asset engine/scripting engine/rhi shared third_party)
 find_package(Threads REQUIRED)

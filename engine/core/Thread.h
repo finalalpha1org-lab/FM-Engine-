@@ -52,6 +52,16 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+// <minwindef.h> defines `near` and `far` as empty macros (16-bit leftovers). They
+// would erase fm::Camera::near/far and Mat4::perspective's parameters in any header
+// included after this one (godot_core_test on MSVC). FAR/NEAR expand to them, so
+// keep those valid (empty) for SDK headers that follow.
+#undef near
+#undef far
+#undef NEAR
+#undef FAR
+#define NEAR
+#define FAR
 #else
 #include <pthread.h>
 #include <sys/resource.h>
