@@ -19,9 +19,15 @@
 
 #include <atomic>
 #include <cstdio>
+#include <filesystem>
 #include <thread>
 
 static int gPass = 0, gFail = 0;
+
+// Scratch files go to the OS temp directory: "/tmp" does not exist on Windows.
+static std::string tempPath(const char* name) {
+    return (std::filesystem::temp_directory_path() / name).string();
+}
 #define CHECK(c, m) do { if (c) { ++gPass; } else { ++gFail; std::printf("FAIL: %s\n", m); } } while (0)
 
 static void testCallable() {
@@ -207,12 +213,14 @@ static void testConfigFile() {
 
     // Serialization round-trip.
     cf.setValue("Test", "flag", "true");
-    std::string content = cf.save("/tmp/fm_test_config.ini") ? "ok" : "fail";
+    const std::string iniPath = tempPath("fm_test_config.ini");
+    std::string content = cf.save(iniPath) ? "ok" : "fail";
     CHECK(content == "ok", "save returns true");
     // Load it back.
     fm::ConfigFile cf2;
-    CHECK(cf2.load("/tmp/fm_test_config.ini"), "load returns true");
+    CHECK(cf2.load(iniPath), "load returns true");
     CHECK(cf2.getValue("Test", "flag") == "true", "loaded value matches");
+    std::remove(iniPath.c_str());
 }
 
 static void testFileAccess() {
@@ -235,16 +243,23 @@ static void testFileAccess() {
     CHECK(numPack.get32Bit() == val, "pack store32/get32Bit round-trip");
 
     // FileAccessDisk.
-    fm::Ref<fm::FileAccess> disk = fm::FileAccess::open("/tmp/fm_test_file.bin",
-                                                         fm::FileAccess::WRITE);
+    // A failed open is a reported failure, not a null dereference.
+    const std::string binPath = tempPath("fm_test_file.bin");
+    fm::Ref<fm::FileAccess> disk = fm::FileAccess::open(binPath, fm::FileAccess::WRITE);
     CHECK(disk.get() != nullptr, "disk open for write");
-    disk->store32(42);
-    disk->storeLine("test line");
-    disk = fm::FileAccess::open("/tmp/fm_test_file.bin", fm::FileAccess::READ);
+    if (disk.get()) {
+        disk->store32(42);
+        disk->storeLine("test line");
+    }
+    disk = fm::FileAccess::open(binPath, fm::FileAccess::READ);
     CHECK(disk.get() != nullptr, "disk open for read");
-    CHECK(disk->get32Bit() == 42, "disk read 32-bit");
-    std::string line = disk->getLine();
-    CHECK(line == "test line", "disk read line");
+    if (disk.get()) {
+        CHECK(disk->get32Bit() == 42, "disk read 32-bit");
+        std::string line = disk->getLine();
+        CHECK(line == "test line", "disk read line");
+    }
+    disk = fm::Ref<fm::FileAccess>();  // close before removing (Windows keeps open files)
+    std::remove(binPath.c_str());
 }
 
 static void testResource() {
@@ -438,6 +453,7 @@ static void testAnimationBlendSpace1D() {
 }
 
 int main() {
+    std::setvbuf(stdout, nullptr, _IONBF, 0);  // keep output if a check crashes
     testCallable();
     testRefCounted();
     testNodePath();

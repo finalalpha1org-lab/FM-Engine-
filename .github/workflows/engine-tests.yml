@@ -68,8 +68,15 @@ jobs:
         run: |
           set -o pipefail
           regex="^($(echo $TESTS | tr ' ' '|'))$"
-          ctest --test-dir build -C Release -R "$regex" --output-on-failure --timeout 900 2>&1 | tee ctest.log \
-            || { python tools/ci/annotate_log.py ctest.log "ctest ${{ matrix.os }} jolt=${{ matrix.jolt }}"; exit 1; }
+          if ! ctest --test-dir build -C Release -R "$regex" --output-on-failure --timeout 900 2>&1 | tee ctest.log; then
+            python tools/ci/annotate_log.py ctest.log "ctest ${{ matrix.os }} jolt=${{ matrix.jolt }}"
+            # Raw job logs are not always readable: put each failed test's own output tail in an annotation.
+            for t in $TESTS; do
+              ctest --test-dir build -C Release -R "^$t\$" --output-on-failure --timeout 900 > "t_$t.log" 2>&1 && continue
+              echo "::error title=$t ${{ matrix.os }} jolt=${{ matrix.jolt }}::$(grep -v '^\s*$' "t_$t.log" | tail -n 40 | cut -c1-200 | tr '\n' '|' | tr -d '\r')"
+            done
+            exit 1
+          fi
           n=$(ctest --test-dir build -C Release -R "$regex" -N | grep -c 'Test *#')
           echo "registered: $n of $(echo $TESTS | wc -w)"
           [ "$n" -eq "$(echo $TESTS | wc -w)" ]
