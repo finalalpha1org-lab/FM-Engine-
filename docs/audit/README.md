@@ -1,4 +1,8 @@
-# FM Engine audit (2026-12-25)
+# FM Engine audit
+
+> **Current baseline: [PHASE0_AUDIT.md](PHASE0_AUDIT.md)** (revision `f609990` = `main` `c332864` + PR #60).
+> It re-checks every finding of the earlier audit below. `data/` has been regenerated for that revision.
+
 
 This folder holds an evidence-backed audit of the repository and a proposed target
 structure and roadmap. Nothing in `engine/`, `shared/` or the build was moved or
@@ -6,16 +10,17 @@ rewritten as part of the audit. The roadmap waits for approval.
 
 | Document | Contents |
 |---|---|
-| [AUDIT.md](AUDIT.md) | Inventory, build and test status, dependencies and provenance, domain benchmark matrix, findings F-01…F-36 |
+| [PHASE0_AUDIT.md](PHASE0_AUDIT.md) | **Current.** What actually ships (PC = webview + Wasm), module evidence matrix, full build + test run, UI-wiring probe, licensing, dead-code candidates, findings A-01…A-16, Phase 1 proposal |
+| [AUDIT.md](AUDIT.md) | *(superseded, `c4a998f`)* Inventory, build and test status, dependencies and provenance, domain benchmark matrix, findings F-01…F-36 |
 | [TARGET_STRUCTURE_AND_ROADMAP.md](TARGET_STRUCTURE_AND_ROADMAP.md) | Target layout, layer rules, current-to-target mapping, phases 0–6 with gates, benchmarks, decisions D-1…D-7 |
 | [REFERENCES.md](REFERENCES.md) | Every external reference with release, commit, licence and URL |
-| [data/files.csv](data/files.csv) | One row per engine/shared file (351): responsibility, tests, provenance, domain, benchmark references, stub markers |
+| [data/files.csv](data/files.csv) | One row per engine/shared file (363): responsibility, tests, provenance, domain, benchmark references, stub markers |
 | [data/module_deps.csv](data/module_deps.csv) | Module-to-module include edges |
 | [data/duplicates.csv](data/duplicates.csv) | Top-level type names defined in more than one header |
 | [data/summary.json](data/summary.json) | Totals, cycles, layer violations, orphan and untested files |
-| [data/cmake_build.txt](data/cmake_build.txt) | Result of building every CMake target |
+| [data/cmake_build.txt](data/cmake_build.txt) | Result of building every CMake target and running every test program (Phase 0) |
 
-## Headline numbers
+## Headline numbers (earlier audit, `c4a998f` — see PHASE0_AUDIT.md for current values)
 
 | Measure | Value |
 |---|---|

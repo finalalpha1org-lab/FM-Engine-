@@ -1,27 +1,273 @@
-# CMake build of all targets (audit, 2026-12-25)
-# Source: HEAD c4a998f with the three F-01 configure errors patched in a scratch copy
-# (duplicate noise_math_test removed, second save_system_test renamed, misplaced
-# target_compile_options removed). CMake 4.5.1 + Ninja 1.13 from PyPI, GCC 12.2, Debug.
-# Command: cmake -S . -B b -G Ninja -DCMAKE_BUILD_TYPE=Debug && ninja -C b -k 0 -j2
+# Full CMake build + test run (Phase 0 audit, revision f609990)
+# cmake -G Ninja Debug -O0 -g0, FM_TEST_SANITIZERS=OFF, FM_BUILD_DESKTOP_EDITOR=OFF; ninja -k 0 -j1
+# targets: 235 executables; build failures (missing .cpp in the target's source list):
+BUILD_FAIL pbr_gbuffer_test 
+BUILD_FAIL anim_layers_test 
+BUILD_FAIL godot_core_test 
+BUILD_FAIL project_manager_test 
+  pbr_gbuffer_test: tests/pbr_gbuffer_test.cpp:92: undefined reference to `fm::nullrhi::NullBackend::NullBackend()'
+  anim_layers_test: engine/animation/AnimLayers.h:545: undefined reference to `fm::sampleClip(fm::AnimationClip const&, unsigned long, float)'
+  godot_core_test: engine/animation/AnimationMixer.h:155: undefined reference to `fm::AnimationPlayer::play(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&)'
+  project_manager_test: engine/editor/WebEditor.h:1383: undefined reference to `fm::primitiveMeshIndex(std::__cxx11::basic_string<char, std::char_traits<char>, std::allocator<char> > const&)'
 
-executable targets: 226 (+ FMEngineWebGPU static library)
-linked executables: 116; all 116 ran with exit code 0 (timeout 120 s each)
-failed targets: 111
-note: net_socket_test (added in c4a998f) was among them; its include root is fixed in the
-      audit commit and it now builds under CMake and passes 325/0.
+# run of every built program from /tmp/fmb (timeout 180 s). Rerun from the repo root: full_audit_test 25/0, script_test 156/0, fm_script_v2_test 94/0 pass (cwd-dependent); audio_gltf_port_test still 74/3.
+PASS advanced_ai_test --- Results: 90 passed, 0 failed ---
+PASS advanced_particle_system_test --- Results: 75 passed, 0 failed ---
+PASS anim_blend_test ==== anim_blend_test: 17 checks, 0 failed ====
+PASS anim_compression_test --- Results: 295 passed, 0 failed ---
+PASS anim_events_test --- Results: 96 passed, 0 failed ---
+PASS anim_state_machine_test --- Results: 69 passed, 0 failed ---
+PASS animation_player_test --- Results: 82 passed, 0 failed ---
+PASS animation_test ALL ANIMATION TESTS PASSED
+PASS archetype_store_test Passed: 52, Failed: 0
+PASS asset_browser_test --- Results: 50 passed, 0 failed ---
+PASS asset_bundle_test --- Results: 84 passed, 0 failed ---
+PASS asset_loader_test === Results: 136 passed, 0 failed ===
+PASS audio_3d_spatialization_test --- Results: 54 passed, 0 failed ---
+PASS audio_3d_test --- Results: 100 passed, 0 failed ---
+PASS audio_dsp_test --- Results: 203 passed, 0 failed ---
+FAIL rc=1 audio_gltf_port_test --- Results: 74 passed, 3 failed ---
+PASS audio_mixer_test --- Results: 99 passed, 0 failed ---
+PASS audio_occlusion_test === Results: 102 passed, 0 failed ===
+PASS audio_stream_player_test --- Results: 108 passed, 0 failed ---
+PASS audio_voice_manager_test Passed: 82, Failed: 0
+PASS backend_bootstrap_test Backend bootstrap tests: 16 passed, 0 failed.
+PASS behavior_tree_test --- Results: 129 passed, 0 failed ---
+PASS bezier_curve_test --- Results: 66 passed, 0 failed ---
+PASS blend_trees_test --- Results: 103 passed, 0 failed ---
+PASS bloom_test --- Results: 101 passed, 0 failed ---
+PASS bvh_raytracing_gpu_test === Results: 80 passed, 0 failed ===
+PASS bvh_raytracing_test === Results: 74 passed, 0 failed ===
+PASS camera_shake_test Passed: 75, Failed: 0
+PASS camera_test Camera tests: 63 passed, 0 failed.
+PASS catmull_rom_test Passed: 65, Failed: 0
+PASS chromatic_aberration_test --- Results: 82 passed, 0 failed ---
+PASS classdb_test === Results: 85 passed, 0 failed ===
+PASS clear_coat_test --- Results: 104 passed, 0 failed ---
+PASS cloth_simulation_test Passed: 350, Failed: 0
+PASS color_balance_test --- Results: 143 passed, 0 failed ---
+PASS color_lut_test --- Results: 80 passed, 0 failed ---
+PASS combat_system_test --- Results: 118 passed, 0 failed ---
+PASS compositor_test Compositor test: 17 passed, 0 failed
+PASS compute_particle_test Passed: 71, Failed: 0
+PASS compute_scheduler_test --- Results: 64 passed, 0 failed ---
+PASS compute_test ==== compute_test: 27 checks, 0 failed ====
+PASS config_test --- Results: 39 passed, 0 failed ---
+PASS constraints3d_test --- Results: 52 passed, 0 failed ---
+PASS contact_shadows_test --- Results: 114 passed, 0 failed ---
+PASS culling_streaming_test All culling/streaming/occlusion tests passed (84 checks).
+PASS cutscene_test --- Results: 123 passed, 0 failed ---
+PASS debug_console_test === Results: 117 passed, 0 failed ===
+PASS debug_visualizer_test === Results: 154 passed, 0 failed ===
+PASS decal_test --- Results: 570 passed, 0 failed ---
+PASS dedicated_server_test === Results: 88 passed, 0 failed ===
+PASS depth_of_field_test --- Results: 117 passed, 0 failed ---
+PASS dialogue_system_test --- Results: 119 passed, 0 failed ---
+PASS dithering_test --- Results: 1164 passed, 0 failed ---
+PASS doc_data_test doc_data_test: 203 passed, 0 failed
+PASS drivers_os_test drivers_os test: 277 passed, 0 failed
+PASS drivers_test --- Results: 203 passed, 0 failed ---
+PASS ecs_imgui_port_test --- Results: 109 passed, 0 failed ---
+PASS edge_detection_test --- Results: 249 passed, 0 failed ---
+PASS editor_gizmo_picking_test --- Results: 68 passed, 0 failed ---
+PASS engine_test Engine test: 74 passed, 0 failed
+PASS entity_serialization_test === Results: 166 passed, 0 failed ===
+PASS environment_state_test environment_state_test: 17 passed, 0 failed
+PASS event_system_test --- Results: 40 passed, 0 failed ---
+PASS fernite_test fernite_test: 55 checks, 0 failures
+PASS film_grain_test --- Results: 620 passed, 0 failed ---
+PASS flow_blueprint_test flow_blueprint_test: 98 passed, 0 failed
+PASS flow_exec_test flow_exec_test: 51 passed, 0 failed
+PASS flow_functions_test flow_functions_test: 236 passed, 0 failed
+PASS flow_groups_test flow_groups_test: all 33 checks passed
+PASS flow_macros_test flow_macros_test: 122 passed, 0 failed
+PASS flow_pin_ui_test flow_pin_ui_test: 151 passed, 0 failed
+PASS flow_test 131 passed, 0 failed
+PASS fluid_simulation_test Passed: 4267, Failed: 0
+SKIP fm_doctool
+SKIP fm_engine_demo
+FAIL rc=1 fm_script_v2_test FM Script v2 test: 93 passed, 1 failed
+PASS fog_test --- Results: 62 passed, 0 failed ---
+FAIL rc=1 full_audit_test 23 passed, 2 failed
+PASS gameplay_framework_test --- Results: 55 passed, 0 failed ---
+PASS gameplay_save_test --- Results: 135 passed, 0 failed ---
+PASS gamma_correction_test --- Results: 90 passed, 0 failed ---
+PASS glm_cornflower_port_test --- Results: 225 passed, 0 failed ---
+PASS global_illumination_test --- Results: 103 passed, 0 failed ---
+PASS gltf_animation_test --- Results: 44 passed, 0 failed ---
+PASS godot_core2_test Godot core batch 2 test: 95 passed, 0 failed
+PASS godot_core3_test Godot core batch 3 test: 68 passed, 0 failed
+PASS godot_core4_test Godot core batch 4 test: 57 passed, 0 failed
+PASS godot_core5_test Godot core batch 5 test: 66 passed, 0 failed
+PASS godot_core6_test Godot core batch 6 test: 44 passed, 0 failed
+PASS godot_core7_test Godot core batch 7 test: 29 passed, 0 failed
+PASS godot_core8_test Godot core batch 8 test: 66 passed, 0 failed
+PASS godot_port_test --- Results: 81 passed, 0 failed ---
+PASS gpu_bake_test --- Results: 43 passed, 0 failed ---
+PASS gpu_driven_renderer_test Passed: 103, Failed: 0
+PASS gpu_particles_test --- Results: 735 passed, 0 failed ---
+PASS grayscale_test --- Results: 85 passed, 0 failed ---
+PASS hair_test --- Results: 119 passed, 0 failed ---
+PASS hiz_occlusion_test Passed: 89, Failed: 0
+PASS hue_shift_test --- Results: 1397 passed, 0 failed ---
+PASS ibl_test ==== ibl_test: 20 checks, 0 failed ====
+PASS input_configurator_test --- Results: 66 passed, 0 failed ---
+PASS input_event_test --- Results: 181 passed, 0 failed ---
+PASS input_manager_test --- Results: 68 passed, 0 failed ---
+PASS input_rebinder_test --- Results: 73 passed, 0 failed ---
+PASS instanced_renderer_test Instanced rendering tests: 18 passed, 0 failed.
+PASS inventory_system_test --- Results: 129 passed, 0 failed ---
+PASS inverse_kinematics_test --- Results: 91 passed, 0 failed ---
+PASS invert_test --- Results: 224 passed, 0 failed ---
+PASS layered_material_test layered_material_test: 176 passed, 0 failed
+PASS leak_stress_test 305 passed, 0 failed
+PASS lens_distortion_test --- Results: 156 passed, 0 failed ---
+PASS light2d_test Passed: 131, Failed: 0
+PASS lighting_extended_test --- Results: 51 passed, 0 failed ---
+PASS localization_test === Results: 136 passed, 0 failed ===
+PASS lod_test --- Results: 137 passed, 0 failed ---
+PASS lua_bullet_stub_test LuaBridge + BulletBackend test: 10 passed, 0 failed
+PASS magic_enum_threadpool_port_test --- Results: 81 passed, 0 failed ---
+PASS material_binding_contract_test --- Results: 47 passed, 0 failed ---
+PASS material_graph_test material_graph_test: all 76 checks passed
+PASS material_inspector_test material_inspector_test: all 77 checks passed
+PASS material_instance_test === Results: 127 passed, 0 failed ===
+PASS material_node_extensions_test --- Results: 25 passed, 0 failed ---
+PASS memory_profiler_test === Results: 133 passed, 0 failed ===
+PASS mesh_merger_test Passed: 62, Failed: 0
+PASS morph_targets_test --- Results: 117 passed, 0 failed ---
+PASS motion_blur_test --- Results: 194 passed, 0 failed ---
+PASS motion_matching_test --- Results: 300 passed, 0 failed ---
+PASS music_system_test --- Results: 92 passed, 0 failed ---
+PASS native_test 27 passed, 0 failed
+PASS navigation_pathfinding_test --- Results: 87 passed, 0 failed ---
+PASS navmesh3d_test --- Results: 112 passed, 0 failed ---
+PASS navmesh_agent_test Passed: 68, Failed: 0
+PASS net_socket_test 325 passed, 0 failed
+PASS netcode_test --- Results: 60 passed, 0 failed ---
+PASS network_replication_test --- Results: 97 passed, 0 failed ---
+PASS network_transports_test --- Results: 86 passed, 0 failed ---
+PASS networking_rpc_test === Results: 99 passed, 0 failed ===
+PASS networking_test --- Results: 60 passed, 0 failed ---
+PASS noise_math_test === All math + noise tests passed! ===
+PASS object_pool_test --- Results: 223 passed, 0 failed ---
+PASS ocean_fft_test Passed: 27, Failed: 0
+PASS opensource_port_test --- Results: 107 passed, 0 failed ---
+PASS panel_render_test --- Results: 18 passed, 0 failed ---
+PASS parallax_mapping_test --- Results: 81 passed, 0 failed ---
+PASS parallel_scheduler_test ParallelScheduler test: 16 passed, 0 failed
+PASS particle_test ==== particle_test: 28 checks, 0 failed ====
+PASS path_tracing_test Passed: 551, Failed: 0
+PASS physics2d_test --- Results: 55 passed, 0 failed ---
+PASS physics_cone_joint_test --- Results: 27 passed, 0 failed ---
+PASS pixelation_test --- Results: 310 passed, 0 failed ---
+PASS png_gltf_loading_test --- Results: 35 passed, 0 failed ---
+PASS post_processing_test All post-processing tests passed (91 checks).
+PASS posterize_test --- Results: 171 passed, 0 failed ---
+PASS prefab_serialization_test --- Results: 87 passed, 0 failed ---
+PASS procedural_animation_test --- Results: 88 passed, 0 failed ---
+PASS procedural_mesh_test Passed: 77, Failed: 0
+PASS procedural_sky_test --- Results: 136 passed, 0 failed ---
+PASS procedural_texture_test Passed: 80, Failed: 0
+PASS procedural_world_test Passed: 415, Failed: 0
+PASS profiling_system_test --- Results: 64 passed, 0 failed ---
+PASS quest_system_test --- Results: 99 passed, 0 failed ---
+PASS ragdoll_destruction_test --- Results: 87 passed, 0 failed ---
+PASS ray_tracing_test --- Results: 198 passed, 0 failed ---
+PASS reflection_system_test --- Results: 91 passed, 0 failed ---
+PASS render_graph_test --- Results: 122 passed, 0 failed ---
+PASS renderdoc_video_test RenderDoc + VideoPlayer test: 21 passed, 0 failed
+PASS replication_graph_test === Results: 89 passed, 0 failed ===
+PASS retargeting_test --- Results: 73 passed, 0 failed ---
+PASS runtime_ui_test --- Results: 84 passed, 0 failed ---
+PASS save_system_test --- Results: 78 passed, 0 failed ---
+PASS scanlines_test --- Results: 225 passed, 0 failed ---
+PASS scene_manager_system_test === Results: 155 passed, 0 failed ===
+PASS scene_manager_test --- Results: 89 passed, 0 failed ---
+PASS scene_renderer_test --- Results: 21 passed, 0 failed ---
+PASS script_node_test script_node_test: all 27 checks passed
+PASS script_server_test === Results: 78 passed, 0 failed ===
+FAIL rc=1 script_test 151 passed, 5 failed
+PASS script_vm_test === Results: 88 passed, 0 failed ===
+PASS scripting_class_switch_for_test --- Results: 79 passed, 0 failed ---
+PASS sdf_test --- Results: 118 passed, 0 failed ---
+PASS sdf_text_test Passed: 74, Failed: 0
+PASS sepia_test --- Results: 102 passed, 0 failed ---
+PASS serializer_import_test Serializer + ImportPipeline test: 18 passed, 0 failed
+PASS shader_pipeline_test --- Results: 49 passed, 0 failed ---
+PASS shadow_test ==== shadow_test: 18 checks, 0 failed ====
+PASS sharpening_test --- Results: 137 passed, 0 failed ---
+PASS signal_system_test --- Results: 70 passed, 0 failed ---
+PASS skeletal_tool_test Skeletal + ToolFramework test: 37 passed, 0 failed
+PASS skeleton2d_test Passed: 124, Failed: 0
+PASS skill_progression_test --- Results: 100 passed, 0 failed ---
+PASS sph_fluid_test Passed: 41, Failed: 0
+PASS sprite2d_test ALL SPRITE2D TESTS PASSED
+PASS sprite_animation_test --- Results: 70 passed, 0 failed ---
+PASS sprite_framesheet_test --- Results: 149 passed, 0 failed ---
+PASS ssao_test --- Results: 140 passed, 0 failed ---
+PASS ssr_test --- Results: 128 passed, 0 failed ---
+PASS sss_test --- Results: 112 passed, 0 failed ---
+PASS status_effects_test --- Results: 98 passed, 0 failed ---
+PASS studio_viewport_test --- Results: 17 passed, 0 failed ---
+PASS subviewport_test --- Results: 80 passed, 0 failed ---
+PASS temporal_aa_test --- Results: 109 passed, 0 failed ---
+PASS terrain_erosion_test --- Results: 88 passed, 0 failed ---
+PASS terrain_test ALL TERRAIN TESTS PASSED
+PASS test_isolation_test --- Results: 64 passed, 0 failed ---
+PASS text_rendering_test Passed: 92, Failed: 0
+PASS text_server_test --- Results: 107 passed, 0 failed ---
+PASS texture_test --- Results: 60 passed, 0 failed ---
+PASS tilemap_test --- Results: 117 passed, 0 failed ---
+PASS tone_mapping_test --- Results: 141 passed, 0 failed ---
+PASS tween_test === Results: 125 passed, 0 failed ===
+PASS ui_canvas_test === Results: 118 passed, 0 failed ===
+PASS ui_controls_test === Results: 136 passed, 0 failed ===
+PASS ui_data_binding_test Passed: 68, Failed: 0
+PASS ui_theme_test --- Results: 67 passed, 0 failed ---
+PASS undo_redo_test === Results: 199 passed, 0 failed ===
+PASS utility_ai_test Passed: 61, Failed: 0
+PASS vehicle_physics_test --- Results: 81 passed, 0 failed ---
+PASS viewport_test --- Results: 76 passed, 0 failed ---
+PASS vignette_test --- Results: 142 passed, 0 failed ---
+PASS virtual_shadow_map_test === Results: 118 passed, 0 failed ===
+PASS volumetric_test --- Results: 108 passed, 0 failed ---
+PASS water_test --- Results: 140 passed, 0 failed ---
+PASS weather_environment_test --- Results: 115 passed, 0 failed ---
+PASS webgpu_backend_test webgpu_backend_test: 26 checks, 0 failures
+PASS world_partition_test === Results: 120 passed, 0 failed ===
+RUN_DONE
 
-## compile: header not found (FMEngineCore exposes 9 of 20 module roots): 89 targets
-   most common missing headers: shared/Json.h x24, shared/MeshUpload.h x5, shared/SceneFormat.h x3, rendering/SubViewport.h x2, rendering/ProceduralSky.h x2, animation/Cutscene.h x2
-   FMEngineWebGPU advanced_ai_test asset_bundle_test asset_loader_test audio_stream_player_test bloom_test chromatic_aberration_test classdb_test clear_coat_test color_balance_test color_lut_test config_test constraints3d_test contact_shadows_test cutscene_test decal_test depth_of_field_test dithering_test doc_data_test fernite_test film_grain_test flow_blueprint_test flow_exec_test flow_functions_test flow_groups_test flow_macros_test flow_pin_ui_test flow_test fm_doctool gameplay_framework_test gamma_correction_test godot_core_test gpu_bake_test gpu_particles_test grayscale_test hair_test hue_shift_test input_configurator_test input_event_test input_rebinder_test instanced_renderer_test inverse_kinematics_test lens_distortion_test lod_test material_graph_test material_inspector_test material_node_extensions_test morph_targets_test motion_blur_test navmesh3d_test net_socket_test netcode_test network_replication_test network_transports_test networking_rpc_test panel_render_test parallax_mapping_test pbr_gbuffer_test posterize_test procedural_animation_test procedural_sky_test save_system_test_dup scene_manager_system_test scene_manager_test scene_renderer_test script_node_test script_server_test sdf_test sepia_test sharpening_test ssao_test ssr_test sss_test studio_viewport_test subviewport_test temporal_aa_test terrain_erosion_test terrain_test text_server_test tone_mapping_test tween_test ui_canvas_test ui_controls_test ui_data_binding_test ui_theme_test vehicle_physics_test vignette_test volumetric_test water_test
-
-## link: undefined reference (implementation .cpp not in target): 15 targets
-   anim_layers_test audio_voice_manager_test camera_shake_test catmull_rom_test cloth_simulation_test gpu_driven_renderer_test hiz_occlusion_test light2d_test mesh_merger_test navmesh_agent_test procedural_texture_test procedural_world_test sdf_text_test skeleton2d_test text_rendering_test
-
-## link: -lfm_engine_core (target never defined): 6 targets
-   edge_detection_test invert_test pixelation_test ray_tracing_test save_system_test scanlines_test
-
-## compile: C++ error: 1 targets
-   audio_3d_engine_test
-
-## linked and passing
-   advanced_particle_system_test anim_blend_test anim_compression_test anim_events_test anim_state_machine_test animation_player_test animation_test archetype_store_test asset_browser_test audio_3d_spatialization_test audio_3d_test audio_dsp_test audio_gltf_port_test audio_mixer_test audio_occlusion_test backend_bootstrap_test behavior_tree_test bezier_curve_test blend_trees_test bvh_raytracing_gpu_test bvh_raytracing_test camera_test combat_system_test compositor_test compute_particle_test compute_scheduler_test compute_test culling_streaming_test debug_console_test debug_visualizer_test dedicated_server_test dialogue_system_test drivers_os_test drivers_test ecs_imgui_port_test editor_gizmo_picking_test engine_test entity_serialization_test event_system_test fluid_simulation_test fm_engine_demo fm_script_v2_test fog_test full_audit_test gameplay_save_test glm_cornflower_port_test global_illumination_test gltf_animation_test godot_core2_test godot_core3_test godot_core4_test godot_core5_test godot_core6_test godot_core7_test godot_core8_test godot_port_test ibl_test input_manager_test inventory_system_test leak_stress_test lighting_extended_test localization_test lua_bullet_stub_test magic_enum_threadpool_port_test material_binding_contract_test material_instance_test memory_profiler_test motion_matching_test music_system_test native_test navigation_pathfinding_test networking_test noise_math_test object_pool_test opensource_port_test parallel_scheduler_test particle_test path_tracing_test physics2d_test physics_cone_joint_test png_gltf_loading_test post_processing_test prefab_serialization_test procedural_mesh_test profiling_system_test quest_system_test ragdoll_destruction_test reflection_system_test render_graph_test renderdoc_video_test replication_graph_test retargeting_test runtime_ui_test script_test script_vm_test scripting_class_switch_for_test serializer_import_test shader_pipeline_test shadow_test signal_system_test skeletal_tool_test skill_progression_test sprite2d_test sprite_animation_test sprite_framesheet_test status_effects_test test_isolation_test texture_test tilemap_test undo_redo_test utility_ai_test viewport_test virtual_shadow_map_test weather_environment_test webgpu_backend_test world_partition_test
+# tests in neither CMake nor CI (built with the web_cpp_tests.sh include roots + runtime sources, -O0, no sanitizers)
+RESULT all_improvements_test PASS 53 passed, 0 failed
+RESULT api_polish_test BUILD_FAIL tests/api_polish_test.cpp:129:12: error: 'struct fm::Scene::Prefab' has no member named 'components'
+RESULT asset_inspector_test PASS 103 passed, 0 failed
+RESULT asset_manager_test PASS === All Asset Manager tests passed! ===
+RESULT chaos_physics_test PASS === Results: 147 passed, 0 failed ===
+RESULT core_improvements_test PASS 34 passed, 0 failed
+RESULT cross_asset_workflow_test BUILD_FAIL tests/cross_asset_workflow_test.cpp:96:22: error: 'struct fm::Scene::Prefab' has no member named 'components'
+RESULT editor_test PASS 111 passed, 0 failed
+RESULT editor_workflow_test PASS 82 passed, 0 failed
+RESULT flow_inspector_test PASS 100 passed, 0 failed
+RESULT hierarchy_editor_test PASS 125 passed, 0 failed
+RESULT hot_reload_test PASS --- Results: 57 passed, 0 failed ---
+RESULT integration_demo_test PASS 54 passed, 0 failed
+RESULT job_system_test PASS 25 passed, 0 failed
+RESULT math_api_test PASS === Results: 135 passed, 0 failed ===
+RESULT mesh_texture_test PASS ALL TESTS PASSED.
+RESULT physics_backend_test PASS === Results: 50 passed, 0 failed ===
+RESULT physics_correctness_test FAIL rc=1 30 passed, 2 failed
+RESULT physics_hardening_test PASS ALL TESTS PASSED.
+RESULT physics_inspector_test PASS 105 passed, 0 failed
+RESULT physics_stability_test FAIL rc=1 === Results: 23 passed, 1 failed ===
+RESULT prefab_roundtrip_test BUILD_FAIL tests/prefab_roundtrip_test.cpp:39:14: error: 'struct fm::Scene::Prefab' has no member named 'components'
+RESULT production_hardening_test PASS 56 passed, 0 failed
+RESULT rhi_texture_upload_test PASS === All RHI Texture Upload tests passed! ===
+RESULT scene_inspector_test BUILD_FAIL tests/scene_inspector_test.cpp:275:11: error: 'struct fm::Scene::Prefab' has no member named 'components'
+RESULT scene_query_test PASS === Results: 98 passed, 0 failed ===
+RESULT script_inspector_test PASS 54 passed, 0 failed
+RESULT studio_preset_test PASS 96 passed, 0 failed
+RESULT studio_runtime_debug_test PASS 100 passed, 0 failed
+RESULT studio_system_debug_test PASS 103 passed, 0 failed
+RESULT upscaling_test PASS === Results: 214 passed, 0 failed ===
+SWEEP_DONE

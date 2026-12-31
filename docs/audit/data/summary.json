@@ -1,8 +1,8 @@
 {
- "engine_shared_files": 351,
- "engine_shared_lines": 159918,
- "test_files": 261,
- "headers": 324,
+ "engine_shared_files": 363,
+ "engine_shared_lines": 168718,
+ "test_files": 270,
+ "headers": 336,
  "cpp": 27,
  "cpp_not_in_cmake": [
   "engine/rendering/PrimitiveMeshes.cpp"
@@ -30,6 +30,7 @@
    "engine/core",
    "engine/ecs",
    "engine/editor",
+   "engine/material",
    "engine/physics",
    "engine/platform",
    "engine/rendering",
@@ -60,24 +61,24 @@
    "engine/rendering/Frustum.h"
   ]
  ],
- "duplicate_type_count": 40,
+ "duplicate_type_count": 42,
  "unresolved_includes": [],
  "provenance_mentions": {
-  "Godot": 133,
-  "Unreal": 70,
-  "Unity": 58,
+  "Godot": 136,
+  "Unreal": 72,
+  "Unity": 59,
+  "Stride": 10,
   "FMOD": 9,
-  "Stride": 9,
   "imgui": 6,
   "Mirror": 5,
   "Bullet": 5,
   "Chaos": 4,
+  "Jolt": 3,
   "Wwise": 2,
   "EnTT": 2,
   "Ogre": 2,
   "Box2D": 2,
   "Chipmunk": 2,
-  "Jolt": 2,
   "Lua": 2,
   "tinygltf": 1,
   "stb_image": 1,
@@ -89,5 +90,5 @@
   "FidelityFX": 1,
   "DLSS": 1
  },
- "reached_by_entry_points": 42
+ "reached_by_entry_points": 68
 }
