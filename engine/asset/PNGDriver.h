@@ -44,6 +44,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <limits>
 #include <cstdlib>
 #include <cstdio>
 #include <cstring>
@@ -70,7 +71,11 @@ inline const char* errorName(Error e) {
 // libpng's default user limits, and Godot Image::MAX_WIDTH / MAX_PIXELS.
 constexpr std::uint32_t kMaxDimension = 1000000;
 constexpr std::uint32_t kMaxImageWidth = 1u << 24;
-constexpr std::uint64_t kMaxImagePixels = 1ull << 28;
+// On 32-bit targets (wasm32) the budget is 2^26 pixels: a 2^28-pixel RGBA8
+// image alone is 1 GiB, and with the inflated scanlines it cannot fit the
+// Wasm address space — the allocation would fail and, with exceptions
+// disabled, abort the module instead of returning an error.
+constexpr std::uint64_t kMaxImagePixels = sizeof(void*) >= 8 ? (1ull << 28) : (1ull << 26);
 
 struct Info {
     std::uint32_t width = 0, height = 0;
@@ -332,14 +337,17 @@ inline Result decode(const std::uint8_t* data, std::size_t size, Image& out,
     const Pass* passes = info.interlace ? adam7 : single;
     const int passCount = info.interlace ? 7 : 1;
 
-    std::size_t expected = 0;
+    std::uint64_t expected64 = 0;  // 64-bit: a 16-bit RGBA image can exceed wasm32's size_t
     for (int p = 0; p < passCount; p++) {
         std::uint64_t pw = (W > passes[p].xs) ? (W - passes[p].xs + passes[p].dx - 1) / passes[p].dx : 0;
         std::uint64_t ph = (H > passes[p].ys) ? (H - passes[p].ys + passes[p].dy - 1) / passes[p].dy : 0;
         if (!pw || !ph) continue;
         std::uint64_t rb = (pw * bitsPP + 7) / 8;
-        expected += (std::size_t)((rb + 1) * ph);
+        expected64 += (rb + 1) * ph;
     }
+    if (expected64 > (std::numeric_limits<std::size_t>::max() / 2))
+        return fail(Error::ERR_UNAVAILABLE, "IHDR: image data exceeds addressable memory");
+    const std::size_t expected = (std::size_t)expected64;
 
     std::vector<std::uint8_t> raw;
     if (!img_inflate::inflateZlib(idat.data(), idat.size(), raw, expected + 65536, opt.verifyAdler))

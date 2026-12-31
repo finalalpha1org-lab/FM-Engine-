@@ -197,31 +197,58 @@ inline bool GLTFLoader::decodeBase64(const std::string& b64,
 // Float reading from buffer
 // ============================================================================
 
+// Validates an accessor's byte range against the buffer *before* anything is
+// allocated. All arithmetic is 64-bit (wasm32's size_t is 32-bit and the old
+// `start + i * stride` wrapped), offsets / strides / counts come from the
+// file and may be negative or absurd, and the element count is bounded by the
+// buffer size so a 50-byte file cannot request gigabytes (the Wasm build has
+// no exceptions: std::bad_alloc / std::length_error abort the module).
+inline bool gltfAccessorRange(std::size_t bufferSize, std::int64_t viewOffset,
+                              std::int64_t accessorOffset, std::int64_t count,
+                              std::int64_t stride, std::int64_t elementSize,
+                              std::uint64_t& startOut) {
+    if (viewOffset < 0 || accessorOffset < 0 || count < 0 || elementSize <= 0) return false;
+    if (stride < elementSize || stride > (1 << 16)) return false;  // spec: 4..252; be lenient, never < element
+    const std::uint64_t size = bufferSize;
+    const std::uint64_t start = static_cast<std::uint64_t>(viewOffset) + static_cast<std::uint64_t>(accessorOffset);
+    if (start > size) return false;
+    if (count == 0) { startOut = start; return true; }
+    // last byte = start + (count-1)*stride + elementSize, compared without overflow.
+    const std::uint64_t room = size - start;
+    if (static_cast<std::uint64_t>(elementSize) > room) return false;
+    if (static_cast<std::uint64_t>(count - 1) > (room - static_cast<std::uint64_t>(elementSize)) / static_cast<std::uint64_t>(stride))
+        return false;
+    startOut = start;
+    return true;
+}
+
+inline std::int64_t gltfInt(const fm::JSONValue& obj, const char* key, std::int64_t def) {
+    const fm::JSONValue* v = obj.find(key);
+    return v ? v->as_int64() : def;
+}
+
 inline bool GLTFLoader::readFloats(const std::vector<std::uint8_t>& buffer,
                                    const fm::JSONValue& bufferView,
                                    std::size_t byteOffset, int count,
                                    int components, std::vector<float>& out) {
-    if (bufferView.find("byteOffset") == nullptr) return false;
-    int viewOffset = bufferView.find("byteOffset")->as_int();
-    int byteStride = 0;
-    if (bufferView.find("byteStride") != nullptr)
-        byteStride = bufferView.find("byteStride")->as_int();
-    else
-        byteStride = components * 4;  // default: tightly packed float32
+    out.clear();
+    if (components < 1 || components > 16) return false;
+    const std::int64_t typeSize = 4;  // float32
+    const std::int64_t elementSize = typeSize * components;
+    const std::int64_t viewOffset = gltfInt(bufferView, "byteOffset", 0);  // spec default 0
+    const std::int64_t byteStride = gltfInt(bufferView, "byteStride", elementSize);  // default: tightly packed
+    std::uint64_t start = 0;
+    if (static_cast<std::uint64_t>(byteOffset) > static_cast<std::uint64_t>(INT64_MAX)) return false;
+    if (!gltfAccessorRange(buffer.size(), viewOffset, static_cast<std::int64_t>(byteOffset), count,
+                           byteStride, elementSize, start))
+        return false;
 
-    int typeSize = 4;  // float32
-    std::size_t start = static_cast<std::size_t>(viewOffset + byteOffset);
-
-    out.resize(static_cast<std::size_t>(count) * components);
+    out.resize(static_cast<std::size_t>(count) * static_cast<std::size_t>(components));
     for (int i = 0; i < count; ++i) {
-        for (int c = 0; c < components; ++c) {
-            std::size_t pos = start +
-                              static_cast<std::size_t>(i) * byteStride +
-                              static_cast<std::size_t>(c) * typeSize;
-            if (pos + 4 > buffer.size()) return false;
-            float f = *reinterpret_cast<const float*>(buffer.data() + pos);
-            out[static_cast<std::size_t>(i) * components + c] = f;
-        }
+        const std::size_t base = static_cast<std::size_t>(start + static_cast<std::uint64_t>(i) * static_cast<std::uint64_t>(byteStride));
+        // memcpy: glTF does not guarantee 4-byte alignment of the source.
+        std::memcpy(&out[static_cast<std::size_t>(i) * components], buffer.data() + base,
+                    static_cast<std::size_t>(elementSize));
     }
     return true;
 }
@@ -241,12 +268,13 @@ inline bool GLTFLoader::parseAccessor(
         return false;
     const fm::JSONValue& bv = bufferViews[viewIndex];
 
-    int count = accessor.find("count") ? accessor.find("count")->as_int() : 0;
+    const int count = accessor.find("count") ? accessor.find("count")->as_int() : 0;
+    if (count < 0) return false;
     std::string type = accessor.find("type") ? accessor.find("type")->as_string() : "";
 
-    std::size_t byteOffset = 0;
-    if (accessor.find("byteOffset") != nullptr)
-        byteOffset = accessor.find("byteOffset")->as_int();
+    const std::int64_t accessorOffset = gltfInt(accessor, "byteOffset", 0);
+    if (accessorOffset < 0) return false;
+    const std::size_t byteOffset = static_cast<std::size_t>(accessorOffset);
 
     int compType = 0;
     if (accessor.find("componentType") != nullptr)
@@ -254,22 +282,23 @@ inline bool GLTFLoader::parseAccessor(
 
     // Index accessors (unsigned int 5125 / unsigned short 5123) use SCALAR type.
     if (type == "SCALAR" && (compType == 5125 || compType == 5123)) {
-        int typeSize = (compType == 5125) ? 4 : 2;
-        int viewOffset = bv.find("byteOffset") ?
-            bv.find("byteOffset")->as_int() : 0;
-        int byteStride = bv.find("byteStride") ?
-            bv.find("byteStride")->as_int() : typeSize;
-        std::size_t start = static_cast<std::size_t>(viewOffset + byteOffset);
-        outInts.resize(count);
+        const std::int64_t typeSize = (compType == 5125) ? 4 : 2;
+        const std::int64_t viewOffset = gltfInt(bv, "byteOffset", 0);
+        const std::int64_t byteStride = gltfInt(bv, "byteStride", typeSize);
+        std::uint64_t start = 0;
+        outInts.clear();
+        if (!gltfAccessorRange(buffer.size(), viewOffset, accessorOffset, count, byteStride, typeSize, start))
+            return false;
+        outInts.resize(static_cast<std::size_t>(count));
         for (int i = 0; i < count; ++i) {
-            std::size_t pos = start +
-                              static_cast<std::size_t>(i) * byteStride;
-            if (pos + typeSize > buffer.size()) return false;
+            const std::size_t pos = static_cast<std::size_t>(start + static_cast<std::uint64_t>(i) * static_cast<std::uint64_t>(byteStride));
             if (compType == 5125) {
-                std::uint32_t v = *reinterpret_cast<const std::uint32_t*>(buffer.data() + pos);
+                std::uint32_t v;
+                std::memcpy(&v, buffer.data() + pos, 4);
                 outInts[i] = v;
             } else {
-                std::uint16_t v = *reinterpret_cast<const std::uint16_t*>(buffer.data() + pos);
+                std::uint16_t v;
+                std::memcpy(&v, buffer.data() + pos, 2);
                 outInts[i] = v;
             }
         }
@@ -330,7 +359,7 @@ inline bool GLTFLoader::loadGLB(const std::uint8_t* data, std::size_t size,
                                   (data[pos + 6] << 8) | data[pos + 7];
         pos += 8;
 
-        if (pos + chunkLength > size) return false;
+        if (static_cast<std::uint64_t>(pos) + chunkLength > size) return false;
 
         if (chunkType == 0x4A534F4E) {  // "JSON"
             jsonText.assign(reinterpret_cast<const char*>(data + pos),
@@ -341,6 +370,7 @@ inline bool GLTFLoader::loadGLB(const std::uint8_t* data, std::size_t size,
         pos += chunkLength;
         // Chunks are aligned to 4-byte boundaries.
         pos += (4 - (pos & 3)) & 3;
+        if (pos > size) break;
     }
 
     if (jsonText.empty()) return false;
@@ -390,8 +420,11 @@ inline bool GLTFLoader::loadGLTF(const std::uint8_t* data, std::size_t size,
                         std::fseek(f, 0, SEEK_END);
                         long sz = std::ftell(f);
                         std::fseek(f, 0, SEEK_SET);
-                        bin.resize(static_cast<std::size_t>(sz));
-                        std::fread(bin.data(), 1, static_cast<std::size_t>(sz), f);
+                        // ftell() is -1 on error (resize(SIZE_MAX) would throw).
+                        if (sz > 0 && static_cast<unsigned long>(sz) <= (1ul << 30)) {
+                            bin.resize(static_cast<std::size_t>(sz));
+                            bin.resize(std::fread(bin.data(), 1, static_cast<std::size_t>(sz), f));
+                        }
                         std::fclose(f);
                     }
                 }
@@ -478,6 +511,13 @@ inline bool GLTFLoader::loadGLTF(const std::uint8_t* data, std::size_t size,
                                       bufferViews,
                                       colors, mesh.indices, 4);
                     }
+
+                    // An attribute accessor may hold fewer elements than
+                    // POSITION (the old code then read past the vector).
+                    const std::size_t vc = static_cast<std::size_t>(vertexCount);
+                    if (normals.size() < vc * 3) normals.clear();
+                    if (uvs.size() < vc * 2) uvs.clear();
+                    if (colors.size() < vc * 4) colors.clear();
 
                     // Build vertices.
                     mesh.vertices.resize(vertexCount);

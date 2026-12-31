@@ -6,8 +6,11 @@
 #
 #   tools/ci/web_cpp_tests.sh            # all tests below, 2 parallel builds
 #   tools/ci/web_cpp_tests.sh studio_test json_test
+#   FM_FUZZ_ITERS=20000 tools/ci/web_cpp_tests.sh asset_loader_fuzz_test   # deeper fuzz
 #
 # Prints one RESULT line per test and a summary; exits 1 on any failure.
+# A test FAILS if it exits non-zero OR its output has any sanitizer report
+# ("runtime error:" from UBSan is non-fatal by default and used to slip by).
 set -uo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -29,8 +32,12 @@ if [ ${#TESTS[@]} -eq 0 ]; then
            studio_test studio_selection_test studio_actions_test studio_viewport_test
            classdb_test script_server_test
            animation_test gltf_animation_test audio_mixer_test
-           rhi_backend_switch_test rhi_mesh_upload_test)
+           rhi_backend_switch_test rhi_mesh_upload_test
+           number_parse_test editor_fuzz_test wasm_abi_fuzz_test asset_loader_fuzz_test)
 fi
+# Fuzz budget per test (the tests' own defaults are 3000-4000; under ASan that is
+# 3-5 minutes each, too close to the 300 s timeout below).
+export FM_FUZZ_ITERS="${FM_FUZZ_ITERS:-1500}"
 
 # Compile the shared runtime objects once.
 OBJS=""
@@ -52,7 +59,12 @@ one() {
     ASAN_OPTIONS=detect_leaks=0 timeout 300 "$OUT/bin/$t" >"$OUT/log/$t.out" 2>&1; rc=$?
     local summary
     summary=$(grep -iE 'passed|failed|all .*ok|checks' "$OUT/log/$t.out" | tail -1 | cut -c1-100)
-    if [ $rc -eq 0 ]; then
+    local sanitizer
+    sanitizer=$(grep -cE 'runtime error:|ERROR: (Address|Leak|Undefined)Sanitizer' "$OUT/log/$t.out")
+    if [ $rc -eq 0 ] && [ "$sanitizer" -gt 0 ]; then
+        echo "RESULT $t FAIL sanitizer reports: $sanitizer"
+        grep -m20 -E 'runtime error:|Sanitizer' "$OUT/log/$t.out" | sed 's/^/    /'
+    elif [ $rc -eq 0 ]; then
         echo "RESULT $t PASS ($(( $(date +%s) - start ))s) $summary"
     else
         echo "RESULT $t FAIL rc=$rc $summary"

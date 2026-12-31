@@ -1337,6 +1337,40 @@ add_executable(path_tracing_test tests/path_tracing_test.cpp)
 target_include_directories(path_tracing_test PRIVATE engine engine/core engine/rendering engine/math engine/physics)
 add_test(NAME path_tracing_test COMMAND path_tracing_test)
 
+# ---- Web runtime tests (the code fm_editor.wasm runs) ------------------------
+# Same translation units and include paths as web-preview/build-wasm.sh and
+# tools/ci/web_cpp_tests.sh (which also runs these under ASan + UBSan).
+set(FM_WEB_RUNTIME_SOURCES
+    engine/rendering/PrimitiveMeshes.cpp engine/rhi/null/NullBackend.cpp
+    engine/rhi/BackendFactory.cpp engine/scripting/ClassDB.cpp engine/scripting/ScriptServer.cpp
+    engine/animation/AnimationClip.cpp engine/audio/AudioMixer.cpp)
+set(FM_WEB_RUNTIME_INCLUDES
+    . engine engine/core engine/ecs engine/physics engine/audio engine/platform
+    engine/rendering engine/animation engine/editor engine/debug engine/media
+    engine/asset engine/scripting engine/rhi shared third_party)
+find_package(Threads REQUIRED)
+# Compiled once, linked into every web runtime test.
+add_library(fm_web_runtime_objs OBJECT ${FM_WEB_RUNTIME_SOURCES})
+target_include_directories(fm_web_runtime_objs PRIVATE ${FM_WEB_RUNTIME_INCLUDES})
+fm_test_flags(fm_web_runtime_objs -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+function(fm_add_web_test name)
+    add_executable(${name} tests/${name}.cpp $<TARGET_OBJECTS:fm_web_runtime_objs>)
+    target_include_directories(${name} PRIVATE ${FM_WEB_RUNTIME_INCLUDES})
+    target_link_libraries(${name} PRIVATE Threads::Threads)
+    fm_test_flags(${name} -g -fsanitize=address,undefined -fno-omit-frame-pointer)
+    fm_test_link_sanitizers(${name})
+    # Tests read repo files by relative path; the fuzz budget keeps CTest fast
+    # (raise FM_FUZZ_ITERS locally for a deeper run).
+    add_test(NAME ${name} COMMAND ${name} WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+    set_tests_properties(${name} PROPERTIES ENVIRONMENT "FM_FUZZ_ITERS=1500;ASAN_OPTIONS=detect_leaks=0" TIMEOUT 900)
+endfunction()
+
+# Phase 1 / A-01: untrusted input must never trap the Wasm module.
+fm_add_web_test(number_parse_test)       # number literals: no std::stof / stoll throws
+fm_add_web_test(editor_fuzz_test)        # WebEditorHost command / JSON fuzz
+fm_add_web_test(wasm_abi_fuzz_test)      # every web_main.cpp C export
+fm_add_web_test(asset_loader_fuzz_test)  # PNG / JPEG (stb_image) / BMP / TGA / glTF / GLB
+
 # ============================================================================
 # SceneRenderer: Unified Render Pipeline
 # (Godot RendererSceneRender / Unreal renderer+RDG / Unity SRP Render)

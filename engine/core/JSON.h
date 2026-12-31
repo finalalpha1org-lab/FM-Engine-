@@ -13,6 +13,8 @@
 // ============================================================================
 #pragma once
 
+#include "NumberParse.h"
+
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -60,8 +62,21 @@ public:
     // Accessors.
     bool as_bool() const { return bool_; }
     double as_double() const { return num_; }
-    int as_int() const { return static_cast<int>(num_); }
-    std::int64_t as_int64() const { return static_cast<std::int64_t>(num_); }
+    // Saturating: a float -> int cast of an out-of-range or NaN double is
+    // undefined behaviour in C++ (x86 yields INT_MIN, Wasm may trap), and any
+    // file / UI field can hold 1e300. NaN -> 0, +-inf / huge -> the limits.
+    int as_int() const {
+        if (!(num_ == num_)) return 0;
+        if (num_ >= 2147483647.0) return 2147483647;
+        if (num_ <= -2147483648.0) return -2147483647 - 1;
+        return static_cast<int>(num_);
+    }
+    std::int64_t as_int64() const {
+        if (!(num_ == num_)) return 0;
+        if (num_ >= 9223372036854775807.0) return INT64_MAX;
+        if (num_ <= -9223372036854775808.0) return INT64_MIN;
+        return static_cast<std::int64_t>(num_);
+    }
     const std::string& as_string() const { return str_; }
 
     // Array access.
@@ -201,8 +216,15 @@ inline void JSONValue::dumpTo(std::ostream& os, int indent, int depth) const {
     }
     // Number.
     if (type_ == Type::Number) {
-        if (num_ == static_cast<std::int64_t>(num_) &&
-            std::fabs(num_) < 9.2e18) {
+        // NaN / inf are not JSON; emit null like JSON.stringify so the
+        // output always re-parses.
+        if (!(num_ - num_ == 0.0)) {
+            os << "null";
+            return;
+        }
+        // Range test first: casting 1e300 to int64 is UB.
+        if (std::fabs(num_) < 9.2e18 &&
+            num_ == static_cast<double>(static_cast<std::int64_t>(num_))) {
             os << static_cast<std::int64_t>(num_);
         } else {
             os << num_;
@@ -453,12 +475,24 @@ private:
             while (!atEnd() && peek() >= '0' && peek() <= '9') advance();
         }
 
-        std::string numStr(data_ + start, data_ + pos_);
-        if (isFloat) {
-            out = JSONValue(std::stod(numStr));
-        } else {
-            out = JSONValue(std::stoll(numStr));
+        // Non-throwing conversion (the Wasm build has no exceptions, so
+        // std::stod / std::stoll on "1e999" or a 30-digit integer aborted).
+        // Integers outside int64 fall back to double like other JSON
+        // parsers; a value outside double's range is a parse error.
+        std::string_view numStr(data_ + start, pos_ - start);
+        if (!isFloat) {
+            long long iv = 0;
+            if (fm::parseInt64(numStr, iv) == fm::NumberParseResult::Ok) {
+                out = JSONValue(iv);
+                return true;
+            }
         }
+        double dv = 0.0;
+        if (fm::parseDouble(numStr, dv) != fm::NumberParseResult::Ok) {
+            if (error) *error = "Number out of range: " + fm::numberExcerpt(numStr);
+            return false;
+        }
+        out = JSONValue(dv);
         return true;
     }
 

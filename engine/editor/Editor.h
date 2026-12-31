@@ -389,11 +389,21 @@ public:
         StateSnapshot snap;
         snap.playState = it->second;
 
+        // Malformed numbers reject the snapshot instead of throwing (the
+        // Wasm build has no exceptions; std::stod/stoi would abort it).
         it = m.find("timeScale");
-        if (it != m.end()) snap.timeScale = std::stod(it->second);
+        if (it != m.end() &&
+            fm::parseDouble(fm::trimNumberText(it->second), snap.timeScale) != fm::NumberParseResult::Ok)
+            return false;
 
         it = m.find("selectedEntityIndex");
-        if (it != m.end()) snap.selectedEntityIndex = std::stoi(it->second);
+        if (it != m.end()) {
+            long long idx = 0;
+            if (fm::parseInt64(fm::trimNumberText(it->second), idx) != fm::NumberParseResult::Ok ||
+                idx < -2147483647LL - 1 || idx > 2147483647LL)
+                return false;
+            snap.selectedEntityIndex = static_cast<int>(idx);
+        }
 
         it = m.find("selectedEntityTag");
         if (it != m.end()) snap.selectedEntityTag = it->second;

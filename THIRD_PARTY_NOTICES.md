@@ -17,7 +17,7 @@ This repository and its web editor include or reference the following open-sourc
 - **WebGPU Headers** (`webgpu-headers`) — BSD 3-Clause License — https://github.com/webgpu-native/webgpu-headers
 - **Godot Engine** (architectural & editor UX patterns, referenced) — MIT License — https://github.com/godotengine/godot
 - **tinygltf** (referenced glTF loader conventions) — MIT License — https://github.com/syoyo/tinygltf
-- **stb** (referenced image decoding conventions) — MIT License / Public Domain — https://github.com/nothings/stb
+- **stb_image** v2.34 (vendored, unmodified: `third_party/stb/stb_image.h`, commit `21866938dc82`) — Public Domain (Unlicense) OR MIT License, at your option — Copyright (c) 2017 Sean Barrett — https://github.com/nothings/stb. Compiled into the engine and `fm_editor.wasm` as the JPEG decoder (`engine/asset/ImageLoader.h`); full text in `third_party/stb/LICENSE`.
 - **OpenAL / Audio concepts** (referenced spatial audio concepts) — MIT / LGPL patterns
 
 ## Built-in Material Tools (Direct C++20 & Web JS Source Ports — Zero Runtime Downloads)

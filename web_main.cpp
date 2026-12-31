@@ -150,6 +150,11 @@ int runCommand(const std::string& id, const std::string& args) {
 
 // ---- animation clips (AnimationClip / sampleClip) ----
 std::vector<fm::AnimationClip> g_clips;
+// Highest bone index the animation ABI accepts. sampleClip() allocates one
+// pose per bone up to the requested index, so an unchecked index from JS
+// (e.g. INT_MAX) threw std::bad_alloc, which traps the exception-less Wasm
+// module. 65535 matches the 16-bit joint indices glTF skins can address.
+constexpr int kMaxAnimBone = 65535;
 
 } // namespace
 
@@ -647,7 +652,7 @@ FM_EXPORT("fm_engine_anim_clip_count") int fm_engine_anim_clip_count() { return 
 // Adds a position(+uniform scale 1, identity rotation) key to bone `bone`.
 FM_EXPORT("fm_engine_anim_add_key")
 int fm_engine_anim_add_key(int clip, int bone, float time, float x, float y, float z) {
-    if (clip < 1 || clip > int(g_clips.size()) || bone < 0 || !(time >= 0.0f)) return 0;
+    if (clip < 1 || clip > int(g_clips.size()) || bone < 0 || bone > kMaxAnimBone || !(time >= 0.0f)) return 0;
     auto& c = g_clips[std::size_t(clip - 1)];
     fm::AnimationTrack* t = nullptr;
     for (auto& tr : c.tracks) if (tr.boneIndex == bone) t = &tr;
@@ -662,7 +667,7 @@ int fm_engine_anim_add_key(int clip, int bone, float time, float x, float y, flo
 // Samples bone `bone` at `time`; writes position xyz to o. 1 = animated.
 FM_EXPORT("fm_engine_anim_sample")
 int fm_engine_anim_sample(int clip, int bone, float time, float* o) {
-    if (clip < 1 || clip > int(g_clips.size()) || bone < 0 || !o) return 0;
+    if (clip < 1 || clip > int(g_clips.size()) || bone < 0 || bone > kMaxAnimBone || !o) return 0;
     auto poses = fm::sampleClip(g_clips[std::size_t(clip - 1)], std::size_t(bone) + 1, time);
     const auto& p = poses[std::size_t(bone)];
     o[0] = p.position.x; o[1] = p.position.y; o[2] = p.position.z;
@@ -729,8 +734,9 @@ int fm_engine_audio_buses() {
 FM_EXPORT("fm_engine_audio_available") int fm_engine_audio_available() { return 0; }
 #endif
 
-#if !defined(__wasm__)
-// Native build (CI syntax/link check): exercise the ABI once.
+#if !defined(__wasm__) && !defined(FM_WEB_MAIN_NO_MAIN)
+// Native build (CI syntax/link check): exercise the ABI once. Tests that
+// include this file (tests/wasm_abi_fuzz_test.cpp) define FM_WEB_MAIN_NO_MAIN.
 int main() {
     fm_engine_init();
     fm_editor_project_new("Native", 6);

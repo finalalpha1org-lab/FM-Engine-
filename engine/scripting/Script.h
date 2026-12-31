@@ -36,6 +36,7 @@
 #pragma once
 
 #include <core/Logger.h>
+#include <core/NumberParse.h>
 
 #include <algorithm>
 #include <functional>
@@ -253,6 +254,12 @@ private:
         return t;
     }
     bool atEnd() const { return peek().type == TokenType::Eof; }
+    // Value of a Number token. The lexer already reported out-of-range
+    // literals, so an unparsable token only needs a harmless placeholder.
+    static float numberValue(const Token& t) {
+        float v = 0.0f;
+        return fm::parseFloat(t.text, v) == fm::NumberParseResult::Ok ? v : 0.0f;
+    }
     bool match(TokenType type) {
         if (peek().type == type) { advance(); return true; }
         return false;
@@ -324,7 +331,7 @@ private:
         if (peek().type != TokenType::Identifier) return false;
         if (peek(1).type == TokenType::Number) {
             var = advance().text;
-            value = std::stof(advance().text);
+            value = numberValue(advance());
             return true;
         }
         const Token& name = peek();
@@ -336,7 +343,7 @@ private:
             minus.column > name.column + name.text.size()) {
             var = advance().text;
             advance();
-            value = -std::stof(advance().text);
+            value = -numberValue(advance());
             return true;
         }
         return false;
@@ -670,6 +677,13 @@ inline std::vector<Token> Lexer::tokenize() {
                 value.push_back(peek());
                 advance();
             }
+            // Validate the literal here so the parser never sees a value
+            // that cannot be represented (A-01: std::stof threw on a
+            // 400-digit literal and, with exceptions disabled, trapped Wasm).
+            float parsed = 0.0f;
+            if (fm::parseFloat(value, parsed) == fm::NumberParseResult::OutOfRange)
+                errors_.push_back({startLine, "number literal out of range (largest allowed is about 3.4e38): " +
+                                                  fm::numberExcerpt(value)});
             tokens.push_back(Token(TokenType::Number, value, startLine, startCol));
             continue;
         }
@@ -967,7 +981,17 @@ inline std::unique_ptr<Stmt> Parser::parseLoop() {
         // repeat <count> <body> end
         auto stmt = std::make_unique<Stmt>(Stmt::Type::Repeat);
         if (peek().type != TokenType::Number) return nullptr;
-        stmt->repeatCount = static_cast<int>(std::stof(advance().text));
+        {
+            // float -> int is undefined outside int's range; reject instead.
+            const Token& countTok = peek();
+            const float count = numberValue(advance());
+            if (count >= -2147483648.0f && count < 2147483648.0f) {
+                stmt->repeatCount = static_cast<int>(count);
+            } else {
+                deferError(countTok.line, "repeat count out of range: " + fm::numberExcerpt(countTok.text));
+                stmt->repeatCount = 0;
+            }
+        }
         while (match(TokenType::Newline)) {}
         stmt->repeatBody = parseBlock();
         while (match(TokenType::Newline)) {}
@@ -1022,7 +1046,7 @@ inline std::vector<std::unique_ptr<Stmt>> Parser::parseSwitchBlock() {
             // case <number> : <body>
             auto caseStmt = std::make_unique<Stmt>(Stmt::Type::If);
             if (peek().type != TokenType::Number) return blocks;
-            caseStmt->conditionValue = std::stof(advance().text);
+            caseStmt->conditionValue = numberValue(advance());
             if (peek().type != TokenType::Punctuation || peek().text != ":") {
                 return blocks;
             }
@@ -1313,13 +1337,13 @@ inline std::vector<float> Parser::parseNumbers() {
     std::vector<float> nums;
     while (true) {
         if (peek().type == TokenType::Number) {
-            nums.push_back(std::stof(advance().text));
+            nums.push_back(numberValue(advance()));
         } else if (peek().type == TokenType::Operator && peek().text == "-" &&
                    peek(1).type == TokenType::Number) {
             // `set position 10 -5 0`: after a number the lexer emits '-' as an
             // operator; in a number list it is a sign.
             advance();
-            nums.push_back(-std::stof(advance().text));
+            nums.push_back(-numberValue(advance()));
         } else {
             break;
         }
@@ -1335,7 +1359,7 @@ inline std::vector<float> Parser::parseNumbers() {
 inline std::unique_ptr<Expr> Parser::parseFactor() {
     if (peek().type == TokenType::Number) {
         auto e = std::make_unique<Expr>(Expr::Kind::Number);
-        e->number = std::stof(advance().text);
+        e->number = numberValue(advance());
         return e;
     }
     if (peek().type == TokenType::String) {

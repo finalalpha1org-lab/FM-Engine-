@@ -49,6 +49,21 @@ s = ed.snapshot(); ok(s.nodes.length === 5, '5 nodes ' + s.nodes.length);
 ok(s.inspector.scriptErrors.length === 0, 'script ok');
 const bad = ed.command('script.compile', { source: 'func f(\n' });
 ok(bad.ok && bad.errors.length >= 1, 'compile errors reported ' + JSON.stringify(bad.errors));
+// A-01 regression: a 400-digit literal used to make std::stof throw, which traps the
+// exception-less Wasm module. It must now come back as an exact compile error, and the
+// module must keep working afterwards.
+const huge = '4'.repeat(400);
+for (const src of [`func update(dt)\n  set r ${huge}\nend\n`, `func update(dt)\n  repeat ${huge}\n    print 1\n  end\nend\n`,
+                   `func update(dt)\n  set position 0 -${huge} 0\nend\n`]) {
+    const big = ed.command('script.compile', { source: src });
+    ok(big.ok && big.errors.some((e) => /number literal out of range/.test(e.message || e)), 'huge literal -> exact error ' + JSON.stringify(big).slice(0, 300));
+}
+const bigSet = ed.command('node.set_property', { id: ball.id, key: 'script', value: `func update(dt)\n  set r ${huge}\nend\n` });
+ok(bigSet && typeof bigSet === 'object', 'set_property with huge literal returns');
+ed.command('node.select', { id: ball.id });
+{ const ins = ed.snapshot().inspector; ok(ins.scriptErrors.some((e) => /number literal out of range/.test(e.message || e)), 'inspector shows exact literal error ' + JSON.stringify(bigSet).slice(0, 200) + ' ' + JSON.stringify(ins).slice(0, 400)); }
+ok(ed.command('node.set_property', { id: ball.id, key: 'script', value: 'func update(dt)\n  set r rotate(0, dt, 0)\n  return 0\nend\n' }).ok &&
+   ed.snapshot().inspector.scriptErrors.length === 0, 'module alive after huge literal; script restored');
 const meshes = ed.meshes(); ok(meshes.length >= 6 && meshes[0].vertices.length === 36 * 6, 'meshes');
 let f = ed.render(1280, 720);
 ok(f.drawCount === 2 && f.camera.length === 64 && f.camera[52] === 1280, 'render buffers ' + f.drawCount);
@@ -223,6 +238,24 @@ bmp[0] = 66; bmp[1] = 77; dv.setUint32(2, 70, true); dv.setUint32(10, 54, true);
 dv.setInt32(18, 2, true); dv.setInt32(22, 2, true); dv.setUint16(26, 1, true); dv.setUint16(28, 24, true); dv.setUint32(34, 16, true);
 const img = outJson(withBytes(bmp, (dp, dl) => x.fm_engine_load_image(dp, dl)));
 ok(img.ok && img.width === 2 && img.height === 2, 'bmp ' + JSON.stringify(img));
+// A-01: JPEG is stb_image now (the old decoder rejected every real JPEG and over-read on bad ones).
+// Same 16x16 fixtures as tests/image_jpeg_fixtures.inc (4:2:0 baseline, progressive).
+for (const [name, b64] of [['jpeg 4:2:0', '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/2wBDAQMDAwQDBAgEBAgQCwkLEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBD/wAARCAAQABADASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD5V8KfCn7n+jfpXs3hP4U/c/0b9K9i8J/Cn7n+jenavZvCnwp+5/o36V18Q+IG/vk+D3ij/D9/t1P/2Q=='],
+                           ['jpeg progressive', '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAMCAgICAgMCAgIDAwMDBAYEBAQEBAgGBgUGCQgKCgkICQkKDA8MCgsOCwkJDRENDg8QEBEQCgwSExIQEw8QEBD/2wBDAQMDAwQDBAgEBAgQCwkLEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBD/wgARCAAQABADASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAABgf/xAAVAQEBAAAAAAAAAAAAAAAAAAABA//aAAwDAQACEAMQAAABlTNizqf/xAAWEAADAAAAAAAAAAAAAAAAAAAABAX/2gAIAQEAAQUCVlCkoUlCso//xAAXEQEAAwAAAAAAAAAAAAAAAAAGACEy/9oACAEDAQE/AR6jNz//xAAXEQADAQAAAAAAAAAAAAAAAAAABQZh/9oACAECAQE/AWFBp//EABUQAQEAAAAAAAAAAAAAAAAAAAAy/9oACAEBAAY/ApSlL//EABUQAQEAAAAAAAAAAAAAAAAAAAAx/9oACAEBAAE/IZkSJM//2gAMAwEAAgADAAAAEAv/xAAWEQADAAAAAAAAAAAAAAAAAAAAQaH/2gAIAQMBAT8Qms//xAAVEQEBAAAAAAAAAAAAAAAAAAAAMf/aAAgBAgEBPxCz/8QAFxABAQEBAAAAAAAAAAAAAAAAAPFBof/aAAgBAQABPxCWhuHiW//Z']]) {
+  const jpg = new Uint8Array(Buffer.from(b64, 'base64'));
+  const r = outJson(withBytes(jpg, (dp, dl) => x.fm_engine_load_image(dp, dl)));
+  ok(r.ok && r.width === 16 && r.height === 16 && r.channels === 3, name + ' ' + JSON.stringify(r));
+  let survived = 0;  // every truncation and a header bomb must return an error, not trap
+  for (let n = 0; n < jpg.length; n += 7) { outJson(withBytes(jpg.subarray(0, n), (dp, dl) => x.fm_engine_load_image(dp, dl))); survived++; }
+  const bomb = jpg.slice();
+  for (let i = 0; i + 8 < bomb.length; i++) if (bomb[i] === 0xFF && (bomb[i + 1] === 0xC0 || bomb[i + 1] === 0xC2)) { bomb.set([0xFF, 0xDC, 0xFF, 0xDC], i + 5); break; }
+  ok(survived > 0 && !outJson(withBytes(bomb, (dp, dl) => x.fm_engine_load_image(dp, dl))).ok, name + ': truncations + 65500x65500 header handled');
+}
+const bigBmp = bmp.slice(); new DataView(bigBmp.buffer).setInt32(18, 1375731713, true);
+ok(!outJson(withBytes(bigBmp, (dp, dl) => x.fm_engine_load_image(dp, dl))).ok, 'bmp width 1375731713 rejected');
+const negGltf = JSON.parse(JSON.stringify(gltf)); negGltf.bufferViews[0].byteOffset = -4; negGltf.accessors[0].count = 2000000000;
+const gl2 = outJson(withBytes(enc.encode(JSON.stringify(negGltf)), (dp, dl) => x.fm_engine_load_gltf(dp, dl)));
+ok(gl2.meshes.every((m) => m.vertices === 0), 'gltf negative offset / huge count -> no geometry, no trap ' + JSON.stringify(gl2));
 // --- animation
 const clip = withStr('Bounce', (np, nl) => x.fm_engine_anim_clip_create(np, nl));
 ok(clip === 1 && x.fm_engine_anim_add_key(clip, 0, 0, 0, 0, 0) === 1 && x.fm_engine_anim_add_key(clip, 0, 2, 0, 4, 0) === 1, 'anim keys');
