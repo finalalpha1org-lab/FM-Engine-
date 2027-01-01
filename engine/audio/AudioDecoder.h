@@ -9,11 +9,11 @@
 // miniaudio is released under the Unlicense (Public Domain), so it can be
 // freely used, modified, and distributed without any restrictions.
 //
-// Features:
-//   * Decode WAV, MP3, OGG, FLAC, WMA, Opus, VOC, RAW, AIFF, CAF, MOD
-//   * Output raw PCM (int16 or float32)
-//   * Sample rate, channels, and duration metadata
-//   * Works headless (no audio device required for decoding)
+// Status (verified against genuine files, tests/audio_gltf_port_test.cpp):
+//   * WAV and AIFF: decoded to int16 PCM.
+//   * MP3, Ogg Vorbis, FLAC: detected, but PCM decoding is NOT implemented;
+//     decodeMemory() returns false for them (no fabricated samples).
+//   * Works headless (no audio device required for decoding).
 //
 // Usage:
 //   fm::AudioData audio;

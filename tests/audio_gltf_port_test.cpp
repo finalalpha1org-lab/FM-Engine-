@@ -5,6 +5,7 @@
 #include "asset/GLTFLoader.h"
 #include "core/JSON.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cmath>
 #include <vector>
@@ -26,6 +27,36 @@ static int g_pass = 0, g_fail = 0;
             std::printf("  FAIL: %s ~= %s (got %f, expected %f, line %d)\n", \
                         #a, #b, _a, _b, __LINE__); } \
     } while (0)
+
+#include "audio_codec_fixtures.inc"
+
+// Decodes one genuine fixture and checks the PCM is the 440 Hz tone it encodes:
+// 22050 Hz, mono, 4410 frames (MP3 may add encoder delay/padding frames), and in
+// the middle half of the signal a zero-crossing rate of 440 Hz and a peak near 0.5.
+// On failure decodeMemory's output is unspecified, so only `ok` is checked then.
+static void checkGenuineTone(const std::uint8_t* data, std::size_t size, int format, bool lossyPadding) {
+    CHECK(fm::AudioDecoder::detectFormat(data, size) == format);
+    fm::AudioData audio;
+    const bool ok = fm::AudioDecoder::decodeMemory(data, size, audio);
+    CHECK(ok);
+    if (!ok) return;
+    CHECK(audio.sampleRate == 22050);
+    CHECK(audio.channels == 1);
+    CHECK(lossyPadding ? audio.frames() >= 4410 : audio.frames() == 4410);
+    if (audio.channels != 1 || audio.frames() < 400) return;
+    const int n = audio.frames(), lo = n / 4, hi = 3 * n / 4;
+    int crossings = 0, peak = 0;
+    for (int i = lo; i < hi; ++i) {
+        const int v = audio.samples[std::size_t(i)];
+        peak = std::max(peak, v < 0 ? -v : v);
+        if (i > lo && ((audio.samples[std::size_t(i - 1)] < 0) != (v < 0))) ++crossings;
+    }
+    const float hz = crossings / (2.0f * float(hi - lo) / float(audio.sampleRate));
+    std::printf("  decoded: %d Hz, %d ch, %d frames, tone %.1f Hz, peak %.3f\n",
+                audio.sampleRate, audio.channels, n, hz, peak / 32767.0f);
+    CHECK_NEAR(hz, 440.0f, 15.0f);
+    CHECK_NEAR(peak / 32767.0f, 0.5f, 0.08f);
+}
 
 // ---- Helper: build a minimal WAV file in memory ----
 static std::vector<std::uint8_t> makeWAV(int sampleRate, int channels,
@@ -276,85 +307,16 @@ int main() {
         CHECK(audio.channels == 1);
     }
 
-    // ===== AudioDecoder — MP3 =====
-    std::printf("\n-- AudioDecoder: MP3 --\n");
-    {
-        // Build a minimal MP3 with frame sync.
-        std::vector<std::uint8_t> mp3 = {0xFF, 0xE3, 0x90, 0x00,
-                                         0xFF, 0xE3, 0x90, 0x00};
-        fm::AudioData audio;
-        bool ok = fm::AudioDecoder::decodeMemory(mp3.data(), mp3.size(), audio);
-        CHECK(ok);
-    }
-
-    // ===== AudioDecoder — OGG =====
-    std::printf("\n-- AudioDecoder: OGG --\n");
-    {
-        // Build a minimal OGG/Vorbis header.
-        std::vector<std::uint8_t> ogg;
-        // OGG page header.
-        ogg.push_back('O'); ogg.push_back('g');
-        ogg.push_back('g'); ogg.push_back('S');
-        for (int i = 0; i < 22; ++i) ogg.push_back(0);
-        // Vorbis identification.
-        ogg.push_back('v'); ogg.push_back('o'); ogg.push_back('r');
-        ogg.push_back('b'); ogg.push_back('i'); ogg.push_back('s');
-        for (int i = 0; i < 6; ++i) ogg.push_back(0);  // version + channels
-        ogg.push_back(2);  // channels = 2
-        ogg.push_back(0);  // sample rate (simplified)
-        ogg.push_back(0);
-        ogg.push_back(0);
-        ogg.push_back(0);
-        fm::AudioData audio;
-        bool ok = fm::AudioDecoder::decodeMemory(ogg.data(), ogg.size(), audio);
-        CHECK(ok);
-    }
-
-    // ===== AudioDecoder — FLAC =====
-    std::printf("\n-- AudioDecoder: FLAC --\n");
-    {
-        // Build a minimal FLAC header with STREAMINFO.
-        std::vector<std::uint8_t> flac;
-        flac.push_back('f'); flac.push_back('L');
-        flac.push_back('a'); flac.push_back('C');
-        // STREAMINFO block header.
-        flac.push_back(0x00);  // not last, type 0
-        flac.push_back(0x00); flac.push_back(0x00);
-        flac.push_back(34);  // block size = 34
-        // STREAMINFO data (34 bytes total).
-        // Bytes 0-1: min block size (16 bits) = 4096
-        // Bytes 2-3: max block size (16 bits) = 4096
-        // Bytes 4-6: min frame size (24 bits) = 0
-        // Bytes 7-9: max frame size (24 bits) = 0
-        flac.push_back(0x10); flac.push_back(0x00);  // min block = 4096
-        flac.push_back(0x10); flac.push_back(0x00);  // max block = 4096
-        flac.push_back(0x00); flac.push_back(0x00); flac.push_back(0x00);  // min frame
-        flac.push_back(0x00); flac.push_back(0x00); flac.push_back(0x00);  // max frame
-        // Sample rate (20 bits): 44100, channels (3 bits): 1-1=0, bps (5 bits): 16-1=15=0b11111
-        // byte 10: sr high 8 bits
-        // byte 11: sr mid 8 bits
-        // byte 12: sr low 4 bits | channels 3 bits | bps high 1 bit
-        std::uint32_t sr = 44100;
-        flac.push_back((sr >> 12) & 0xFF);
-        flac.push_back((sr >> 4) & 0xFF);
-        flac.push_back(((sr & 0x0F) << 4) | (0 << 1) | (1));  // sr low | channels-1=0 | bps-1 high bit
-        // byte 13: bps low 4 bits | total samples high 4 bits
-        flac.push_back(0xF0);  // bps-1 low nibble = 0xF (15), total samples high nibble = 0
-        // Total samples (36 bits): 4410 -> 4 bytes + 4 bits
-        std::uint64_t total = 4410;
-        flac.push_back((total >> 24) & 0xFF);
-        flac.push_back((total >> 16) & 0xFF);
-        flac.push_back((total >> 8) & 0xFF);
-        flac.push_back((total >> 4) & 0xFF);
-        // MD5 (16 bytes of zeros)
-        for (int i = 0; i < 16; ++i) flac.push_back(0);
-
-        fm::AudioData audio;
-        bool ok = fm::AudioDecoder::decodeMemory(flac.data(), flac.size(), audio);
-        CHECK(ok);
-        CHECK(audio.sampleRate == 44100);
-        CHECK(audio.channels == 1);
-    }
+    // ===== AudioDecoder — MP3 / Ogg Vorbis / FLAC (genuine files) =====
+    // The same 440 Hz, 22050 Hz mono, 4410-frame tone from real encoders
+    // (tests/audio_codec_fixtures.inc, tools/gen_audio_fixtures.py). A decoder
+    // passes only if it returns the real signal; silence or garbage fails.
+    std::printf("\n-- AudioDecoder: MP3 (genuine MPEG-2 Layer III) --\n");
+    checkGenuineTone(k_audioMp3, sizeof k_audioMp3, fm::AudioDecoder::MP3, true);
+    std::printf("\n-- AudioDecoder: OGG (genuine Ogg Vorbis) --\n");
+    checkGenuineTone(k_audioOgg, sizeof k_audioOgg, fm::AudioDecoder::OGG, false);
+    std::printf("\n-- AudioDecoder: FLAC (genuine FLAC) --\n");
+    checkGenuineTone(k_audioFlac, sizeof k_audioFlac, fm::AudioDecoder::FLAC, false);
 
     // ===== AudioDecoder — AIFF =====
     std::printf("\n-- AudioDecoder: AIFF --\n");
