@@ -34,8 +34,11 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
+#include <memory>
 #include <mutex>
+#include <string>
 #include <thread>
+#include <unordered_map>
 #include <vector>
 
 namespace fm {
@@ -89,7 +92,12 @@ public:
     // Stops all worker threads and waits for them to finish.
     void stop() {
         if (!running_) return;
-        running_ = false;
+        {
+            // Under queueMutex_: a worker that has just evaluated the cv_ predicate (running_ still
+            // true, queues empty) cannot miss this notify, otherwise join() below blocks forever.
+            std::lock_guard<std::mutex> lock(queueMutex_);
+            running_ = false;
+        }
         cv_.notify_all();
         for (auto& w : workers_) {
             if (w.joinable()) w.join();
@@ -133,9 +141,13 @@ public:
     // Blocks until the task with pTaskId completes. Returns true if the
     // task completed, false if the pool is shutting down.
     bool waitForTaskCompletion(std::uint64_t pTaskId) {
-        auto it = idToTask_.find(pTaskId);
-        if (it == idToTask_.end()) return false;
-        auto task = it->second;
+        std::shared_ptr<Task> task;
+        {
+            std::lock_guard<std::mutex> lock(queueMutex_);  // addTask() inserts under this mutex
+            auto it = idToTask_.find(pTaskId);
+            if (it == idToTask_.end()) return false;
+            task = it->second;
+        }
 
         std::unique_lock<std::mutex> lock(task->awaitMutex);
         task->awaited.store(true);
@@ -200,8 +212,12 @@ private:
             CallError err;
             task->callable.call(err);
 
-            // Mark complete and notify waiters.
-            task->completed.store(true);
+            // Mark complete and notify waiters. The flag is set under awaitMutex: a waiter that has
+            // just seen completed == false and is about to block cannot miss this notify.
+            {
+                std::lock_guard<std::mutex> lock(task->awaitMutex);
+                task->completed.store(true);
+            }
             task->awaitCv.notify_all();
         }
     }
