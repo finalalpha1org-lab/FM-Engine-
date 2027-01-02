@@ -18,6 +18,8 @@ This repository and its web editor include or reference the following open-sourc
 - **Godot Engine** (architectural & editor UX patterns, referenced) — MIT License — https://github.com/godotengine/godot
 - **tinygltf** (referenced glTF loader conventions) — MIT License — https://github.com/syoyo/tinygltf
 - **stb_image** v2.34 (vendored, unmodified: `third_party/stb/stb_image.h`, commit `21866938dc82`) — Public Domain (Unlicense) OR MIT License, at your option — Copyright (c) 2017 Sean Barrett — https://github.com/nothings/stb. Compiled into the engine and `fm_editor.wasm` as the JPEG decoder (`engine/asset/ImageLoader.h`); full text in `third_party/stb/LICENSE`.
+- **stb_vorbis** v1.25 (vendored, unmodified: `third_party/stb/stb_vorbis.c`, commit `21866938dc82`). Public Domain (Unlicense) OR MIT License, at your option. Copyright (c) 2017 Sean Barrett. https://github.com/nothings/stb. It is the Ogg Vorbis decoder of `fm::AudioDecoder`, compiled only in `engine/audio/AudioCodecs.cpp`.
+- **dr_mp3** v0.7.4 and **dr_flac** v0.13.4 (vendored: `third_party/dr_libs/`, tags `mp3-0.7.4` and `flac-0.13.4`). Public Domain (Unlicense) OR MIT No Attribution, at your option. Copyright 2020 David Reid. https://github.com/mackron/dr_libs. They are the MP3 and FLAC decoders of `fm::AudioDecoder`, compiled only in `engine/audio/AudioCodecs.cpp`. `dr_mp3.h` is unmodified. `dr_flac.h` carries one FM change: the signed-overflow fix from PR mackron/dr_libs#360, kept verbatim as `third_party/dr_libs/fm-pr360-prediction-overflow.diff` and documented in `third_party/dr_libs/README.md`. Full licence text: `third_party/dr_libs/LICENSE`.
 - **OpenAL / Audio concepts** (referenced spatial audio concepts) — MIT / LGPL patterns
 
 ## Built-in Material Tools (Direct C++20 & Web JS Source Ports — Zero Runtime Downloads)
@@ -107,7 +109,7 @@ FM Engine includes built-in **Texture Paint** and **Material Nodes** tools direc
   documented command line and `--control` JSON-lines interface; their code is not modified.
 
 ## License Summary
-All integrated and referenced open-source components adhere to their respective MIT, Apache 2.0, BSD 3-Clause, Zlib or (fonts) SIL Open Font License 1.1 licenses. Users and developers are free to use, modify, and distribute FM Engine and its compiled standalone `.exe` binaries in accordance with these open-source terms.
+All integrated and referenced open-source components adhere to their respective MIT, MIT-0 / Unlicense (dr_libs, stb), Apache 2.0, BSD 3-Clause, Zlib or (fonts) SIL Open Font License 1.1 licenses. Users and developers are free to use, modify, and distribute FM Engine and its compiled standalone `.exe` binaries in accordance with these open-source terms.
 
 All trademarks and copyrights remain the property of their respective owners.
 
