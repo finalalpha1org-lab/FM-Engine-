@@ -301,8 +301,12 @@ target_link_libraries(godot_port_test PRIVATE FMEngineCore)
 add_executable(opensource_port_test tests/opensource_port_test.cpp)
 target_link_libraries(opensource_port_test PRIVATE FMEngineCore)
 
-add_executable(audio_gltf_port_test tests/audio_gltf_port_test.cpp)
+# AudioCodecs.cpp is the one TU compiling dr_mp3 / dr_flac / stb_vorbis (AudioDecoder.h).
+add_executable(audio_gltf_port_test tests/audio_gltf_port_test.cpp engine/audio/AudioCodecs.cpp)
 target_link_libraries(audio_gltf_port_test PRIVATE FMEngineCore)
+fm_test_flags(audio_gltf_port_test -fsanitize=address,undefined -fno-omit-frame-pointer -g)
+fm_test_link_sanitizers(audio_gltf_port_test)
+add_test(NAME audio_gltf_port_test COMMAND audio_gltf_port_test WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 
 # Open-source ports: EnTT ECS + Dear ImGui.
 add_executable(ecs_imgui_port_test tests/ecs_imgui_port_test.cpp)

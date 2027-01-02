@@ -17,6 +17,10 @@ on:
       - 'tests/**'
       - 'third_party/Jolt/**'
       - 'third_party/stb/**'
+      - 'third_party/dr_libs/**'
+      - 'tools/ci/audio_wasm_test.sh'
+      - 'tools/ci/run_wasi.mjs'
+      - 'tools/ci/run_wasmtime.py'
       - 'CMakeLists.txt'
       - '.github/workflows/engine-tests.yml'
 
@@ -41,8 +45,9 @@ jobs:
       run:
         shell: bash
     env:
-      # The A-13 link fixes + the physics backend test (every compiled-in backend).
-      TESTS: pbr_gbuffer_test anim_layers_test godot_core_test project_manager_test physics_backends_test
+      # The A-13 link fixes + the physics backend test (every compiled-in backend)
+      # + the audio decoder (WAV/AIFF, MP3/Ogg Vorbis/FLAC via engine/audio/AudioCodecs.cpp).
+      TESTS: pbr_gbuffer_test anim_layers_test godot_core_test project_manager_test physics_backends_test audio_gltf_port_test
     steps:
       - uses: actions/checkout@v4
 
@@ -80,3 +85,51 @@ jobs:
           n=$(ctest --test-dir build -C Release -R "$regex" -N | grep -c 'Test *#')
           echo "registered: $n of $(echo $TESTS | wc -w)"
           [ "$n" -eq "$(echo $TESTS | wc -w)" ]
+
+  # Audio decoder (dr_mp3 / dr_flac / stb_vorbis behind fm::AudioDecoder) beyond the
+  # Release ctest above: ASan+UBSan with a long mutation fuzz, then the same test built for
+  # wasm32-wasi (the web target's toolchain) and run under Node/V8 and under wasmtime.
+  audio-decoder:
+    name: audio decoder (ASan/UBSan + wasm32-wasi)
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: ASan + UBSan build, fuzz 40000 inputs
+        run: |
+          set -o pipefail
+          cmake -B build-asan -DCMAKE_BUILD_TYPE=Debug -DFM_TEST_SANITIZERS=ON \
+                -DFM_BUILD_DESKTOP_EDITOR=OFF -DFM_ENABLE_JOLT=OFF > configure.log 2>&1 \
+            || { cat configure.log; exit 1; }
+          cmake --build build-asan --parallel 2 --target audio_gltf_port_test 2>&1 | tee build.log \
+            || { python tools/ci/annotate_log.py build.log "audio_gltf_port_test ASan build"; exit 1; }
+          export UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1 ASAN_OPTIONS=detect_leaks=1
+          for seed in 1 2; do
+            rc=0
+            FM_FUZZ_ITERS=20000 FM_FUZZ_SEED=$seed ./build-asan/audio_gltf_port_test > asan_$seed.log 2>&1 || rc=$?
+            grep -E "mutated|Results" asan_$seed.log || true
+            if [ $rc -ne 0 ] || grep -qE "runtime error|AddressSanitizer|LeakSanitizer" asan_$seed.log; then
+              cat asan_$seed.log
+              python tools/ci/annotate_log.py asan_$seed.log "audio_gltf_port_test ASan/UBSan seed $seed"
+              exit 1
+            fi
+          done
+
+      - name: Install zig 0.14.1 + wasmtime
+        run: python -m pip install ziglang==0.14.1 wasmtime==51.0.0
+
+      - name: wasm32-wasi build + run (Node/V8 and wasmtime)
+        run: FM_REQUIRE_WASMTIME=1 FM_TEST_OUT=audio-wasm tools/ci/audio_wasm_test.sh
+
